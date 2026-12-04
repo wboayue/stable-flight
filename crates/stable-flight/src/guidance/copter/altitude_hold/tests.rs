@@ -2,6 +2,7 @@ use approx::assert_relative_eq;
 use assert2::{assert, check};
 
 use super::*;
+use crate::controllers::AltitudeController;
 use crate::guidance::copter::CopterGuidanceConfig;
 use crate::{AttitudeCommand, ControlInput, FlightRegime, Guidance, Setpoint, WaypointCommand};
 
@@ -39,8 +40,8 @@ fn climb_stick_maps_to_a_rate() {
     check!(uneven.climb_rate_mps(-0.5) == -0.75);
 }
 
-/// `validate` rejects a deadzone outside `[0, 1)`, a non-positive or non-finite rate or
-/// acceleration, an invalid touchdown, and a grounded target share outside `(0, 1]`.
+/// `validate` rejects a deadzone outside `[0, 1)` and a non-positive or non-finite rate or
+/// acceleration.
 #[test]
 fn config_validation() {
     let good = AltitudeHoldConfig::default();
@@ -100,30 +101,6 @@ fn config_validation() {
             "lock_speed_mps",
             AltitudeHoldConfig {
                 lock_speed_mps: 0.0,
-                ..good
-            },
-        ),
-        (
-            "hold_s",
-            AltitudeHoldConfig {
-                touchdown: TouchdownConfig {
-                    hold_s: 0.0,
-                    ..good.touchdown
-                },
-                ..good
-            },
-        ),
-        (
-            "grounded_target_share",
-            AltitudeHoldConfig {
-                grounded_target_share: 0.0,
-                ..good
-            },
-        ),
-        (
-            "grounded_target_share",
-            AltitudeHoldConfig {
-                grounded_target_share: 1.5,
                 ..good
             },
         ),

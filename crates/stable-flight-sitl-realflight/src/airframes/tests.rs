@@ -4,7 +4,7 @@ use stable_flight::Vec3;
 use stable_flight::commanders::TouchdownConfig;
 use stable_flight::controllers::{LateralControllerConfig, NotchConfig, YawControllerConfig};
 use stable_flight::estimation::wind::WindConfig;
-use stable_flight::guidance::copter::AltitudeHoldConfig;
+use stable_flight::guidance::copter::{AltitudeHoldConfig, GroundConfig};
 
 #[test]
 fn quadcopter_x_maps_its_four_motors_validly() {
@@ -80,6 +80,8 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
             max_sink_mps: 1.5,
             accel_mps2: 2.5,
             lock_speed_mps: 0.6,
+        },
+        ground: GroundConfig {
             touchdown: TouchdownConfig {
                 stopped_mps: 0.1,
                 hold_s: 1.0,
