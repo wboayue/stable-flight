@@ -155,11 +155,20 @@ fn a_waypoint_on_the_ground_idles_and_one_above_lifts_off() {
 /// Armed on the ground under a waypoint within a quarter of the leash above it, QuadCopterX's
 /// yaw under its trim idles at zero thrust on every tick, reading landed, rather than hopping
 /// off and cutting thrust each time it crosses the target (18.6° to 42° of heading swing); a
-/// waypoint past the margin lifts it off (#395).
+/// waypoint past the margin lifts it off and never idles on the way, even one just past it,
+/// which it nears before it reads airborne (0.28 m idled and fell back 59 times) (#395).
 #[test]
 fn a_waypoint_just_above_the_ground_idles_there() {
     // (waypoint altitude m, stays idle on the ground)
-    let cases = [(0.005, true), (0.1, true), (0.2, true), (0.3, false)];
+    let cases = [
+        (0.005, true),
+        (0.1, true),
+        (0.2, true),
+        (0.26, false),
+        (0.28, false),
+        (0.3, false),
+        (0.35, false),
+    ];
     for (altitude_m, stays) in cases {
         let script = Script::new(move |_| {
             ControlInput::Waypoint(WaypointCommand {
@@ -170,11 +179,16 @@ fn a_waypoint_just_above_the_ground_idles_there() {
         let plant = yaw_trimmed(quadcopter_x_yaw(QUADCOPTER_X_YAW_RATE));
         let watch = Watch::default();
         let mut flight_loop = pipeline(&plant, script, watch.clone());
-        let mut always_idle = true;
+        let (mut idle_ticks, mut ticks) = (0, 0);
         fly(&mut flight_loop, 10.0, |flight_loop, _| {
-            always_idle &= flight_loop.setpoint().idle() && watch.thrust.get() == 0.0;
+            ticks += 1;
+            idle_ticks += usize::from(flight_loop.setpoint().idle() && watch.thrust.get() == 0.0);
         });
-        check!(always_idle == stays, "{altitude_m} m");
+        let expected = if stays { ticks } else { 0 };
+        check!(
+            idle_ticks == expected,
+            "{altitude_m} m: {idle_ticks} of {ticks} idle"
+        );
         check!(watch.landed.get() == Some(stays), "{altitude_m} m");
     }
 }

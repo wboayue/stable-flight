@@ -1098,8 +1098,8 @@ impl CopterGuidance {
 
     /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
     /// target. A descending target that the vehicle doesn't follow reads a touchdown. On the
-    /// ground ([`update_ground`](Self::update_ground)), a target at or below the vehicle idles
-    /// the motors, and one above it lifts the vehicle off.
+    /// ground ([`update_ground`](Self::update_ground)), a target within the ground margin above
+    /// the vehicle idles the motors, and one past it lifts the vehicle off.
     fn fly_to(
         &mut self,
         dt: f32,
@@ -1110,15 +1110,21 @@ impl CopterGuidance {
         self.set_heading_target(self.heading, estimated_state);
         let tilt_rad = self.tilt_toward(dt, waypoint_command, estimated_state);
 
-        // A climb takes the target the touchdown's margin above the vehicle (a quarter of the
+        // A climb starts with the target the ground margin above the vehicle (a quarter of the
         // leash): a landed vehicle under a waypoint within it idles on the ground, where the
         // target crossing the altitude estimate's noise would flip it between idle and a
-        // spool-up, and a hop that low never climbs fast enough to read a liftoff. Only a
+        // spool-up. Once lifting off, any target above keeps the climb until the vehicle rises
+        // the margin and reads airborne, so it doesn't idle short of a waypoint just past the
+        // margin and fall back (verifier's probe: a 0.28 m waypoint flipped 59 times). Only a
         // descending target reads a touchdown: a level one below the vehicle is an overshoot
         // it sinks back from, slower than `stopped_mps` when something else holds it up (a
         // tailsitter's wing in wind on its belly). `>` and `<` are false for NaN: an unknown
         // target or altitude neither takes off nor touches down.
-        let margin_m = self.config.altitude_leash_m * self.config.ground.grounded_target_share;
+        let margin_m = if self.ground.lifting_off() {
+            0.0
+        } else {
+            self.ground_margin_m()
+        };
         let climb = if target.altitude_m > estimated_state.position_m.z + margin_m {
             Climb::Up
         } else if target.velocity_mps < 0.0 {

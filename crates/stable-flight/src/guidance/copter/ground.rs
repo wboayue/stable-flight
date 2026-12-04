@@ -116,9 +116,12 @@ pub(super) struct GroundState {
     /// `None` until a flight that reads the ground starts, which reads it from how the last
     /// setpoint flew and the height above the ground the guidance was primed on.
     landed: Option<bool>,
-    /// The altitude, in meters, the vehicle landed at, or entered landed at: past
-    /// `airborne_height_m` above it, a lifting-off vehicle is airborne.
+    /// The altitude, in meters, the vehicle landed at, or entered landed at: past the ground
+    /// margin above it, a lifting-off vehicle is airborne.
     ground_altitude_m: f32,
+    /// The last tick lifted off ([`Ground::LiftingOff`]): waypoint flight keeps climbing
+    /// toward any target above the vehicle, not only one past the ground margin.
+    lifting_off: bool,
     /// How long, in s, the vehicle has held still against a sink, its target well below it:
     /// the ground holding it up.
     grounded_s: f32,
@@ -134,6 +137,7 @@ impl Default for GroundState {
             last_idle: true,
             landed: None,
             ground_altitude_m: f32::NAN,
+            lifting_off: false,
             grounded_s: 0.0,
             outside_hover: false,
         }
@@ -161,6 +165,11 @@ impl GroundState {
         self.last_idle = idle;
     }
 
+    /// Whether the last tick was lifting off: a climb already under way.
+    pub(super) fn lifting_off(&self) -> bool {
+        self.lifting_off
+    }
+
     /// Whether the vehicle is on the ground, up to liftoff; `None` outside altitude-hold,
     /// waypoint, and land flight.
     pub(super) fn landed(&self) -> Option<bool> {
@@ -173,9 +182,9 @@ impl CopterGuidance {
     /// flight asking it to `climb`:
     ///
     /// - Landed, a climb lifts off: [`Ground::LiftingOff`] until the vehicle climbs faster than
-    ///   the touchdown detector's [`DESCENDING_MPS`] or rises
-    ///   [`airborne_height_m`](super::CopterGuidanceConfig::airborne_height_m) above where it
-    ///   landed, then [`Ground::Airborne`]. Anything else idles there ([`Ground::Idle`]),
+    ///   the touchdown detector's [`DESCENDING_MPS`] or rises the ground margin
+    ///   ([`ground_margin_m`](Self::ground_margin_m)) above where it landed, then
+    ///   [`Ground::Airborne`]. Anything else idles there ([`Ground::Idle`]),
     ///   clearing the altitude target, its rate, and the altitude loop, so the next climb starts
     ///   from the vehicle and carries none of the integral the ground pushed against.
     ///   ArduPilot clears its landed state only once the throttle rises too
@@ -209,6 +218,23 @@ impl CopterGuidance {
         climb: Climb,
         estimated_state: &VehicleState,
     ) -> Ground {
+        let ground = self.read_ground(dt, climb, estimated_state);
+        self.ground.lifting_off = ground == Ground::LiftingOff;
+        ground
+    }
+
+    /// A quarter of the leash by default ([`grounded_target_share`](GroundConfig::grounded_target_share)
+    /// of [`altitude_leash_m`](super::CopterGuidanceConfig::altitude_leash_m)), in m: how far
+    /// below a still vehicle its target runs before the ground reads as holding it up, how far
+    /// above a landed one a waypoint must be to lift it off, and how far it rises to read
+    /// airborne.
+    pub(super) fn ground_margin_m(&self) -> f32 {
+        self.config.altitude_leash_m * self.config.ground.grounded_target_share
+    }
+
+    /// [`update_ground`](Self::update_ground)'s reading, before it notes whether the vehicle
+    /// is lifting off.
+    fn read_ground(&mut self, dt: f32, climb: Climb, estimated_state: &VehicleState) -> Ground {
         let airborne_height_m = self.config.airborne_height_m;
         let altitude_m = estimated_state.position_m.z;
         let landed = match self.ground.landed {
@@ -228,8 +254,8 @@ impl CopterGuidance {
             self.ground.grounded_s = 0.0;
             return Ground::Airborne;
         }
+        let below_m = self.ground_margin_m();
         let config = &self.config.ground;
-        let below_m = self.config.altitude_leash_m * config.grounded_target_share;
         let target_below = self
             .altitude_target_m
             .is_some_and(|target_m| target_m <= altitude_m - below_m);
@@ -257,7 +283,7 @@ impl CopterGuidance {
             self.altitude = AltitudeController::default();
             return Ground::Idle;
         }
-        let liftoff_m = self.ground.ground_altitude_m + self.config.airborne_height_m;
+        let liftoff_m = self.ground.ground_altitude_m + self.ground_margin_m();
         // `>` is false for NaN: an unknown climb or height doesn't lift off on its own.
         let lifted_off = estimated_state.velocity_mps.z > DESCENDING_MPS
             || estimated_state.position_m.z > liftoff_m;
