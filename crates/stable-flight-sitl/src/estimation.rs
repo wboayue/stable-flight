@@ -1,0 +1,177 @@
+//! Recording an estimator against the truth, in a simulator that reports the true state.
+//!
+//! [`RecordedSensed`] wraps a [`Sensed`] vehicle and shares each tick's true state, estimate, and
+//! estimator health with [`EstimationColumns`], which adds them to a recorder's columns
+//! ([`crate::recorder`]). A [`TelemetryRecord`] holds only the state flown on.
+//!
+//! # Examples
+//!
+//! ```
+//! use stable_flight::estimation::complementary::ComplementaryFilter;
+//! use stable_flight::estimation::synthetic::SensorModel;
+//! use stable_flight::testing::NullVehicle;
+//! use stable_flight::{FlyOn, Sensed};
+//! use stable_flight_sitl::estimation::RecordedSensed;
+//! use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder};
+//!
+//! let simulator = NullVehicle::new(); // a simulator backend
+//! let vehicle = RecordedSensed::new(Sensed::new(
+//!     simulator,
+//!     SensorModel::default(),
+//!     ComplementaryFilter::default(),
+//!     FlyOn::Truth,
+//! ));
+//! // `None` records nothing; both go to the flight loop.
+//! let recorder = CsvRecorder::create(None::<&str>, vehicle.columns(CopterColumns));
+//! # assert!(recorder.is_ok());
+//! ```
+
+use std::borrow::Cow;
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use stable_flight::estimation::{Estimator, EstimatorHealth};
+use stable_flight::{
+    Actuator, ActuatorCommand, Sensed, StateSource, TelemetryRecord, Vec3, VehicleState,
+    euler_angles,
+};
+
+use crate::recorder::Columns;
+
+#[cfg(test)]
+mod tests;
+
+/// A [`Sensed`] vehicle that flies as it would alone, and shares what its
+/// [`columns`](Self::columns) record.
+#[derive(Debug)]
+pub struct RecordedSensed<V, E> {
+    sensed: Sensed<V, E>,
+    latest: Latest,
+}
+
+impl<V, E> RecordedSensed<V, E> {
+    /// Wraps `sensed`.
+    pub fn new(sensed: Sensed<V, E>) -> Self {
+        RecordedSensed {
+            sensed,
+            latest: Latest::default(),
+        }
+    }
+
+    /// The vehicle inside.
+    pub fn sensed(&self) -> &Sensed<V, E> {
+        &self.sensed
+    }
+
+    /// `columns`, followed by this vehicle's [`EstimationColumns`].
+    pub fn columns<C: Columns>(&self, columns: C) -> EstimationColumns<C> {
+        EstimationColumns {
+            columns,
+            latest: self.latest.clone(),
+        }
+    }
+}
+
+impl<V: StateSource, E: Estimator> StateSource for RecordedSensed<V, E> {
+    fn state(&mut self, dt: Duration) -> VehicleState {
+        let state = self.sensed.state(dt);
+        *self.latest.lock() = Tick {
+            truth: self.sensed.truth().clone(),
+            estimate: self.sensed.estimate().clone(),
+            health: self.sensed.estimator().health(),
+        };
+        state
+    }
+}
+
+impl<V: Actuator, E> Actuator for RecordedSensed<V, E> {
+    fn actuate(&mut self, actuator_command: &ActuatorCommand) {
+        self.sensed.actuate(actuator_command);
+    }
+}
+
+/// One tick's true state and estimate.
+#[derive(Debug, Default)]
+struct Tick {
+    truth: VehicleState,
+    estimate: VehicleState,
+    health: EstimatorHealth,
+}
+
+/// The last tick, shared between the vehicle and its columns. Both run on the flight loop's
+/// thread, one after the other, so the lock never waits; it keeps the loop `Send`.
+#[derive(Debug, Clone, Default)]
+struct Latest(Arc<Mutex<Tick>>);
+
+impl Latest {
+    fn lock(&self) -> MutexGuard<'_, Tick> {
+        // A panic elsewhere can't leave a tick worse than half written: record it.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Another set's columns, then the true state and the estimate beside each other, whichever was
+/// flown on.
+///
+/// `true_*` and `est_*` are, for each: body rates (`roll_rate`, `pitch_rate`, `yaw_rate`,
+/// rad/s), Euler angles (`roll`, `pitch`, `heading`, rad), `altitude` (m), and `climb_mps`. The
+/// truth adds the horizontal position and velocity (`true_north_m`, `true_east_m`,
+/// `true_vel_north_mps`, `true_vel_east_mps`), which an estimate may lack. `tilt_error_deg` is the
+/// angle between the two states' down axes; unlike a difference of Euler angles it holds at any
+/// attitude. `est_tilt_ok`, `est_heading_ok`, `est_vertical_ok`, and `est_horizontal_ok` are the
+/// estimator's health, 1 for trusted. What the estimator hasn't measured reads NaN.
+#[derive(Debug, Clone)]
+pub struct EstimationColumns<C> {
+    columns: C,
+    latest: Latest,
+}
+
+impl<C: Columns> Columns for EstimationColumns<C> {
+    const HEADER: &'static str = "true_roll_rate,true_pitch_rate,true_yaw_rate,true_roll,true_pitch,true_heading,true_altitude,true_climb_mps,true_north_m,true_east_m,true_vel_north_mps,true_vel_east_mps,est_roll_rate,est_pitch_rate,est_yaw_rate,est_roll,est_pitch,est_heading,est_altitude,est_climb_mps,tilt_error_deg,est_tilt_ok,est_heading_ok,est_vertical_ok,est_horizontal_ok";
+
+    fn header(&self) -> Cow<'static, str> {
+        Cow::Owned(format!("{},{}", self.columns.header(), Self::HEADER))
+    }
+
+    fn write_row(&mut self, out: &mut impl Write, record: &TelemetryRecord) -> io::Result<()> {
+        self.columns.write_row(out, record)?;
+        let tick = self.latest.lock();
+        let (truth, estimate) = (&tick.truth, &tick.estimate);
+        write_state(out, truth)?;
+        write!(
+            out,
+            ",{:.3},{:.3},{:.3},{:.3}",
+            truth.position_m.x, truth.position_m.y, truth.velocity_mps.x, truth.velocity_mps.y,
+        )?;
+        write_state(out, estimate)?;
+        let health = tick.health;
+        write!(
+            out,
+            ",{:.3},{},{},{},{}",
+            tilt_error_deg(truth, estimate),
+            u8::from(health.tilt),
+            u8::from(health.heading),
+            u8::from(health.vertical),
+            u8::from(health.horizontal),
+        )
+    }
+}
+
+/// The fields `true_*` and `est_*` share, each after a comma.
+fn write_state(out: &mut impl Write, state: &VehicleState) -> io::Result<()> {
+    let rates = state.angular_velocity_radps;
+    let (roll, pitch, heading) = euler_angles(&state.attitude);
+    write!(
+        out,
+        ",{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3}",
+        rates.x, rates.y, rates.z, roll, pitch, heading, state.position_m.z, state.velocity_mps.z,
+    )
+}
+
+/// The angle between the down axes of two states, in degrees: how far apart their roll and pitch
+/// are, whatever the headings.
+fn tilt_error_deg(a: &VehicleState, b: &VehicleState) -> f32 {
+    let down_in_body = |state: &VehicleState| state.attitude.inverse() * Vec3::z();
+    down_in_body(a).angle(&down_in_body(b)).to_degrees()
+}
