@@ -78,7 +78,8 @@ cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight --
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --record flight.csv
 # Spektrum transmitter through the WS3000T dongle instead
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --commander spektrum
-# Flies on the reference estimator, from synthesized sensors; the record has the true state too
+# Flies on the reference estimator, from synthesized sensors; the record has the true state too.
+# QGC then shows no position, altitude, or home (https://github.com/wboayue/stable-flight/issues/715)
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --estimator complementary --record flight.csv
 
 # eXplora VTOL tailsitter on TailsitterGuidance/TailsitterStabilizer: D-pad Right asks for plane

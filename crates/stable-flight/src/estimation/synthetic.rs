@@ -19,10 +19,12 @@ pub const DEFAULT_GYRO_NOISE_RADPS: f32 = 0.01;
 /// `Sih::reconstruct_sensors_signals`).
 pub const DEFAULT_ACCEL_NOISE_MPS2: f32 = 0.1;
 
-/// Default [`SensorModelConfig::baro_noise_m`]: the 1 Pa of PX4's `SensorBaroSim`, at sea level.
+/// Default [`SensorModelConfig::baro_noise_m`]: the 1 Pa of PX4's `SensorBaroSim`, in air of
+/// 1.2 kg/m³.
 pub const DEFAULT_BARO_NOISE_M: f32 = 0.085;
 
-/// Default [`SensorModelConfig::mag_noise_ut`]: the 0.02 G of PX4's `SensorMagSim`.
+/// Default [`SensorModelConfig::mag_noise_ut`]: the 0.02 G PX4's `SensorMagSim` has on north and
+/// east (its down has 0.03 G).
 pub const DEFAULT_MAG_NOISE_UT: f32 = 2.0;
 
 /// Default [`SensorModelConfig::gyro_bias_radps`] on each axis: 0.3°/s, a tenth of the most the
@@ -157,7 +159,9 @@ fn check_finite(field: &'static str, value: &Vec3) -> Result<(), InvalidConfig> 
 ///   `quad_x` (#79). Rates taken from the change in attitude would follow it, but a 60 ms gap in
 ///   the ticks makes them up to 1.8 rad/s wrong (#79), straight into the rate loop.
 /// - A state that stops updating (a lost simulator link) gives readings that go on as they were,
-///   so the estimator keeps turning at the last rates.
+///   so the estimator keeps turning at the last rates, and nothing tells it not to trust the
+///   result: rolling at 30°/s through a 2 s loss, the reference filter's tilt is 50° off with
+///   its health still good, and within 1° again 40 s after the state is back (#79).
 ///
 /// # Examples
 ///

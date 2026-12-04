@@ -183,6 +183,63 @@ fn slow_sensors_read_at_their_own_interval() {
 }
 
 #[test]
+fn each_slow_sensor_has_its_own_interval() {
+    let mut sensors = SensorModel::new(SensorModelConfig {
+        baro_interval: Duration::from_millis(40),
+        mag_interval: Duration::from_millis(8),
+        ..Default::default()
+    });
+    let frames: Vec<_> = (0..100)
+        .map(|_| sensors.sample(TICK, &VehicleState::default()))
+        .collect();
+    // The one due at first, then one for each interval in 400 ms.
+    check!(frames.iter().filter(|f| f.baro.is_some()).count() == 11);
+    check!(frames.iter().filter(|f| f.mag.is_some()).count() == 51);
+}
+
+#[test]
+fn noise_is_independent_on_every_axis() {
+    const SAMPLES: usize = 20_000;
+    let config = SensorModelConfig {
+        gyro_noise_radps: 1.0,
+        accel_noise_mps2: 1.0,
+        mag_noise_ut: 1.0,
+        mag_interval: Duration::ZERO,
+        ..SensorModelConfig::noise_free()
+    };
+    let truth = VehicleState::default();
+    let exact = exact_readings(&truth, &config.field_ned_ut);
+    let mut sensors = SensorModel::new(config);
+    // Sums of the products of every two of the nine errors, each of variance 1.
+    let mut products = [[0.0_f32; 9]; 9];
+    for _ in 0..SAMPLES {
+        let frame = sensors.sample(TICK, &truth);
+        let (Some(imu), Some(mag)) = (frame.imu, frame.mag) else {
+            panic!("both read every tick");
+        };
+        let (Some(exact_imu), Some(exact_mag)) = (exact.imu, exact.mag) else {
+            unreachable!("exact readings have every sensor");
+        };
+        let gyro = imu.gyro_radps - exact_imu.gyro_radps;
+        let force = imu.specific_force_mps2 - exact_imu.specific_force_mps2;
+        let field = mag.field_ut - exact_mag.field_ut;
+        let errors: Vec<f32> = gyro.iter().chain(&force).chain(&field).copied().collect();
+        for (i, row) in products.iter_mut().enumerate() {
+            for (j, sum) in row.iter_mut().enumerate() {
+                *sum += errors[i] * errors[j];
+            }
+        }
+    }
+    for (i, row) in products.iter().enumerate() {
+        for (j, sum) in row.iter().enumerate().filter(|(j, _)| *j != i) {
+            // Independent errors correlate by 1/√N = 0.007 at one standard deviation.
+            let correlation = sum / SAMPLES as f32;
+            check!(correlation.abs() < 0.035, "{i} and {j}: {correlation}");
+        }
+    }
+}
+
+#[test]
 fn readings_missed_in_a_gap_are_not_made_up() {
     let mut sensors = SensorModel::default();
     let truth = VehicleState::default();
