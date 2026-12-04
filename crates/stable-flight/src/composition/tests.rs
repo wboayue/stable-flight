@@ -3,6 +3,8 @@ use std::time::Duration;
 use assert2::check;
 
 use super::*;
+use crate::estimation::synthetic::SensorModelConfig;
+use crate::estimation::{EstimatorHealth, SensorFrame};
 use crate::testing::{NullVehicle, RecordingTelemetry};
 use crate::{Command, ControlOutput, Saturation, Setpoint, Vehicle};
 
@@ -43,6 +45,52 @@ fn composed_vehicle_routes_state_reads_and_actuation_to_their_halves() {
     let (source, actuator) = vehicle.into_parts();
     check!(source.calls == 2);
     check!(actuator.last_actuation().map(|c| c.motors[0]) == Some(0.75));
+}
+
+/// Reports the frame's altitude plus 100 m, and keeps each call's `dt`.
+#[derive(Default)]
+struct HundredTooHigh {
+    dts: Vec<Duration>,
+}
+impl Estimator for HundredTooHigh {
+    fn estimate(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
+        self.dts.push(dt);
+        VehicleState {
+            position_m: [0.0, 0.0, frame.baro.map_or(0.0, |b| b.altitude_m) + 100.0].into(),
+            ..Default::default()
+        }
+    }
+    fn health(&self) -> EstimatorHealth {
+        EstimatorHealth::default()
+    }
+}
+
+#[test]
+fn sensed_flies_on_the_chosen_state_and_keeps_both() {
+    let tick = Duration::from_millis(20);
+    for (fly_on, flown_m) in [(FlyOn::Truth, 5.0), (FlyOn::Estimate, 105.0)] {
+        let simulator = NullVehicle::with_state(VehicleState {
+            position_m: [0.0, 0.0, 5.0].into(),
+            ..Default::default()
+        });
+        let sensors = SensorModel::new(SensorModelConfig::noise_free());
+        let mut vehicle = Sensed::new(simulator, sensors, HundredTooHigh::default(), fly_on);
+        assert_is_vehicle(&vehicle);
+
+        for dt in [Duration::ZERO, tick] {
+            check!(vehicle.state(dt).position_m.z == flown_m, "{fly_on:?}");
+            check!(vehicle.truth().position_m.z == 5.0);
+            check!(vehicle.estimate().position_m.z == 105.0);
+        }
+        check!(vehicle.estimator().dts == [Duration::ZERO, tick]);
+
+        vehicle.actuate(&ActuatorCommand {
+            motors: [0.75; 8],
+            ..Default::default()
+        });
+        check!(vehicle.vehicle().last_actuation().map(|c| c.motors[0]) == Some(0.75));
+        check!(vehicle.vehicle().state_reads() == 2);
+    }
 }
 
 #[test]
