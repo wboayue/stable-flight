@@ -1110,11 +1110,16 @@ impl CopterGuidance {
         self.set_heading_target(self.heading, estimated_state);
         let tilt_rad = self.tilt_toward(dt, waypoint_command, estimated_state);
 
-        // Only a descending target reads a touchdown: a level one below the vehicle is an
-        // overshoot it sinks back from, slower than `stopped_mps` when something else holds it
-        // up (a tailsitter's wing in wind on its belly). `>` and `<` are false for NaN: an
-        // unknown target or altitude neither takes off nor touches down.
-        let climb = if target.altitude_m > estimated_state.position_m.z {
+        // A climb takes the target the touchdown's margin above the vehicle (a quarter of the
+        // leash): a landed vehicle under a waypoint within it idles on the ground, where the
+        // target crossing the altitude estimate's noise would flip it between idle and a
+        // spool-up, and a hop that low never climbs fast enough to read a liftoff. Only a
+        // descending target reads a touchdown: a level one below the vehicle is an overshoot
+        // it sinks back from, slower than `stopped_mps` when something else holds it up (a
+        // tailsitter's wing in wind on its belly). `>` and `<` are false for NaN: an unknown
+        // target or altitude neither takes off nor touches down.
+        let margin_m = self.config.altitude_leash_m * self.config.ground.grounded_target_share;
+        let climb = if target.altitude_m > estimated_state.position_m.z + margin_m {
             Climb::Up
         } else if target.velocity_mps < 0.0 {
             Climb::Down

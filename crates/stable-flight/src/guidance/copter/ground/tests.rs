@@ -159,14 +159,17 @@ fn a_level_target_or_flight_outside_hover_never_lands() {
     }
 }
 
-/// Armed on the ground, a waypoint at the ground's height or below idles at zero thrust; one
-/// above lifts off, flying, and guidance reads landed until the vehicle climbs off.
+/// Armed on the ground, a waypoint below a quarter of the leash above it idles at zero thrust;
+/// one higher lifts off, flying, and guidance reads landed until the vehicle climbs off.
 #[test]
 fn a_waypoint_from_the_ground_idles_or_lifts_off() {
     // (case, waypoint altitude, idle)
     let cases = [
         ("on the ground", 0.0, true),
         ("below", -1.0, true),
+        ("just above", 0.005, true),
+        ("within the margin", 0.24, true),
+        ("past the margin", 0.26, false),
         ("above", 3.0, false),
     ];
     for (case, altitude_m, idle) in cases {
@@ -180,6 +183,14 @@ fn a_waypoint_from_the_ground_idles_or_lifts_off() {
     guide(&mut guidance, &waypoint_at(3.0), &at(0.0, 0.0));
     guide(&mut guidance, &waypoint_at(3.0), &at(0.01, 0.3));
     check!(guidance.landed() == Some(false), "climbed off");
+
+    // A waypoint at the ground's height, the altitude estimate noisy by ±2 cm: idle every tick.
+    let mut guidance = armed_on_ground();
+    for tick in 0..500 {
+        let noise_m = if tick % 2 == 0 { 0.02 } else { -0.02 };
+        let setpoint = guide(&mut guidance, &waypoint_at(0.0), &at(noise_m, 0.0));
+        check!(setpoint.idle() && setpoint.thrust() == 0.0, "tick {tick}");
+    }
 }
 
 /// The ground reading carries among altitude-hold, waypoint, and land flight, as the altitude

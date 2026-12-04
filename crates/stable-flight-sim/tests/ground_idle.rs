@@ -152,6 +152,33 @@ fn a_waypoint_on_the_ground_idles_and_one_above_lifts_off() {
     check!(watch.landed.get() == Some(false));
 }
 
+/// Armed on the ground under a waypoint within a quarter of the leash above it, QuadCopterX's
+/// yaw under its trim idles at zero thrust on every tick, reading landed, rather than hopping
+/// off and cutting thrust each time it crosses the target (18.6° to 42° of heading swing); a
+/// waypoint past the margin lifts it off (#395).
+#[test]
+fn a_waypoint_just_above_the_ground_idles_there() {
+    // (waypoint altitude m, stays idle on the ground)
+    let cases = [(0.005, true), (0.1, true), (0.2, true), (0.3, false)];
+    for (altitude_m, stays) in cases {
+        let script = Script::new(move |_| {
+            ControlInput::Waypoint(WaypointCommand {
+                altitude_m,
+                ..Default::default()
+            })
+        });
+        let plant = yaw_trimmed(quadcopter_x_yaw(QUADCOPTER_X_YAW_RATE));
+        let watch = Watch::default();
+        let mut flight_loop = pipeline(&plant, script, watch.clone());
+        let mut always_idle = true;
+        fly(&mut flight_loop, 10.0, |flight_loop, _| {
+            always_idle &= flight_loop.setpoint().idle() && watch.thrust.get() == 0.0;
+        });
+        check!(always_idle == stays, "{altitude_m} m");
+        check!(watch.landed.get() == Some(stays), "{altitude_m} m");
+    }
+}
+
 /// Most QuadCopterX's heading may swing in the 8 s after a liftoff from ground idle, armed
 /// since its last flight, in degrees: measured 0.91° with the yaw trim held through ground
 /// idle, against 4.6° with it rebuilt from zero; 2° leaves about 2× margin. The first liftoff
