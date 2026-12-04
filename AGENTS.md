@@ -359,9 +359,10 @@ Related code sits together, so a reviewer reads one behavior in one place.
 
 ## Workflow
 
-1. Review every plan before implementing it, and include the review in the plan; review the
-   finished PR the same way before it merges. Fixes go in the same PR as follow-up commits;
-   deferred items get issues (**Commits, PRs, and releases**). The lenses:
+1. Review every plan before implementing it, and include the review in the plan; a separate
+   agent verifies the finished PR before it merges (**Builder and verifier**). Fixes go in the
+   same PR as follow-up commits; deferred items get issues (**Commits, PRs, and releases**).
+   The lenses:
    - **Boundary:** on the right side of the link (**Layout**)? Missions, perception, and
      protocol on the companion; nothing the flight controller needs to stay safe waits on it.
    - **Duplication:** logic, constants, or helpers repeated in the change or already elsewhere
@@ -396,6 +397,46 @@ Related code sits together, so a reviewer reads one behavior in one place.
    surfaces. The RealFlight models' RFX files are available (ArduPilot
    [SITL_Models](https://github.com/ArduPilot/SITL_Models/tree/master/RealFlight/Released_Models)
    for the Titan Cobra; the eXplora and QuadCopterX from the maintainer).
+
+### Builder and verifier
+
+The agent that writes a change doesn't verify it: it checks what it meant to build, and
+repeats its own blind spots. Every PR that changes code, params, or tuned values gets a
+verifier before it merges. Docs-only PRs need one only if they state measured or flight facts.
+
+- **Builder:** plans, implements, writes the tests, runs the **Pre-PR checklist**, opens the PR.
+  Its own checks come first; the verifier doesn't replace them.
+- **Verifier:** a fresh agent with none of the builder's context (not a fork of its session).
+  It gets the PR number or commit range, the issue, and this file. Leave out the plan, the
+  rationale, and what the builder thinks is risky or already ruled out.
+
+The verifier works on the PR's head commit in its own worktree, with its own
+`CARGO_TARGET_DIR`, and treats the PR body as claims to check:
+
+1. **Done when:** tick each box of the issue from evidence it produced (a command, a test), not
+   from the PR body.
+2. **Tests guard the fix:** mutate or revert the fix and confirm the intended tests fail, for
+   the intended reason (**Testing**).
+3. **Numbers:** rerun the sim measurements behind a tuned value or band. For a flight, recompute
+   the figures from the recorder CSV, if the builder supplied it.
+4. **Gaps:** try the boundary and error cases the tests skip (NaN, saturation, link loss, mode
+   changes mid-maneuver).
+5. **Review:** the lenses in step 1 of **Workflow**.
+
+Rules:
+
+- The verifier pushes nothing and edits only throwaway code in its worktree. It reports; the
+  builder fixes, in follow-up commits.
+- Each finding has a file and line, and a repro or the rule it breaks. Each check reports pass,
+  fail, or **not verified** with the reason. "Looks right" isn't a pass.
+- The verifier launches no simulator flights. A check that needs one is "not verified", and
+  the maintainer decides.
+- The builder passes findings to the maintainer unedited, and puts any disagreement in a
+  separate note. The maintainer settles disputes.
+- After fixes, the same verifier rechecks its findings and the new commits. A redesign gets a
+  fresh verifier.
+- The PR's **Validation** section says which commit was verified, what was rerun, and what
+  wasn't verified. Code commits pushed after that need a recheck before merge.
 
 ## Pre-PR checklist
 
