@@ -11,7 +11,7 @@ use crate::controllers::{
 };
 use crate::estimation::wind::WindConfig;
 use crate::guidance::copter::{
-    AltitudeHoldConfig, CopterGuidance, CopterGuidanceConfig, ThrustLimits,
+    AltitudeHoldConfig, CopterGuidance, CopterGuidanceConfig, GroundConfig, ThrustLimits,
 };
 use crate::guidance::plane::{PlaneGuidanceConfig, TecsConfig};
 use crate::guidance::vtol::{LiftTransitionConfig, OffNoseSpeedConfig};
@@ -99,6 +99,9 @@ fn tables_cover_every_config_field() {
                 max_sink_mps: _,
                 accel_mps2: _,
                 lock_speed_mps: _,
+            },
+        ground:
+            GroundConfig {
                 touchdown:
                     TouchdownConfig {
                         stopped_mps: _,
@@ -432,7 +435,7 @@ fn flight_loop_indexes_guidance_then_stabilizer() {
     let mut flight_loop = flight_loop();
     let guidance_count = names::<CopterGuidanceConfig>().len();
     check!(flight_loop.param_count() == all_names().len());
-    check!(flight_loop.param_name(guidance_count - 1) == Some("GUID_HOLD_GND"));
+    check!(flight_loop.param_name(guidance_count - 1) == Some("GUID_GND_SHARE"));
     check!(flight_loop.param_name(guidance_count) == Some("STAB_RATE_RLL_P"));
     check!(flight_loop.param_index("STAB_RATE_RLL_P") == Some(guidance_count));
     check!(flight_loop.param_name(all_names().len()) == None);

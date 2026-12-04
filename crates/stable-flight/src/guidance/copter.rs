@@ -55,14 +55,16 @@ use crate::math::{
 };
 use altitude_hold::HoldState;
 pub use altitude_hold::{
-    AltitudeHoldConfig, DEFAULT_CLIMB_ACCEL_MPS2, DEFAULT_CLIMB_DEADZONE,
-    DEFAULT_GROUNDED_TARGET_SHARE, DEFAULT_LOCK_SPEED_MPS, DEFAULT_MAX_CLIMB_MPS,
-    DEFAULT_MAX_SINK_MPS,
+    AltitudeHoldConfig, DEFAULT_CLIMB_ACCEL_MPS2, DEFAULT_CLIMB_DEADZONE, DEFAULT_LOCK_SPEED_MPS,
+    DEFAULT_MAX_CLIMB_MPS, DEFAULT_MAX_SINK_MPS,
 };
+use ground::GroundState;
+pub use ground::{DEFAULT_GROUNDED_TARGET_SHARE, GroundConfig};
 use hover_wind::HoverWind;
 use leg_heading::LegHeading;
 
 mod altitude_hold;
+mod ground;
 mod hover_wind;
 mod leg_heading;
 mod params;
@@ -256,6 +258,8 @@ pub struct CopterGuidanceConfig {
     /// How altitude-hold flight's climb stick maps to a climb rate
     /// ([`ControlInput::AltitudeHold`]).
     pub altitude_hold: AltitudeHoldConfig,
+    /// When a vehicle held up by the ground reads as on it.
+    pub ground: GroundConfig,
     /// Rate, in rad/s, at which waypoint flight turns the heading-hold target to the leg's
     /// direction, the shorter way round; `0` holds the heading the leg began with, unless
     /// [yielded](Self::heading_yield_s). A leg runs
@@ -411,7 +415,7 @@ impl Default for CopterGuidanceConfig {
     /// turned to face along them at 60°/s, a waypoint's heading turned to at 60°/s, the
     /// heading yielded after 1 s stuck over 30° off yawing toward it under 0.1 rad/s, full yaw
     /// stick at 1 rad/s, an idle throttle of 0.05, a 1 m altitude leash, the
-    /// [`AltitudeHoldConfig`] defaults, no wind heading (80° off the wind when on), the wind
+    /// [`AltitudeHoldConfig`] and [`GroundConfig`] defaults, no wind heading (80° off the wind when on), the wind
     /// estimated from 1 m up, a 0.3 m/s feedforward hold band, no thrust floor or sink guard,
     /// and no boost ceiling.
     fn default() -> Self {
@@ -432,6 +436,7 @@ impl Default for CopterGuidanceConfig {
             climb_decel_mps2: DEFAULT_CLIMB_DECEL_MPS2,
             altitude_leash_m: DEFAULT_ALTITUDE_LEASH_M,
             altitude_hold: AltitudeHoldConfig::default(),
+            ground: GroundConfig::default(),
             waypoint_yaw_radps: DEFAULT_WAYPOINT_YAW_RADPS,
             heading_rate_radps: DEFAULT_HEADING_RATE_RADPS,
             waypoint_yaw_min_leg_m: DEFAULT_WAYPOINT_YAW_MIN_LEG_M,
@@ -454,7 +459,8 @@ impl CopterGuidanceConfig {
     /// Checks both loop configs ([`AltitudeControllerConfig::validate`],
     /// [`LateralControllerConfig::validate`]; errors carry the loop as their `section`), the
     /// thrust limits ([`ThrustLimits::validate`], section `thrust`), the climb stick
-    /// ([`AltitudeHoldConfig::validate`], section `altitude_hold`), that
+    /// ([`AltitudeHoldConfig::validate`], section `altitude_hold`), the ground reading
+    /// ([`GroundConfig::validate`], section `ground`), that
     /// `navigation_period_s`, `max_stick_angles_rad`, and `stick_yaw_rate_radps` are
     /// non-negative and finite, that `idle_throttle` is in `[0, 1)`, that `max_tilt_rad` is in
     /// `(0, π/2)`, that `max_descent_mps`, `descent_accel_mps2`, `climb_decel_mps2`,
@@ -499,6 +505,7 @@ impl CopterGuidanceConfig {
         self.altitude_hold
             .validate()
             .map_err(|e| e.in_section("altitude_hold"))?;
+        self.ground.validate().map_err(|e| e.in_section("ground"))?;
         check(
             "land_speed_mps",
             self.land_speed_mps > DESCENDING_MPS && self.land_speed_mps.is_finite(),
@@ -586,8 +593,10 @@ pub struct CopterGuidance {
 
     /// Estimates the wind while airborne and not paused.
     wind: HoverWind,
-    /// Altitude-hold flight's ground and height lock, and whether the last setpoint idled.
+    /// Altitude-hold flight's height lock.
     hold: HoldState,
+    /// Whether the vehicle is on the ground, and whether the last setpoint idled.
+    ground: GroundState,
 }
 
 impl CopterGuidance {
@@ -617,6 +626,7 @@ impl CopterGuidance {
             saturation: Saturation::default(),
             wind: HoverWind::default(),
             hold: HoldState::default(),
+            ground: GroundState::default(),
         }
     }
 
@@ -691,6 +701,7 @@ impl Guidance for CopterGuidance {
         }
         if !holding_altitude {
             self.hold.reset();
+            self.ground.reset();
         }
 
         let setpoint = match input {
@@ -723,7 +734,7 @@ impl Guidance for CopterGuidance {
                 Setpoint::BodyRate(self.absolute_rate_setpoint(command, estimated_state))
             }
         };
-        self.hold.note_idle(setpoint.idle());
+        self.ground.note_idle(setpoint.idle());
         setpoint
     }
 
@@ -749,6 +760,7 @@ impl Guidance for CopterGuidance {
         self.requested_accel_mps2 = Vec2::zeros();
         self.saturation = Saturation::default();
         self.hold = HoldState::default();
+        self.ground = GroundState::default();
     }
 
     /// `tilt` when the waypoint tilt request was capped at
