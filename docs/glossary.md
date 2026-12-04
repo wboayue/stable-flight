@@ -66,6 +66,8 @@ Code comments and docs link here instead of redefining a term.
 - **Roll, pitch, yaw / heading:** rotation about the body's forward, right, and down axes.
   Positive is right wing down, nose up, nose right. Heading is yaw measured clockwise from
   north.
+- **Specific force:** what an accelerometer feels: the vehicle's acceleration less gravity. At
+  rest it is the ground's push, 1 g up; in free fall it is zero.
 - **Moment:** a torque about one body axis, the stabilizer's output alongside thrust.
 
 **Control loops**
@@ -127,6 +129,11 @@ Code comments and docs link here instead of redefining a term.
 - **Low-pass filter:** smooths a noisy signal by attenuating fast changes, at the cost of lag;
   its cutoff frequency divides what passes from what's cut, and more poles cut harder past it.
   The copter's rate loop flies its gyro rates through one (the gyro filter).
+- **Complementary filter:** joins a fast sensor that drifts with a slow one that doesn't: the
+  estimate follows the fast one and is pulled gently to the slow one (a gyro to the
+  accelerometer's down, `ComplementaryFilter`).
+- **Gyro bias:** the rate a gyro reads at rest. Left in, it turns the attitude estimate away
+  steadily; an estimator learns it from the corrections it keeps making the same way.
 - **High-pass filter:** the signal less its low-pass: passes changes, drops what holds
   steady. The TECS high-passes the airspeed rate so a steady acceleration isn't a rate
   error.

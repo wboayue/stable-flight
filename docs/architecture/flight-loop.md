@@ -15,6 +15,22 @@ supplies pacing.
 * **Vehicle**: `StateSource + Actuator` (blanket-implemented), so sensing and actuation can be
   separate components on hardware (IMU/estimator, ESC output) while a simulator client implements
   both on one type. `ComposedVehicle<S, A>` joins a separate state source and actuator.
+* **Sensors and estimator**: where no simulator reports the true state, the `StateSource` is
+  `estimation::Fused<S, E>`: `Sensors` (a board's drivers) reads a `SensorFrame`, an `Estimator`
+  fuses it into the `VehicleState`. The split sits under `StateSource`, so `FlightLoop` and the
+  simulator backends don't know about it. `Sensors` hands over calibrated readings in the body
+  frame, so an estimator doesn't depend on the board; the estimator owns gyro bias, which only
+  fusion can see. Health is one flag per quantity (tilt, heading, vertical, horizontal), because
+  a copter without a position source can still hold its height and land; it is read through
+  `FlightLoop::vehicle()`, and acting on it is
+  [#66](https://github.com/wboayue/stable-flight/issues/66)'s. What was never measured reads NaN,
+  which the input policy flies level. `ComplementaryFilter` is the reference estimator, for tests
+  and first flights; the board's is fusion-nav
+  ([#92](https://github.com/wboayue/stable-flight/issues/92)). Rejected: 0 for an unknown position
+  (on the sim, a waypoint 10 m away flew the copter 489 m off in 30 s, tilted up to 39°, as the 0
+  never moved); a single health level (it can't say which fallback still works); `health` with
+  a healthy default (an estimator that forgot it would pass an arming check); raw pressure in
+  `BaroSample` (every estimator would repeat the conversion and need a ground reference).
 * **Guidance**: the outer loop. Turns a `ControlInput` into a `Setpoint` (attitude or rate) in
   the requested regime, and owns the flight mode ([flight regimes](flight-regimes.md#flight-regimes)):
   position and altitude loops for waypoints, and stick interpretation that needs memory (the

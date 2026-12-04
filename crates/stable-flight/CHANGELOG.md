@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `estimation::{Sensors, Estimator, Fused}` (#241): a `StateSource` split into reading the sensors
+  (`SensorFrame`: `ImuSample`, `BaroSample`, `MagSample`, in the body frame) and fusing the
+  readings into a `VehicleState`. `Estimator::health` says which of tilt, heading, vertical, and
+  horizontal can be trusted (`EstimatorHealth`).
+- `estimation::complementary::ComplementaryFilter` (#241), a reference `Estimator`: attitude,
+  altitude, and climb rate from an IMU, a magnetometer, and a barometer, learning gyro bias and
+  accelerometer offset. Horizontal position and velocity read NaN.
+- `testing::ideal_sensors` (#241): the `SensorFrame` perfect sensors read in a given state.
 - `ControlInput::AltitudeHold` and `ControlMode::AltitudeHold` (#441): attitude sticks with a
   climb-rate stick, as ArduPilot's AltHold flies. `CopterGuidance` turns the stick into a climb
   rate (`AltitudeHoldConfig`: a 0.2 deadzone, 2.5 m/s up, 1.5 m/s down, 2.5 m/s²; params

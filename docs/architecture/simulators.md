@@ -15,8 +15,7 @@ Each simulator gets its own `stable-flight-sitl-<simulator>` crate, so its depen
   (x along the nose, as ArduPilot does), so it hovers at pitch +90°. A simulator body frame that
   differs is a constant rotation applied at the `StateSource` boundary
   (`RealFlightConfiguration::body_rotation`, set per airframe); on hardware the same rotation is
-  the IMU driver's or estimator's board orientation
-  ([#241](https://github.com/wboayue/stable-flight/issues/241)). Controllers never see it.
+  how the board is mounted, which `Sensors` applies to its readings. Controllers never see it.
 * **Timing contract.** `FlightLoop` calls `state` then `actuate` once per tick, so a backend
   says which call talks to the simulator and how old its state is. The `Vehicle` rustdoc is the
   reference; each backend documents its own timing.
