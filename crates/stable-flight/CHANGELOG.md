@@ -17,10 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `lock_speed_mps` (0.6 m/s, PX4's `MPC_HOLD_MAX_Z`; `GUID_HOLD_LOCK`), so it holds where it
   stops even when it ran ahead of its target. A stick down idles the motors once the vehicle
   has held still for 1 s with its target a quarter of the leash below it: the ground, whether it
-  descended there or was resting on it (`GroundConfig`'s `touchdown` and
-  `grounded_target_share`; params `GUID_GND_STOP`, `GUID_GND_DOWN_S`, `GUID_GND_SHARE`). On the ground a stick
+  descended there or was resting on it (`CopterGuidanceConfig::ground`: `GroundConfig`'s
+  `touchdown` and `grounded_target_share`; params `GUID_GND_STOP`, `GUID_GND_DOWN_S`,
+  `GUID_GND_SHARE`). On the ground a stick
   at or below the deadzone idles; a climb takes off. `PlaneGuidance` flies it as FBWA with the
   climb stick as throttle; `FailsafeCommander` and `AutotuneHold` read it as sticks.
+- `Guidance::landed` and `TelemetryRecord::landed` (#395): whether guidance reads the vehicle
+  on the ground, `None` when it reads none or disarmed. `CopterGuidance` reads it in
+  altitude-hold, waypoint, and land flight; the VTOL guidances and `View` forward it.
 - `commanders::AutotuneHold` (#307): wraps the commander a copter flies and, while engaged,
   holds it where it was, so an autotune started from a ground station's sticks (which hold no
   height) probes a still vehicle. A disarm, a land, or a roll or pitch stick past
@@ -39,6 +43,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** waypoint and land flight idle on the ground (#395), as altitude
+  hold does: a descending target the vehicle doesn't follow for 1 s, a quarter of the leash
+  below it, lands it, and the setpoint idles at zero thrust until a climb is asked for. Armed
+  under a waypoint at or below the ground, the motors idle; one above lifts off at once. Altitude-hold,
+  waypoint, and land flight share the reading, which a VTOL's guidance pauses outside hover. A
+  land its commander disarms (`TouchdownDetector`) still disarms first, 1 s after the descent
+  stops; one held armed (a link's) idles 1.4 s after touching the ground on the sim.
+- **Breaking (behavior):** `CopterStabilizer` holds its integrals at ground idle and keeps them
+  out of the moments, where it cleared them (#397, #443): the yaw trim a flight built carries
+  to the next liftoff without disarming (QuadCopterX's yaw on the sim: a 0.9° heading swing at a
+  second altitude-hold liftoff, against 4.6°), and no trim pushes into the ground.
+- **Breaking (behavior):** an idle setpoint's heading follows the vehicle's (#443): the
+  heading loop asks no yaw moment on the ground, and the next liftoff holds the heading the
+  vehicle landed at. At ground idle the yaw stick no longer slews the heading target.
+- **Breaking:** `TelemetryRecord` and `testing::RecordedTick` gain `landed` (#395): struct
+  literals add it.
 - **Breaking:** `CopterGuidanceConfig::altitude_hold` (#441): struct literals add it (or
   `..Default::default()`).
 - **Breaking (behavior):** `WingDesign` takes the passing cell deepest along P plus deepest

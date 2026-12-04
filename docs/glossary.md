@@ -33,6 +33,11 @@ Code comments and docs link here instead of redefining a term.
 - **Altitude hold:** copter stick mode where the throttle stick commands a climb rate instead
   of thrust: centered holds the height, up climbs, down sinks (ArduPilot's AltHold, PX4's
   Altitude mode). The other sticks command attitude as usual. `ControlInput::AltitudeHold`.
+- **Ground idle:** armed on the ground with the motors idling: the piloted throttle at or
+  below `idle_throttle`, or guidance reading the vehicle landed (`GroundConfig`) with nothing
+  asking it up. The setpoint is marked `idle`; the stabilizer holds its integrals and keeps
+  them out of the moments, and the heading target follows the vehicle. ArduPilot's
+  `GROUND_IDLE` spool state.
 - **Maneuver:** a scripted sequence of body-rate segments flown by `ManeuverRunner` (a roll,
   a loop, a doublet), then a recovery to level.
 - **Path hold:** a maneuver segment's steering back onto its path (a roll's line, a loop's

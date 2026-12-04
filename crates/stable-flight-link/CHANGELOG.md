@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `Downlink::Heartbeat` carries the flight controller's ground reading,
+  `landed` (`TelemetryRecord::landed`, #395); `PROTOCOL_VERSION` 12.
 - **Breaking:** `PROTOCOL_VERSION` 11 (#307): the autotune messages.
 
 ## [0.3.0] - 2026-11-12
