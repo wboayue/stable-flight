@@ -38,13 +38,17 @@ impl Columns for Altitude {
     }
 }
 
-fn state(roll_deg: f32, heading_deg: f32, north_m: f32, altitude_m: f32) -> VehicleState {
+fn state(
+    [roll_deg, pitch_deg, heading_deg]: [f32; 3],
+    north_m: f32,
+    altitude_m: f32,
+) -> VehicleState {
     VehicleState {
         position_m: Vec3::new(north_m, 2.0, altitude_m),
         velocity_mps: Vec3::new(3.0, 4.0, 0.5),
         attitude: UnitQuaternion::from_euler_angles(
             roll_deg.to_radians(),
-            0.0,
+            pitch_deg.to_radians(),
             heading_deg.to_radians(),
         ),
         angular_velocity_radps: Vec3::new(0.1, 0.2, 0.3),
@@ -54,8 +58,8 @@ fn state(roll_deg: f32, heading_deg: f32, north_m: f32, altitude_m: f32) -> Vehi
 
 #[test]
 fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
-    let truth = state(10.0, 0.0, 7.0, 5.0);
-    let estimate = state(13.0, 0.0, f32::NAN, 6.0);
+    let truth = state([10.0, 5.0, 40.0], 7.0, 5.0);
+    let estimate = state([13.0, 5.0, 60.0], f32::NAN, 6.0);
     for (fly_on, flown_altitude) in [(FlyOn::Truth, "5.000"), (FlyOn::Estimate, "6.000")] {
         let mut vehicle = RecordedSensed::new(Sensed::new(
             NullVehicle::with_state(truth.clone()),
@@ -92,6 +96,8 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
             ("true_pitch_rate", "0.2000"),
             ("true_yaw_rate", "0.3000"),
             ("true_roll", "0.1745"),
+            ("true_pitch", "0.0873"),
+            ("true_heading", "0.6981"),
             ("true_altitude", "5.000"),
             ("true_climb_mps", "0.500"),
             ("true_north_m", "7.000"),
@@ -99,10 +105,15 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
             ("true_vel_north_mps", "3.000"),
             ("true_vel_east_mps", "4.000"),
             ("est_roll_rate", "0.1000"),
+            ("est_pitch_rate", "0.2000"),
+            ("est_yaw_rate", "0.3000"),
             ("est_roll", "0.2269"),
+            ("est_pitch", "0.0873"),
+            ("est_heading", "1.0472"),
             ("est_altitude", "6.000"),
             ("est_climb_mps", "0.500"),
-            ("tilt_error_deg", "3.000"),
+            // 3° of roll apart, less the 5° nose up: 3° · cos 5°.
+            ("tilt_error_deg", "2.989"),
             ("est_tilt_ok", "1"),
             ("est_heading_ok", "0"),
             ("est_vertical_ok", "1"),
@@ -117,7 +128,10 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
 
 #[test]
 fn tilt_error_ignores_the_heading() {
-    let error_deg = tilt_error_deg(&state(20.0, 0.0, 0.0, 0.0), &state(20.0, 90.0, 0.0, 0.0));
+    let error_deg = tilt_error_deg(
+        &state([20.0, 0.0, 0.0], 0.0, 0.0),
+        &state([20.0, 0.0, 90.0], 0.0, 0.0),
+    );
     check!(error_deg < 0.1, "{error_deg}°");
 }
 
