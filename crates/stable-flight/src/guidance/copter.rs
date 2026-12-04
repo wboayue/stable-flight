@@ -13,9 +13,10 @@
 //!
 //! Piloted inputs mark their setpoint [`idle`](crate::AttitudeSetpoint::idle) while the
 //! throttle is at or below [`idle_throttle`](CopterGuidanceConfig::idle_throttle) (or NaN), as ArduPilot spools to ground idle on
-//! `throttle_zero` in its piloted modes (`ModeStabilize::run`). Waypoint and
-//! land setpoints never are: there's no land detector to tell a touchdown
-//! ([#395](https://github.com/wboayue/stable-flight/issues/395)).
+//! `throttle_zero` in its piloted modes (`ModeStabilize::run`). Altitude-hold, waypoint, and
+//! land flight mark it while the vehicle sits on the ground with nothing asking it up
+//! ([`GroundConfig`]).
+//! An idle setpoint's heading follows the vehicle's.
 //!
 //! [`ThrustLimits`] bound the thrust while flying (all off by default): a floor, a sink guard
 //! for piloted flight, and a ceiling on the tilt boost. A tailsitter's control surfaces need
@@ -58,7 +59,7 @@ pub use altitude_hold::{
     AltitudeHoldConfig, DEFAULT_CLIMB_ACCEL_MPS2, DEFAULT_CLIMB_DEADZONE, DEFAULT_LOCK_SPEED_MPS,
     DEFAULT_MAX_CLIMB_MPS, DEFAULT_MAX_SINK_MPS,
 };
-use ground::GroundState;
+use ground::{Climb, Ground, GroundState};
 pub use ground::{DEFAULT_GROUNDED_TARGET_SHARE, GroundConfig};
 use hover_wind::HoverWind;
 use leg_heading::LegHeading;
@@ -214,7 +215,7 @@ pub struct CopterGuidanceConfig {
     /// A piloted throttle (stick, rate, or absolute-attitude thrust) at or below this is idle,
     /// as is NaN: [`ThrustLimits::min_thrust`] and the sink guard don't raise it, so the motors
     /// can idle on the ground and the pilot can still cut them, and the setpoint is marked
-    /// [`idle`](crate::AttitudeSetpoint::idle), so the stabilizer clears its integrals. Higher:
+    /// [`idle`](crate::AttitudeSetpoint::idle), so the stabilizer holds its integrals. Higher:
     /// more of the stick's bottom left unfloored. In `[0, 1)`. Defaults to
     /// [`DEFAULT_IDLE_THROTTLE`].
     pub idle_throttle: f32,
@@ -630,11 +631,13 @@ impl CopterGuidance {
         }
     }
 
-    /// Pauses (or resumes) the wind estimate's updates, keeping the estimate: for a VTOL's
-    /// guidance while it flies outside hover (a transition, or pusher thrust along the body),
-    /// where the drag model doesn't hold.
-    pub(crate) fn set_wind_paused(&mut self, paused: bool) {
-        self.wind.set_paused(paused);
+    /// Marks a VTOL's guidance as flying outside hover (a transition, or pusher thrust along
+    /// the body), or back in it. Outside hover the wind estimate's updates pause, keeping the
+    /// estimate, since the drag model doesn't hold; and nothing reads as a touchdown, since the
+    /// wing can hold the vehicle up against a target below it as the ground does.
+    pub(crate) fn set_outside_hover(&mut self, outside: bool) {
+        self.wind.set_paused(outside);
+        self.ground.set_outside_hover(outside);
     }
 }
 
@@ -694,17 +697,17 @@ impl Guidance for CopterGuidance {
         if !navigating && !holding_altitude {
             // The altitude loop is idle too: the next waypoint, land, or altitude hold starts
             // its altitude target from the vehicle. Between those three it carries over, so
-            // switching among them doesn't step the target.
+            // switching among them doesn't step the target, nor does the ground reading.
             self.altitude = AltitudeController::default();
             self.altitude_target_m = None;
             self.descent_speed_mps = 0.0;
+            self.ground.reset();
         }
         if !holding_altitude {
             self.hold.reset();
-            self.ground.reset();
         }
 
-        let setpoint = match input {
+        let mut setpoint = match input {
             ControlInput::Attitude(attitude_command) => {
                 Setpoint::Attitude(self.attitude_setpoint(dt, attitude_command, estimated_state))
             }
@@ -734,12 +737,24 @@ impl Guidance for CopterGuidance {
                 Setpoint::BodyRate(self.absolute_rate_setpoint(command, estimated_state))
             }
         };
+        if setpoint.idle() {
+            // On the ground the vehicle can't turn to a heading target, and the heading loop
+            // would push a yaw moment against the ground until liftoff swung it there (#443).
+            // The target follows the vehicle instead, as ArduPilot resets its yaw target at
+            // ground idle (`reset_yaw_target_and_rate` in `ModeStabilize::run`) and PX4 gives
+            // no yaw setpoint landed (`MulticopterPositionControl`).
+            self.follow_heading(estimated_state);
+            if let Setpoint::Attitude(attitude) = &mut setpoint {
+                attitude.heading_rad = self.heading;
+            }
+        }
         self.ground.note_idle(setpoint.idle());
         setpoint
     }
 
     /// Clears the altitude and lateral controller state, the altitude target and its descent,
-    /// the leg, any held waypoint tilt, and altitude-hold flight's ground state, and latches the
+    /// the leg, any held waypoint tilt, altitude-hold flight's height lock, and the ground
+    /// reading (the vehicle starts on the ground), and latches the
     /// current heading as the yaw-hold target. Primed on the ground (no more than
     /// [`airborne_height_m`](CopterGuidanceConfig::airborne_height_m) above the last
     /// ground altitude, or never primed), it also latches the ground altitude and forgets the
@@ -782,6 +797,12 @@ impl Guidance for CopterGuidance {
     /// flies outside hover; `None` before the first update, or without drag coefficients.
     fn wind(&self) -> Option<WindEstimate> {
         self.wind.estimate()
+    }
+
+    /// Whether the vehicle is on the ground, up to liftoff, as altitude-hold, waypoint, and
+    /// land flight read it ([`GroundConfig`]); `None` in the other flights, which don't.
+    fn landed(&self) -> Option<bool> {
+        self.ground.landed()
     }
 }
 
@@ -1076,7 +1097,9 @@ impl CopterGuidance {
     }
 
     /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
-    /// target.
+    /// target. A descending target that the vehicle doesn't follow reads a touchdown. On the
+    /// ground ([`update_ground`](Self::update_ground)), a target at or below the vehicle idles
+    /// the motors, and one above it lifts the vehicle off.
     fn fly_to(
         &mut self,
         dt: f32,
@@ -1087,7 +1110,23 @@ impl CopterGuidance {
         self.set_heading_target(self.heading, estimated_state);
         let tilt_rad = self.tilt_toward(dt, waypoint_command, estimated_state);
 
-        let thrust = self.altitude_thrust(dt, target, estimated_state);
+        // Only a descending target reads a touchdown: a level one below the vehicle is an
+        // overshoot it sinks back from, slower than `stopped_mps` when something else holds it
+        // up (a tailsitter's wing in wind on its belly). `>` and `<` are false for NaN: an
+        // unknown target or altitude neither takes off nor touches down.
+        let climb = if target.altitude_m > estimated_state.position_m.z {
+            Climb::Up
+        } else if target.velocity_mps < 0.0 {
+            Climb::Down
+        } else {
+            Climb::Hold
+        };
+        let ground = self.update_ground(dt, climb, estimated_state);
+        let thrust = if ground == Ground::Idle {
+            0.0
+        } else {
+            self.altitude_thrust(dt, target, estimated_state)
+        };
         self.saturation.tilt = self.tilt_capped;
 
         AttitudeSetpoint {
@@ -1096,10 +1135,7 @@ impl CopterGuidance {
             heading_rad: self.heading,
             thrust,
             transition: false,
-            // Never ground idle: the altitude loop's zero is a vehicle in the air shedding
-            // climb. TODO(#395): idle once a land detector reports a touchdown, as altitude
-            // hold's `update_ground` reads one with no descent needed.
-            idle: false,
+            idle: ground.idle(),
         }
     }
 

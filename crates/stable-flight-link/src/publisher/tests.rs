@@ -164,6 +164,7 @@ fn heartbeat_reports_the_commanded_arm_state_and_mode() {
                     mode,
                     flight_mode: FlightModeReport::copter_only(FlightRegime::Plane),
                     link_ok: true,
+                    landed: None,
                 }),
             "{input:?}"
         );
@@ -194,6 +195,30 @@ fn heartbeat_link_ok_is_false_only_while_a_failsafe_flies_its_fallback() {
                 _ => None,
             });
         check!(heartbeat == Some(link_ok), "{failsafe:?}");
+    }
+}
+
+#[test]
+fn heartbeat_carries_the_ground_reading() {
+    for landed in [None, Some(true), Some(false)] {
+        let loopback = Loopback::<64>::new();
+        let (fc, mut companion) = loopback.split();
+        let mut publisher = LinkPublisher::new(fc, LinkPublisherConfig::default());
+        let record = tick(MS(4), true);
+        let telemetry = TelemetryRecord {
+            landed,
+            ..record.telemetry()
+        };
+
+        publisher.publish(&telemetry);
+
+        let heartbeat = received(&mut companion)
+            .into_iter()
+            .find_map(|msg| match msg {
+                Downlink::Heartbeat { landed, .. } => Some(landed),
+                _ => None,
+            });
+        check!(heartbeat == Some(landed), "{landed:?}");
     }
 }
 

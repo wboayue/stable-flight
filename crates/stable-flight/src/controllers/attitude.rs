@@ -228,9 +228,14 @@ impl AttitudeController {
         self.integrated_error
     }
 
-    /// Zeroes the integral, keeping the derivative history.
-    pub(crate) fn clear_integral(&mut self) {
-        self.integrated_error = Vec2::zeros();
+    /// Zeroes the integral, keeping the derivative history, and returns what it was.
+    pub(crate) fn take_integral(&mut self) -> Vec2 {
+        core::mem::take(&mut self.integrated_error)
+    }
+
+    /// Puts back an integral [`take_integral`](Self::take_integral) returned.
+    pub(crate) fn restore_integral(&mut self, integrated_error: Vec2) {
+        self.integrated_error = integrated_error;
     }
 
     /// Rescales the integral for a change of integral gain from `old` to `new`, so the next

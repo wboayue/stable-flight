@@ -181,6 +181,7 @@ fn every_downlink_variant_round_trips() {
                 refusal: None,
             },
             link_ok: false,
+            landed: Some(true),
         },
         Downlink::State(sample_state()),
         Downlink::Output(Output::default()),
@@ -193,6 +194,7 @@ fn every_downlink_variant_round_trips() {
             mode: ControlMode::Land,
             flight_mode: FlightModeReport::copter_only(FlightRegime::Plane),
             link_ok: true,
+            landed: None,
         },
         Downlink::Record(worst_case_record()),
         Downlink::Record(record.clone()),
@@ -224,6 +226,7 @@ fn every_downlink_variant_round_trips() {
             mode: ControlMode::AbsoluteRate,
             flight_mode: FlightModeReport::plane_only(FlightRegime::Copter),
             link_ok: true,
+            landed: Some(false),
         },
         Downlink::Param(ParamValue {
             name: name("GUID_TILT_MAX"),

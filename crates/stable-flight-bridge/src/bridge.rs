@@ -93,6 +93,7 @@ struct FcStatus {
     armed: bool,
     mode: ControlMode,
     flight_mode: FlightModeReport,
+    landed: Option<bool>,
 }
 
 /// Presents a flight controller on the native link as a MAVLink autopilot. The message-by-message
@@ -178,6 +179,7 @@ impl Bridge {
                 armed,
                 mode,
                 flight_mode,
+                landed,
                 ..
             } => {
                 if alive.is_none() {
@@ -190,6 +192,7 @@ impl Bridge {
                     armed: *armed,
                     mode: *mode,
                     flight_mode: *flight_mode,
+                    landed: *landed,
                 });
                 self.state.on_flight_mode(flight_mode.mode);
                 self.commands
@@ -198,7 +201,7 @@ impl Bridge {
             Downlink::Param(param) => self.params.on_param(param, out),
             Downlink::State(state) => {
                 if let Some(fc) = alive {
-                    self.state.on_state(state, fc.armed, fc.mode);
+                    self.state.on_state(state, fc.armed, fc.mode, fc.landed);
                 }
             }
             Downlink::Output(output) if alive.is_some() => {

@@ -161,6 +161,11 @@ impl<G: Guidance> Guidance for View<G> {
     fn wind(&self) -> Option<WindEstimate> {
         self.inner.wind()
     }
+
+    /// The inner guidance's.
+    fn landed(&self) -> Option<bool> {
+        self.inner.landed()
+    }
 }
 
 impl<S: Stabilizer> Stabilizer for View<S> {

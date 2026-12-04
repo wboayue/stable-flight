@@ -381,7 +381,7 @@ impl Guidance for QuadPlaneGuidance {
         // The drag model needs all thrust along the lift rotors' axis: no transition, and no
         // pusher thrust on the last tick, which this tick's state still carries.
         self.hover
-            .set_wind_paused(step.mode != FlightMode::Copter || self.pusher_thrust > 0.0);
+            .set_outside_hover(step.mode != FlightMode::Copter || self.pusher_thrust > 0.0);
         let transition = self.config.transition;
 
         let setpoint = match step.mode {
@@ -484,6 +484,11 @@ impl Guidance for QuadPlaneGuidance {
     /// The hover guidance's, updated while it flies.
     fn wind(&self) -> Option<WindEstimate> {
         self.hover.wind()
+    }
+
+    /// The hover guidance's, as it last read the ground.
+    fn landed(&self) -> Option<bool> {
+        self.hover.landed()
     }
 }
 

@@ -92,6 +92,7 @@ pub trait Columns {
 /// #     failsafe: None,
 /// #     flight_mode: FlightModeReport::default(),
 /// #     wind: None,
+/// #     landed: None,
 /// # };
 ///
 /// let mut recorder = CsvRecorder::new(Some(Vec::new()), CopterColumns).expect("header written");

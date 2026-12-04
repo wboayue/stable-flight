@@ -178,9 +178,14 @@ impl YawController {
         self.integrated_error
     }
 
-    /// Zeroes the integral, keeping the derivative history.
-    pub(crate) fn clear_integral(&mut self) {
-        self.integrated_error = 0.0;
+    /// Zeroes the integral, keeping the derivative history, and returns what it was.
+    pub(crate) fn take_integral(&mut self) -> f32 {
+        core::mem::take(&mut self.integrated_error)
+    }
+
+    /// Puts back an integral [`take_integral`](Self::take_integral) returned.
+    pub(crate) fn restore_integral(&mut self, integrated_error: f32) {
+        self.integrated_error = integrated_error;
     }
 
     /// Rescales the integral for a change of integral gain from `old` to `new`, so the next

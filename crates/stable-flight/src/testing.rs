@@ -157,6 +157,7 @@ pub struct RecordedTick {
     pub failsafe: Option<FailsafeState>,
     pub flight_mode: FlightModeReport,
     pub wind: Option<WindEstimate>,
+    pub landed: Option<bool>,
 }
 
 impl RecordedTick {
@@ -173,6 +174,7 @@ impl RecordedTick {
             failsafe: self.failsafe,
             flight_mode: self.flight_mode,
             wind: self.wind,
+            landed: self.landed,
         }
     }
 }
@@ -190,6 +192,7 @@ impl From<&TelemetryRecord<'_>> for RecordedTick {
             failsafe: record.failsafe,
             flight_mode: record.flight_mode,
             wind: record.wind,
+            landed: record.landed,
         }
     }
 }
@@ -224,6 +227,7 @@ impl From<&TelemetryRecord<'_>> for RecordedTick {
 ///         failsafe: None,
 ///         flight_mode: Default::default(),
 ///         wind: None,
+///         landed: None,
 ///     });
 /// }
 ///

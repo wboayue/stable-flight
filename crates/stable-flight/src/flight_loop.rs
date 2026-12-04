@@ -206,6 +206,11 @@ where
             failsafe: self.commander.failsafe(),
             flight_mode,
             wind: self.guidance.wind(),
+            landed: if self.armed {
+                self.guidance.landed()
+            } else {
+                None
+            },
         });
     }
 }

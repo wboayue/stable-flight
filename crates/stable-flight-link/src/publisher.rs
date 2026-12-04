@@ -53,7 +53,7 @@ impl Default for LinkPublisherConfig {
 /// almost nothing. One frame buffer, kept in the struct, serves every send. Send failures are
 /// counted ([`send_errors`](Self::send_errors)), never returned: telemetry is fire-and-forget.
 ///
-/// [`Downlink::Heartbeat`] reports the command's arm state and [`mode`](stable_flight::ControlInput::mode);
+/// [`Downlink::Heartbeat`] reports the command's arm state, [`mode`](stable_flight::ControlInput::mode), and the record's [`landed`](TelemetryRecord::landed);
 /// `link_ok` is `false` while a failsafe flies its fallback (the record's
 /// [`failsafe`](stable_flight::TelemetryRecord::failsafe)), and `true` otherwise. Each change
 /// of failsafe state is announced once as [`Downlink::Status`] text for the pilot ("Link quiet:
@@ -161,6 +161,7 @@ impl<T: LinkTx> TelemetryPublisher for LinkPublisher<'_, T> {
                 mode: record.command.input.mode(),
                 flight_mode: record.flight_mode,
                 link_ok: record.failsafe != Some(FailsafeState::Fallback),
+                landed: record.landed,
             });
         }
         if self.state.ready(record.dt) {

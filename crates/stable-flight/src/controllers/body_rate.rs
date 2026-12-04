@@ -267,10 +267,16 @@ impl BodyRateController {
         })
     }
 
-    /// Zeroes every axis's integral, keeping the derivative history.
-    pub(crate) fn clear_integral(&mut self) {
-        for axis in &mut self.axes {
-            axis.integral = 0.0;
+    /// Zeroes every axis's integral, keeping the derivative history, and returns what they
+    /// were.
+    pub(crate) fn take_integral(&mut self) -> Vec3 {
+        Vec3::from_fn(|axis, _| core::mem::take(&mut self.axes[axis].integral))
+    }
+
+    /// Puts back integrals [`take_integral`](Self::take_integral) returned.
+    pub(crate) fn restore_integral(&mut self, integrals: Vec3) {
+        for (axis, integral) in self.axes.iter_mut().zip(integrals.iter()) {
+            axis.integral = *integral;
         }
     }
 

@@ -34,6 +34,19 @@ impl Stack {
     }
 }
 
+/// How far below a state [`prime_aloft`] puts the ground, in meters: well past
+/// `airborne_height_m`.
+const GROUND_BELOW_M: f32 = 10.0;
+
+/// Primes `guidance` as armed on the ground [`GROUND_BELOW_M`] below `state`, so `state` is in
+/// flight.
+fn prime_aloft(guidance: &mut CopterGuidance, state: &VehicleState) {
+    guidance.prime(&VehicleState {
+        position_m: state.position_m - Vec3::new(0.0, 0.0, GROUND_BELOW_M),
+        ..state.clone()
+    });
+}
+
 /// A stop at `position_m` with no speed cap, seen from the origin at rest.
 fn lateral_toward(position_m: Vec2) -> (LateralTarget, LateralEstimate) {
     let target = LateralTarget {
@@ -181,9 +194,10 @@ fn commands_map_to_setpoints() {
                 yaw: 1.0,
                 ..Default::default()
             }),
-            // Throttle at 0 is idle.
+            // Throttle at 0 is idle, and an idle heading follows the vehicle's: the yaw stick
+            // doesn't slew it.
             Setpoint::Attitude(AttitudeSetpoint {
-                heading_rad: wrap_angle(0.7 + DEFAULT_STICK_YAW_RATE_RADPS * 0.004),
+                heading_rad: wrap_angle(0.7),
                 idle: true,
                 ..Default::default()
             }),
@@ -222,7 +236,7 @@ fn commands_map_to_setpoints() {
     ];
     for (command, expected) in cases {
         let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
-        guidance.prime(&state);
+        prime_aloft(&mut guidance, &state);
         let setpoint = guidance.guide(0.004, FlightRegime::Copter, &command, &state);
         assert!(setpoint == expected, "{command:?} gave {setpoint:?}");
     }
@@ -244,12 +258,17 @@ fn waypoint_leg_holds_the_heading_hold_target() {
         heading_rad: 0.7,
         ..Default::default()
     };
-    guidance.prime(&state);
+    prime_aloft(&mut guidance, &state);
+    // Throttle above idle: an idle heading follows the vehicle instead.
     let yaw_right = ControlInput::Attitude(AttitudeCommand {
         yaw: 1.0,
+        throttle: 0.5,
         ..Default::default()
     });
-    let centred = ControlInput::Attitude(AttitudeCommand::default());
+    let centred = ControlInput::Attitude(AttitudeCommand {
+        throttle: 0.5,
+        ..Default::default()
+    });
     let waypoint = ControlInput::Waypoint(WaypointCommand::default());
 
     let mut before = 0.0;
@@ -323,7 +342,7 @@ fn waypoint_flight_turns_along_the_leg() {
             heading_rad: heading,
             ..Default::default()
         };
-        guidance.prime(&state);
+        prime_aloft(&mut guidance, &state);
         let setpoint = guidance.guide(
             dt,
             FlightRegime::Copter,
@@ -378,7 +397,7 @@ fn a_leg_keeps_the_direction_it_began_with() {
     ];
     for (case, phases, expected) in cases {
         let mut guidance = CopterGuidance::new(never_yielding());
-        guidance.prime(&VehicleState::default());
+        prime_aloft(&mut guidance, &VehicleState::default());
         let mut heading = f32::NAN;
         for (command, north_m, east_m) in phases {
             let state = state_at(north_m, east_m, 0.0);
@@ -418,7 +437,7 @@ fn a_config_change_mid_leg_applies_as_documented() {
     ];
     for (case, config, expected) in cases {
         let mut guidance = CopterGuidance::new(never_yielding());
-        guidance.prime(&VehicleState::default());
+        prime_aloft(&mut guidance, &VehicleState::default());
         guidance.guide(0.004, FlightRegime::Copter, &east, &state);
         guidance.set_config(config).expect("valid config");
         let mut heading = f32::NAN;
@@ -440,7 +459,7 @@ fn waypoint_turn_depends_on_time_not_tick_count() {
     for (dt, ticks) in cases {
         let mut guidance = CopterGuidance::new(never_yielding());
         let state = VehicleState::default();
-        guidance.prime(&state);
+        prime_aloft(&mut guidance, &state);
         for _ in 0..ticks {
             guidance.guide(dt, FlightRegime::Copter, &east, &state);
         }
@@ -485,7 +504,7 @@ fn a_stuck_heading_is_yielded() {
             angular_velocity_radps: Vec3::new(0.0, 0.0, yaw_radps),
             ..Default::default()
         };
-        guidance.prime(&state);
+        prime_aloft(&mut guidance, &state);
         let mut heading = f32::NAN;
         for _ in 0..ticks_for(seconds) {
             heading = heading_of(guidance.guide(0.004, FlightRegime::Copter, &east, &state));
@@ -530,7 +549,7 @@ fn a_yielded_heading_follows_the_vehicle_until_the_leg_changes() {
     ];
     for (case, phases, expected) in cases {
         let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
-        guidance.prime(&at(0.0));
+        prime_aloft(&mut guidance, &at(0.0));
         let mut heading = f32::NAN;
         for &(command, vehicle_rad, seconds) in phases {
             for _ in 0..ticks_for(seconds) {
@@ -620,7 +639,7 @@ fn a_waypoint_heading_is_turned_to_at_the_heading_rate() {
             heading_rad: vehicle_rad,
             ..Default::default()
         };
-        guidance.prime(&state);
+        prime_aloft(&mut guidance, &state);
         let waypoint = ControlInput::Waypoint(WaypointCommand {
             position_m: Vec2::new(north_m, east_m),
             heading_rad: Some(heading_rad),
@@ -650,7 +669,7 @@ fn a_dropped_heading_starts_a_fresh_leg() {
     });
     let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
     let state = VehicleState::default();
-    guidance.prime(&state);
+    prime_aloft(&mut guidance, &state);
     let mut heading = f32::NAN;
     for (command, seconds) in [(&east, 2.0), (&facing, 1.0), (&east, 0.4)] {
         for _ in 0..ticks_for(seconds) {
@@ -710,13 +729,16 @@ fn heading_holds_with_the_slew_off_and_in_land_flight() {
 fn stick_flight_keeps_the_heading_a_leg_turned_to() {
     let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
     let state = VehicleState::default();
-    guidance.prime(&state);
+    prime_aloft(&mut guidance, &state);
     let east = waypoint_toward(0.0, 100.0);
     let mut turned = 0.0;
     for _ in 0..10 {
         turned = heading_of(guidance.guide(0.004, FlightRegime::Copter, &east, &state));
     }
-    let centred = ControlInput::Attitude(AttitudeCommand::default());
+    let centred = ControlInput::Attitude(AttitudeCommand {
+        throttle: 0.5,
+        ..Default::default()
+    });
     let after = heading_of(guidance.guide(0.004, FlightRegime::Copter, &centred, &state));
     approx::assert_relative_eq!(
         turned,
@@ -781,9 +803,11 @@ fn rate_flight_hands_over_the_current_heading_from(rate: ControlInput) {
 /// afterward keeps it; a NaN heading holds the target it had.
 #[test]
 fn absolute_attitude_sets_the_heading_hold_target() {
+    // Thrust above idle: an idle heading follows the vehicle instead.
     let absolute = |heading_rad| {
         ControlInput::AbsoluteAttitude(AbsoluteAttitudeCommand {
             heading_rad,
+            thrust: 0.5,
             ..Default::default()
         })
     };
@@ -801,13 +825,16 @@ fn absolute_attitude_sets_the_heading_hold_target() {
     ];
     for (heading_rad, expected) in cases {
         let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
-        guidance.prime(&state);
+        prime_aloft(&mut guidance, &state);
         let during =
             heading_of(guidance.guide(0.004, FlightRegime::Copter, &absolute(heading_rad), &state));
         let after = heading_of(guidance.guide(
             0.004,
             FlightRegime::Copter,
-            &ControlInput::Attitude(AttitudeCommand::default()),
+            &ControlInput::Attitude(AttitudeCommand {
+                throttle: 0.5,
+                ..Default::default()
+            }),
             &state,
         ));
         approx::assert_relative_eq!(during, expected, epsilon = 1e-5);
@@ -1202,12 +1229,13 @@ fn heading_slew_depends_on_time_not_tick_count() {
     let cases = [(0.004, 250), (0.01, 100), (0.002, 500)];
     let yaw_right = ControlInput::Attitude(AttitudeCommand {
         yaw: 1.0,
+        throttle: 0.5,
         ..Default::default()
     });
     for (dt, ticks) in cases {
         let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
         let state = VehicleState::default();
-        guidance.prime(&state);
+        prime_aloft(&mut guidance, &state);
         for _ in 0..ticks {
             guidance.guide(dt, FlightRegime::Copter, &yaw_right, &state);
         }
@@ -2026,7 +2054,7 @@ fn reports_what_the_last_guide_clipped() {
     ];
     for (input, state, (tilt, thrust)) in cases {
         let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
-        guidance.prime(state);
+        prime_aloft(&mut guidance, state);
         guidance.guide(0.004, FlightRegime::Copter, &input, state);
         let saturation = guidance.saturation();
         assert!(
@@ -2037,7 +2065,7 @@ fn reports_what_the_last_guide_clipped() {
 
     // A target latched at rest, overtaken by a fast climb, damps thrust to 0.
     let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
-    guidance.prime(&level);
+    prime_aloft(&mut guidance, &level);
     let far_above = waypoint(0.0, -100.0);
     guidance.guide(0.004, FlightRegime::Copter, &far_above, &level);
     guidance.guide(0.004, FlightRegime::Copter, &far_above, &shooting_up);
@@ -2045,7 +2073,7 @@ fn reports_what_the_last_guide_clipped() {
 
     // The capped tilt is held between lateral-loop runs, and priming clears it.
     let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
-    guidance.prime(&level);
+    prime_aloft(&mut guidance, &level);
     guidance.guide(0.004, FlightRegime::Copter, &waypoint(1000.0, 0.0), &level);
     guidance.guide(0.004, FlightRegime::Copter, &waypoint(1000.0, 0.0), &level); // loop not due: held
     assert!(guidance.saturation().tilt);
@@ -2057,7 +2085,19 @@ fn reports_what_the_last_guide_clipped() {
 fn guidance_at(altitude_m: f32) -> (CopterGuidance, VehicleState) {
     let state = state_at(0.0, 0.0, altitude_m);
     let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
-    guidance.prime(&state);
+    prime_aloft(&mut guidance, &state);
+    (guidance, state)
+}
+
+/// A sink, in m/s, too fast to read as held still on the ground (`stopped_mps` is 0.1): a
+/// vehicle at a fixed altitude lagging a target that descends below it, not one the ground
+/// holds up.
+const LAGGING_SINK_MPS: f32 = 0.2;
+
+/// [`guidance_at`], the vehicle sinking at [`LAGGING_SINK_MPS`].
+fn lagging_at(altitude_m: f32) -> (CopterGuidance, VehicleState) {
+    let (guidance, mut state) = guidance_at(altitude_m);
+    state.velocity_mps.z = -LAGGING_SINK_MPS;
     (guidance, state)
 }
 
@@ -2098,7 +2138,7 @@ fn altitude_target_descends_at_the_limit_and_climbs_at_once() {
             30,
             Some(10.0 - ramped_drop_m(30, DT, DEFAULT_MAX_DESCENT_MPS)),
         ),
-        (-100.0, 400, Some(10.0 - DEFAULT_ALTITUDE_LEASH_M)), // the vehicle holds still: leashed
+        (-100.0, 400, Some(10.0 - DEFAULT_ALTITUDE_LEASH_M)), // the vehicle lags: leashed
         (9.5, 1_000, Some(9.5)),                              // reached: holds the waypoint
         (9.5, 500, Some(9.5)),                                // eased within 1 mm in 5 s
         // Near the waypoint, the first tick: lowered at the ramp's 0.01 m/s, below P (1.5)
@@ -2112,7 +2152,7 @@ fn altitude_target_descends_at_the_limit_and_climbs_at_once() {
         (f32::NAN, 1, None),
     ];
     for (waypoint_m, ticks, expected) in cases {
-        let (mut guidance, state) = guidance_at(10.0);
+        let (mut guidance, state) = lagging_at(10.0);
         for _ in 0..ticks {
             guidance.guide(DT, FlightRegime::Copter, &waypoint_at(waypoint_m), &state);
         }
@@ -2125,12 +2165,12 @@ fn altitude_target_descends_at_the_limit_and_climbs_at_once() {
     }
 }
 
-/// A descent toward a far waypoint, the vehicle holding still, runs its target out to the
+/// A descent toward a far waypoint, the vehicle lagging it, runs its target out to the
 /// configured `altitude_leash_m` below it.
 #[test]
 fn descent_target_stops_at_the_configured_leash() {
     for leash_m in [0.5, DEFAULT_ALTITUDE_LEASH_M, 3.0] {
-        let (mut guidance, state) = guidance_at(10.0);
+        let (mut guidance, state) = lagging_at(10.0);
         guidance.config.altitude_leash_m = leash_m;
         for _ in 0..1500 {
             guidance.guide(0.004, FlightRegime::Copter, &waypoint_at(-100.0), &state);
@@ -2315,7 +2355,7 @@ fn descent_target_stays_on_a_leash_below_the_vehicle() {
     let drop_m = ramped_drop_m(TICKS, DT, DEFAULT_MAX_DESCENT_MPS);
     // (case, vehicle altitude on each tick, expected latched target), waypoint far below
     let cases: [(&str, AltitudeAt, f32); 4] = [
-        ("still", |_| 10.0, 10.0 - DEFAULT_ALTITUDE_LEASH_M),
+        ("lagging", |_| 10.0, 10.0 - DEFAULT_ALTITUDE_LEASH_M),
         (
             "climbing",
             |tick| 10.0 + 0.02 * tick as f32,
@@ -2333,7 +2373,7 @@ fn descent_target_stays_on_a_leash_below_the_vehicle() {
         ),
     ];
     for (case, altitude_m, expected) in cases {
-        let (mut guidance, mut state) = guidance_at(10.0);
+        let (mut guidance, mut state) = lagging_at(10.0);
         for tick in 1..=TICKS {
             state.position_m.z = altitude_m(tick);
             guidance.guide(DT, FlightRegime::Copter, &waypoint_at(-100.0), &state);
@@ -2448,14 +2488,14 @@ fn land_descends_at_land_speed_on_a_leash() {
         position_m: Vec2::new(3.0, 0.0),
     });
     let ramped_m = |ticks| ramped_drop_m(ticks, DT, DEFAULT_LAND_SPEED_MPS);
-    // (ticks, expected latched target) with the vehicle held at 10 m
+    // (ticks, expected latched target) with the vehicle at 10 m
     let cases = [
         (1, 10.0 - ramped_m(1)),
         (9, 10.0 - ramped_m(9)),
         (20, 10.0 - DEFAULT_ALTITUDE_LEASH_M),
     ];
     for (ticks, expected) in cases {
-        let (mut guidance, state) = guidance_at(10.0);
+        let (mut guidance, state) = lagging_at(10.0);
         let mut setpoint = AttitudeSetpoint::default();
         for _ in 0..ticks {
             setpoint = attitude(guidance.guide(DT, FlightRegime::Copter, &land, &state));
@@ -2465,22 +2505,12 @@ fn land_descends_at_land_speed_on_a_leash() {
         assert!(setpoint.pitch_rad < 0.0, "noses toward the land position");
     }
 
-    // On the ground the leashed target settles thrust below hover, not at zero.
-    let (mut guidance, state) = guidance_at(0.0);
-    let mut thrust = 0.0;
-    for _ in 0..50 {
-        thrust = attitude(guidance.guide(DT, FlightRegime::Copter, &land, &state)).thrust;
-    }
-    let hover = crate::controllers::DEFAULT_HOVER_THRUST;
-    assert!(
-        thrust > 0.2 * hover && thrust < 0.8 * hover,
-        "thrust {thrust}"
-    );
-
+    let (mut guidance, state) = lagging_at(10.0);
+    guidance.guide(DT, FlightRegime::Copter, &land, &state);
     guidance.guide(DT, FlightRegime::Copter, &ControlInput::default(), &state);
     assert!(guidance.altitude_target_m.is_none());
     guidance.guide(DT, FlightRegime::Copter, &land, &state);
-    guidance.prime(&state);
+    prime_aloft(&mut guidance, &state);
     assert!(guidance.altitude_target_m.is_none());
 }
 
@@ -2646,8 +2676,9 @@ fn rejects_stick_leash_and_wind_limits_out_of_range() {
     }
 }
 
-/// Full yaw stick slews the heading-hold target at the configured `stick_yaw_rate_radps`, and
-/// a throttle at or below the configured `idle_throttle` passes the thrust floor.
+/// Full yaw stick slews the heading-hold target at the configured `stick_yaw_rate_radps` above
+/// the configured `idle_throttle`, and a throttle at or below it passes the thrust floor, its
+/// heading following the vehicle's.
 #[test]
 fn piloted_flight_follows_the_configured_stick_rate_and_idle() {
     let config = CopterGuidanceConfig {
@@ -2659,24 +2690,28 @@ fn piloted_flight_follows_the_configured_stick_rate_and_idle() {
         },
         ..Default::default()
     };
-    let mut guidance = CopterGuidance::new(config);
-    guidance.prime(&VehicleState::default());
-    let full_yaw = ControlInput::Attitude(AttitudeCommand {
-        yaw: 1.0,
-        throttle: 0.15,
-        ..Default::default()
-    });
-    let Setpoint::Attitude(setpoint) = guidance.guide(
-        0.004,
-        FlightRegime::Copter,
-        &full_yaw,
-        &VehicleState::default(),
-    ) else {
-        unreachable!("attitude commands yield attitude setpoints");
+    let full_yaw = |throttle| {
+        ControlInput::Attitude(AttitudeCommand {
+            yaw: 1.0,
+            throttle,
+            ..Default::default()
+        })
     };
-    approx::assert_relative_eq!(setpoint.heading_rad, 2.0 * 0.004, epsilon = 1e-6);
-    assert!(setpoint.idle);
-    approx::assert_relative_eq!(setpoint.thrust, 0.15, epsilon = 1e-6);
+    // (throttle, expected heading target, idle, thrust)
+    let cases = [(0.6, 2.0 * 0.004, false, 0.6), (0.15, 0.0, true, 0.15)];
+    for (throttle, heading_rad, idle, thrust) in cases {
+        let mut guidance = CopterGuidance::new(config);
+        prime_aloft(&mut guidance, &VehicleState::default());
+        let setpoint = attitude(guidance.guide(
+            0.004,
+            FlightRegime::Copter,
+            &full_yaw(throttle),
+            &VehicleState::default(),
+        ));
+        approx::assert_relative_eq!(setpoint.heading_rad, heading_rad, epsilon = 1e-6);
+        assert!(setpoint.idle == idle, "{throttle}");
+        approx::assert_relative_eq!(setpoint.thrust, thrust, epsilon = 1e-6);
+    }
 }
 
 /// Attitude-mode sticks centered, at `throttle`.
@@ -2709,7 +2744,7 @@ fn limited(thrust: ThrustLimits, state: &VehicleState) -> CopterGuidance {
         thrust,
         ..Default::default()
     });
-    guidance.prime(state);
+    prime_aloft(&mut guidance, state);
     guidance
 }
 
@@ -3174,18 +3209,18 @@ fn priming_in_the_air_keeps_the_wind() {
 fn a_paused_wind_estimate_keeps_its_value() {
     let hover = ControlInput::Waypoint(WaypointCommand::default());
     let mut guidance = wind_guidance();
-    guidance.set_wind_paused(true);
+    guidance.set_outside_hover(true);
     for _ in 0..ticks_for(2.0) {
         guidance.guide(0.004, FlightRegime::Copter, &hover, &pushed_east_at(5.0));
     }
     assert!(guidance.wind().is_none());
 
-    guidance.set_wind_paused(false);
+    guidance.set_outside_hover(false);
     for _ in 0..ticks_for(10.0) {
         guidance.guide(0.004, FlightRegime::Copter, &hover, &pushed_east_at(5.0));
     }
     let settled = guidance.wind();
-    guidance.set_wind_paused(true);
+    guidance.set_outside_hover(true);
     let calm = VehicleState {
         acceleration_mps2: Vec3::zeros(),
         ..pushed_east_at(5.0)
@@ -3247,16 +3282,18 @@ fn turns_a_wingtip_into_the_wind_while_holding_or_landing() {
         ..Default::default()
     });
     let land = ControlInput::Land(LandCommand::default());
-    // (case, min wind m/s, input, expected heading-hold target deg)
-    let cases: [(&str, f32, &ControlInput, f32); 5] = [
-        ("hold", 1.0, &hold, -10.0),
-        ("land", 1.0, &land, -10.0),
-        ("off", 0.0, &hold, 30.0),
-        ("waypoint heading wins", 1.0, &facing, 45.0),
-        ("long leg turns along it", 1.0, &east_leg, 90.0),
+    // (case, min wind m/s, input, sink m/s, expected heading-hold target deg); the land sinks,
+    // so it isn't held up as if on the ground.
+    let cases: [(&str, f32, &ControlInput, f32, f32); 5] = [
+        ("hold", 1.0, &hold, 0.0, -10.0),
+        ("land", 1.0, &land, DEFAULT_LAND_SPEED_MPS, -10.0),
+        ("off", 0.0, &hold, 0.0, 30.0),
+        ("waypoint heading wins", 1.0, &facing, 0.0, 45.0),
+        ("long leg turns along it", 1.0, &east_leg, 0.0, 90.0),
     ];
-    for (case, min_speed_mps, input, expected_deg) in cases {
-        let (mut guidance, state) = in_east_wind(min_speed_mps);
+    for (case, min_speed_mps, input, sink_mps, expected_deg) in cases {
+        let (mut guidance, mut state) = in_east_wind(min_speed_mps);
+        state.velocity_mps.z = -sink_mps;
         let mut setpoint = AttitudeSetpoint::default();
         for _ in 0..TICKS {
             setpoint = attitude(guidance.guide(DT, FlightRegime::Copter, input, &state));
