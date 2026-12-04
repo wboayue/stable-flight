@@ -9,6 +9,8 @@
 //! - [`RecordingTelemetry`]: keeps copies of the last `N` ticks in a fixed-size ring.
 //! - [`settled_yaw_rate`]: closed-loop check of a body-rate config's yaw loop against a
 //!   constant torque, e.g. an airframe's measured hover yaw imbalance.
+//! - [`ideal_sensors`]: what perfect sensors read in a given state, to feed an
+//!   [`Estimator`](crate::estimation::Estimator).
 //! - [`conformance`]: physical scenarios that check a backend's `VehicleState` against the
 //!   frame contract, and [`conformance_tests!`](crate::conformance_tests) to run them.
 //!
@@ -23,6 +25,8 @@
 use core::time::Duration;
 
 use crate::controllers::{BodyRateController, BodyRateControllerConfig};
+use crate::estimation::wind::specific_force_ned;
+use crate::estimation::{BaroSample, ImuSample, MagSample, SensorFrame};
 use crate::{
     Actuator, ActuatorCommand, Command, Commander, ControlOutput, FailsafeState, FlightModeReport,
     Saturation, Setpoint, StateSource, TelemetryPublisher, TelemetryRecord, Vec3, VehicleState,
@@ -330,4 +334,38 @@ pub fn settled_yaw_rate(config: &BodyRateControllerConfig, disturbance: f32) -> 
         rate_radps += YAW_MODEL_GAIN * (moment.z - disturbance) * YAW_MODEL_DT;
     }
     rate_radps
+}
+
+/// The Earth's field [`ideal_sensors`] reads, in µT (north, east, down): a mid-latitude one,
+/// steeply down, with no declination.
+pub const IDEAL_FIELD_NED_UT: Vec3 = Vec3::new(20.0, 0.0, 45.0);
+
+/// What an IMU, barometer, and magnetometer without noise, bias, or lag read on a vehicle in
+/// `state`: the input that should lead an estimator back to it.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight::testing::ideal_sensors;
+/// use stable_flight::{GRAVITY, Vec3, VehicleState};
+///
+/// // Level and still: the accelerometer feels the ground pushing up.
+/// let frame = ideal_sensors(&VehicleState::default());
+/// let imu = frame.imu.expect("always reads");
+/// assert_eq!(imu.specific_force_mps2, Vec3::new(0.0, 0.0, -GRAVITY));
+/// ```
+pub fn ideal_sensors(state: &VehicleState) -> SensorFrame {
+    let ned_to_body = state.attitude.inverse();
+    SensorFrame {
+        imu: Some(ImuSample {
+            gyro_radps: state.angular_velocity_radps,
+            specific_force_mps2: ned_to_body * specific_force_ned(state),
+        }),
+        baro: Some(BaroSample {
+            altitude_m: state.position_m.z,
+        }),
+        mag: Some(MagSample {
+            field_ut: ned_to_body * IDEAL_FIELD_NED_UT,
+        }),
+    }
 }

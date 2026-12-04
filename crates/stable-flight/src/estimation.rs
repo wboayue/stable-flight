@@ -10,8 +10,12 @@
 //! [`Fused`] joins the two into the [`StateSource`](crate::StateSource) the flight loop reads,
 //! so neither the loop nor a simulator backend that reports the true state knows about sensors.
 //!
+//! [`complementary`] is the reference estimator: attitude and height from an IMU, a
+//! magnetometer, and a barometer.
+//!
 //! [`wind`] estimates the wind from the state.
 
+pub mod complementary;
 mod fused;
 mod sensors;
 pub mod wind;
