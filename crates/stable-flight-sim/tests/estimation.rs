@@ -118,6 +118,9 @@ fn altitude_hold_flies_on_the_estimate_through_stick_pushes() {
     const TILT_ERROR_DEG: f32 = 9.0;
     /// Worst height error, in m: measured 0.20 m (#241), half over.
     const HEIGHT_ERROR_M: f32 = 0.3;
+    /// Speed left at the end, in m/s: measured 0.07 m/s (#241), most of it the drift the pushes
+    /// leave, which nothing measures.
+    const END_SPEED_MPS: f32 = 0.15;
 
     // Half stick each way on roll, then on pitch, then a turn, hovering between.
     let mut flight_loop = sensed_loop(|t| {
@@ -154,11 +157,20 @@ fn altitude_hold_flies_on_the_estimate_through_stick_pushes() {
     check!(height_m < HEIGHT_ERROR_M, "{height_m} m");
     let truth = &flight_loop.vehicle().truth;
     check!(truth.position_m.z > 5.0);
-    check!(truth.velocity_mps.norm() < 0.2, "{}", truth.velocity_mps);
+    check!(
+        truth.velocity_mps.norm() < END_SPEED_MPS,
+        "{}",
+        truth.velocity_mps
+    );
 }
 
 #[test]
 fn a_waypoint_with_no_position_to_fly_by_is_hovered_level() {
+    /// Worst tilt, in degrees, and distance from 8 m over the start at the end, in m: both
+    /// measured 0 in still air (#241). Flown on a position of 0 they are 39° and 578 m.
+    const TILT_DEG: f32 = 0.5;
+    const OFF_M: f32 = 0.1;
+
     let mut flight_loop = sensed_loop(|_| {
         ControlInput::Waypoint(WaypointCommand {
             position_m: Vec2::new(10.0, 0.0),
@@ -176,8 +188,8 @@ fn a_waypoint_with_no_position_to_fly_by_is_hovered_level() {
     });
 
     let vehicle = flight_loop.vehicle();
-    check!(tilt_deg < 1.0);
-    check!((vehicle.truth.position_m - Vec3::new(0.0, 0.0, 8.0)).norm() < 0.2);
+    check!(tilt_deg < TILT_DEG);
+    check!((vehicle.truth.position_m - Vec3::new(0.0, 0.0, 8.0)).norm() < OFF_M);
     let everything_but_horizontal = EstimatorHealth {
         tilt: true,
         heading: true,

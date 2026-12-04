@@ -157,7 +157,7 @@ fn learns_a_gyro_bias_and_holds_attitude_under_it() {
         worst_tilt_deg = worst_tilt_deg.max(tilt_error_deg(&state, &truth));
     }
 
-    // 5.2° on the prototype (#241); the docs say 5°.
+    // Measured 5.2° (#241).
     check!(worst_tilt_deg < 6.0, "{worst_tilt_deg}°");
     check!(tilt_error_deg(&state, &truth) < 0.1);
     check!(heading_error_deg(&state, &truth) < 0.5);
@@ -174,6 +174,62 @@ fn takes_out_no_more_gyro_bias_than_configured() {
     let mut filter = ComplementaryFilter::default();
     hold(&mut filter, &frame, 60.0);
     check!(filter.gyro_bias_radps().x == DEFAULT_MAX_GYRO_BIAS_RADPS);
+}
+
+#[test]
+fn learns_no_gyro_bias_in_a_turn() {
+    // Turning past the limit by the gyro, still by the other sensor: corrections all one way.
+    let level = ideal_sensors(&VehicleState::default());
+    let rate_radps = DEFAULT_BIAS_MAX_RATE_RADPS + 0.01;
+    for (corrected_by, gyro_radps, mag) in [
+        ("accelerometer", Vec3::new(rate_radps, 0.0, 0.0), None),
+        ("magnetometer", Vec3::new(0.0, 0.0, rate_radps), level.mag),
+    ] {
+        let mut frame = SensorFrame { mag, ..level };
+        if let Some(imu) = &mut frame.imu {
+            imu.gyro_radps = gyro_radps;
+        }
+        let mut filter = ComplementaryFilter::default();
+        hold(&mut filter, &frame, 5.0);
+        check!(filter.gyro_bias_radps() == Vec3::zeros(), "{corrected_by}");
+    }
+}
+
+#[test]
+fn takes_no_motion_missed_in_an_imu_dropout_for_gyro_bias() {
+    /// What the 0.1 s before the dropout counts as one teaches, 5e-5 rad/s, doubled.
+    const LEARNED_RADPS: f32 = 1e-4;
+
+    let yawed = |heading_rad| {
+        ideal_sensors(&VehicleState {
+            attitude: UnitQuaternion::from_euler_angles(0.0, 0.0, heading_rad),
+            ..Default::default()
+        })
+    };
+    let mut filter = rested(10.0);
+    let learned_before = filter.gyro_bias_radps();
+    // Yaws at 0.5 rad/s for 3 s, seen by the magnetometer alone.
+    for i in 1..=ticks(3.0) {
+        let frame = SensorFrame {
+            imu: None,
+            ..yawed(0.5 * i as f32 * DT)
+        };
+        filter.estimate(TICK, &frame);
+    }
+    check!((filter.gyro_bias_radps() - learned_before).amax() < LEARNED_RADPS);
+
+    for _ in 0..ticks(14.0) {
+        filter.estimate(TICK, &yawed(1.5));
+    }
+    check!(!filter.health().heading);
+    check!((filter.gyro_bias_radps() - learned_before).amax() < LEARNED_RADPS);
+    let mut state = VehicleState::default();
+    for _ in 0..ticks(2.0) {
+        state = filter.estimate(TICK, &yawed(1.5));
+    }
+    check!(filter.health().heading);
+    let error_deg = (state.heading_rad - 1.5).abs().to_degrees();
+    check!(error_deg < 5.0, "{error_deg}°");
 }
 
 #[test]
@@ -428,6 +484,51 @@ fn trusts_the_tilt_after_a_long_imu_dropout_only_once_it_has_settled() {
 }
 
 #[test]
+fn never_trusts_a_tilt_far_from_the_accelerometers_after_a_dropout() {
+    for roll_deg in [60.0_f32, 120.0, 170.0, 179.0, 180.0] {
+        let rolled = VehicleState {
+            attitude: UnitQuaternion::from_euler_angles(roll_deg.to_radians(), 0.0, 0.0),
+            ..Default::default()
+        };
+        let mut filter = rested(1.0);
+        for _ in 0..ticks(0.5) {
+            filter.estimate(TICK, &SensorFrame::default());
+        }
+        let mut worst_trusted_deg = 0.0_f32;
+        for _ in 0..ticks(60.0) {
+            let state = filter.estimate(TICK, &ideal_sensors(&rolled));
+            if filter.health().tilt {
+                worst_trusted_deg = worst_trusted_deg.max(tilt_error_deg(&state, &rolled));
+            }
+        }
+        // 5% of the 30° it settles from.
+        check!(worst_trusted_deg < 2.0, "{roll_deg}°: {worst_trusted_deg}°");
+        // Exactly upside down has no side to turn back by, so it stays untrusted.
+        check!(filter.health().tilt == (roll_deg < 180.0), "{roll_deg}°");
+    }
+}
+
+#[test]
+fn settles_only_on_usable_accelerometer_readings() {
+    let good = ideal_sensors(&VehicleState::default());
+    let mut hard_climb = good;
+    if let Some(imu) = &mut hard_climb.imu {
+        imu.specific_force_mps2 *= 1.5;
+    }
+    let mut filter = rested(1.0);
+    for (frame, seconds, trusted) in [
+        (SensorFrame::default(), 0.5, false),
+        (hard_climb, 20.0, false),
+        (good, 16.0, true),
+    ] {
+        for _ in 0..ticks(seconds) {
+            filter.estimate(TICK, &frame);
+        }
+        check!(filter.health().tilt == trusted, "after {seconds} s");
+    }
+}
+
+#[test]
 fn adopts_the_first_reading_after_a_long_dropout() {
     let mut filter = rested(1.0);
     let start = ideal_sensors(&VehicleState::default());
@@ -457,24 +558,62 @@ fn adopts_the_first_reading_after_a_long_dropout() {
 }
 
 #[test]
-fn a_reading_after_a_short_dropout_moves_the_estimate_no_further_than_itself() {
+fn a_barometer_back_after_a_long_dropout_restarts_the_climb_rate() {
+    let climbing_at = |altitude_m| {
+        ideal_sensors(&VehicleState {
+            position_m: Vec3::new(0.0, 0.0, altitude_m),
+            ..Default::default()
+        })
+    };
     let mut filter = rested(1.0);
+    let mut state = VehicleState::default();
+    for i in 1..=ticks(10.0) {
+        state = filter.estimate(TICK, &climbing_at(2.0 * i as f32 * DT));
+    }
+    check!(state.velocity_mps.z > 1.0);
+    for _ in 0..ticks(DEFAULT_AIDING_TIMEOUT_S + 0.1) {
+        filter.estimate(
+            TICK,
+            &SensorFrame {
+                baro: None,
+                ..climbing_at(0.0)
+            },
+        );
+    }
+    let state = filter.estimate(TICK, &climbing_at(50.0));
+    check!((state.position_m.z, state.velocity_mps.z) == (50.0, 0.0));
+}
+
+#[test]
+fn a_reading_after_a_short_dropout_moves_the_estimate_no_further_than_itself() {
     let start = ideal_sensors(&VehicleState::default());
     let imu_only = SensorFrame {
         imu: start.imu,
         ..Default::default()
     };
-    for _ in 0..ticks(4.0) {
-        filter.estimate(TICK, &imu_only);
-    }
     let moved = VehicleState {
         position_m: Vec3::new(0.0, 0.0, 1.0),
         attitude: UnitQuaternion::from_euler_angles(0.0, 0.0, 0.5),
         ..Default::default()
     };
-    let state = filter.estimate(TICK, &ideal_sensors(&moved));
-    check!((0.0..=1.0001).contains(&state.position_m.z));
-    check!((0.0..=0.5001).contains(&state.heading_rad));
+    // Over the 4 s gap the gains ask for 0.8 and 2 times the heading error.
+    for mag_gain_per_s in [0.2, 0.5] {
+        let mut filter = ComplementaryFilter::new(ComplementaryConfig {
+            mag_gain_per_s,
+            ..Default::default()
+        });
+        hold(&mut filter, &start, 1.0);
+        for _ in 0..ticks(4.0) {
+            filter.estimate(TICK, &imu_only);
+        }
+        let state = filter.estimate(TICK, &ideal_sensors(&moved));
+        check!((0.0..=1.0001).contains(&state.position_m.z));
+        check!(
+            (0.3..=0.5001).contains(&state.heading_rad),
+            "{mag_gain_per_s}: {}",
+            state.heading_rad
+        );
+    }
 }
 
 #[test]
@@ -513,6 +652,43 @@ fn slow_sensors_correct_as_fast_as_ones_read_every_tick() {
 }
 
 #[test]
+fn an_imu_slower_than_the_loop_corrects_as_fast_as_one_read_every_tick() {
+    let rolled = VehicleState {
+        attitude: UnitQuaternion::from_euler_angles(0.3, 0.0, 0.0),
+        ..Default::default()
+    };
+    // Tilt error after 5 s, and seconds until trusted, from 17° off after a dropout.
+    let settling = |every: usize| {
+        let mut filter = rested(1.0);
+        for _ in 0..ticks(0.5) {
+            filter.estimate(TICK, &SensorFrame::default());
+        }
+        let (mut error_deg, mut trusted_s) = (0.0, f32::INFINITY);
+        for i in 1..=ticks(20.0) {
+            let frame = if i % every == 0 {
+                ideal_sensors(&rolled)
+            } else {
+                SensorFrame::default()
+            };
+            let state = filter.estimate(TICK, &frame);
+            if i == ticks(5.0) {
+                error_deg = tilt_error_deg(&state, &rolled);
+            }
+            if filter.health().tilt {
+                trusted_s = trusted_s.min(i as f32 * DT);
+            }
+        }
+        (error_deg, trusted_s)
+    };
+    let (error_deg, trusted_s) = settling(1);
+    for every in [2, 5, 10] {
+        let slow = settling(every);
+        assert_relative_eq!(slow.0, error_deg, max_relative = 0.05);
+        assert_relative_eq!(slow.1, trusted_s, max_relative = 0.05);
+    }
+}
+
+#[test]
 fn learns_an_accelerometer_offset_and_holds_height_under_it() {
     let truth = VehicleState::default();
     let mut frame = ideal_sensors(&truth);
@@ -524,6 +700,37 @@ fn learns_an_accelerometer_offset_and_holds_height_under_it() {
     check!(state.position_m.z.abs() < 0.01);
     check!(state.velocity_mps.z.abs() < 0.01);
     check!(state.acceleration_mps2.z.abs() < 0.01);
+}
+
+#[test]
+fn takes_out_no_more_accelerometer_offset_than_configured() {
+    let mut frame = ideal_sensors(&VehicleState::default());
+    if let Some(imu) = &mut frame.imu {
+        imu.specific_force_mps2.z -= 0.9;
+    }
+    let state = hold(&mut ComplementaryFilter::default(), &frame, 120.0);
+    let left_mps2 = 0.9 - DEFAULT_MAX_ACCEL_BIAS_MPS2;
+    assert_relative_eq!(state.acceleration_mps2.z, left_mps2, epsilon = 1e-3);
+}
+
+#[test]
+fn a_lowered_limit_cuts_what_was_learned_at_once() {
+    let mut frame = ideal_sensors(&VehicleState::default());
+    if let Some(imu) = &mut frame.imu {
+        imu.gyro_radps.x = 0.02;
+        imu.specific_force_mps2.z -= 0.2;
+    }
+    let mut filter = ComplementaryFilter::default();
+    hold(&mut filter, &frame, 60.0);
+    check!(filter.gyro_bias_radps().x > 0.015);
+    let lowered = ComplementaryConfig {
+        max_gyro_bias_radps: 0.0,
+        max_accel_bias_mps2: 0.0,
+        ..Default::default()
+    };
+    check!(filter.set_config(lowered).is_ok());
+    check!(filter.gyro_bias_radps() == Vec3::zeros());
+    check!(filter.height.accel_bias_mps2 == 0.0);
 }
 
 #[test]
