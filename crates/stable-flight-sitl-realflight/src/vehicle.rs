@@ -155,7 +155,8 @@ impl<T: RealFlightBridge> RealFlightConfiguration<T> {
 /// sea level; world velocity NED; the quaternion in `(w, y, x, -z)` order relative to NED → FRD;
 /// azimuth and yaw rate counterclockwise-positive (nose left); roll, inclination, and roll and
 /// pitch rates in the contract's sense; angles in degrees. World acceleration is unreliable, so it
-/// is derived from the FRD body specific force. This type converts all of these to the
+/// is derived from the FRD body specific force, and is 0 while the aircraft touches the ground,
+/// where that force is wrong too (#79): a landing's jolt doesn't show. This type converts all of these to the
 /// `VehicleState` frame contract (north/east/up, radians) at the boundary.
 ///
 /// # Body rotation
@@ -526,7 +527,13 @@ pub fn vehicle_state(state: &SimulatorState, body_rotation: &UnitQuaternion<f32>
     // FRD body specific force to NED and add gravity back. The world result doesn't depend on
     // the body frame.
     let f = state.acceleration_body_mps2;
-    let acceleration = attitude * Vec3::new(f.x, f.y, f.z) + Vec3::new(0.0, 0.0, GRAVITY);
+    let acceleration = if state.is_touching_ground {
+        // The body specific force is wrong while the ground holds the aircraft: sitting still it
+        // reads 2.3 to 8.9 m/s² on the models captured, not 1 g, and tips up to 13° (#79).
+        Vec3::zeros()
+    } else {
+        attitude * Vec3::new(f.x, f.y, f.z) + Vec3::new(0.0, 0.0, GRAVITY)
+    };
 
     VehicleState {
         // Position is east/north; altitude is already up-positive.
