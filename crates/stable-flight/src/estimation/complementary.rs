@@ -60,9 +60,16 @@ pub const DEFAULT_IMU_TIMEOUT_S: f32 = 0.1;
 /// 5 s (`hgt_fusion_timeout_max`).
 pub const DEFAULT_AIDING_TIMEOUT_S: f32 = 5.0;
 
-/// How many of the accelerometer's time constants the tilt has to settle for, after the IMU
-/// dropped out, before it is trusted again: 3 leave 5% of the error.
+/// Accelerometer aiding the tilt needs after an IMU dropout before it is trusted, in time
+/// constants (1 / `accel_gain_per_s`) spent within [`SETTLING_TILT_RAD`]: 3 leave 5% of the error
+/// it came within that with.
 const RESETTLE_TIME_CONSTANTS: f32 = 3.0;
+
+/// Furthest the tilt may be from the accelerometer's, in rad, and count as settling: 30°. The
+/// correction goes with the sine of the error, so a larger one closes slower than the time
+/// constant says, and one near 180° hardly at all. Above the 20° that the most default gyro bias,
+/// unlearned on two axes, holds the tilt off by, so a bias can't keep it from settling.
+const SETTLING_TILT_RAD: f32 = 0.52;
 
 /// Least horizontal field, in µT, a heading is read from. The Earth's is 15 µT or more away
 /// from the magnetic poles; near zero its direction is noise.
@@ -222,8 +229,8 @@ impl ComplementaryConfig {
 ///   counts from wherever the nose pointed at the start.
 /// - A non-finite reading counts as missing. A missing IMU reading turns the attitude at the
 ///   last rates for [`imu_timeout_s`](ComplementaryConfig::imu_timeout_s). Back after a longer
-///   gap, the tilt is healthy again only once the accelerometer has had time to correct what
-///   went unseen.
+///   gap, the tilt is healthy again only once it is near the accelerometer's and has had time to
+///   correct what went unseen (15 s by default), and gyro bias isn't learned until then.
 /// - Health says which sensors are there, not how good the estimate is: just started on a
 ///   0.02 rad/s gyro bias, a healthy tilt drifts 5° before the bias is learned.
 ///
@@ -301,14 +308,17 @@ impl ComplementaryFilter {
 
     /// Takes in the tick's IMU reading, if any, and turns the attitude through the tick.
     fn update_attitude(&mut self, dt: f32, imu: Option<ImuSample>) {
-        let config = &self.config;
+        // What a reading speaks for: the time since the last one, short of a dropout.
+        let elapsed_s = self.imu_age_s.min(self.config.imu_timeout_s);
         if let Some(imu) = imu {
-            if self.attitude.is_some() && self.imu_age_s > config.imu_timeout_s {
-                self.unsettled_s = RESETTLE_TIME_CONSTANTS / config.accel_gain_per_s;
+            if self.attitude.is_some() && !self.imu_is_fresh() {
+                self.unsettled_s = RESETTLE_TIME_CONSTANTS / self.config.accel_gain_per_s;
             }
             self.imu = imu;
             self.imu_age_s = 0.0;
         }
+        let learn = self.may_learn_gyro_bias();
+        let config = &self.config;
         let down = imu.and_then(|imu| measured_down(&imu, config.accel_gate));
         let Some(attitude) = &mut self.attitude else {
             self.attitude = down.map(Attitude::from_down);
@@ -318,14 +328,25 @@ impl ComplementaryFilter {
             attitude.turn(dt, &self.imu.gyro_radps);
         }
         if let Some(down) = down {
-            let learn = self.imu.gyro_radps.norm() < config.bias_max_rate_radps;
-            attitude.pull_down_to(dt, config, &down, learn);
-            self.unsettled_s = (self.unsettled_s - dt).max(0.0);
+            if attitude.down().angle(&down) < SETTLING_TILT_RAD {
+                self.unsettled_s = (self.unsettled_s - elapsed_s).max(0.0);
+            }
+            attitude.pull_down_to(elapsed_s, config, &down, learn);
         }
+    }
+
+    /// Whether corrections come from gyro bias: not in a turn, where they come from the maneuver,
+    /// nor during an IMU dropout or while settling after one, where they make up for motion the
+    /// gyro missed.
+    fn may_learn_gyro_bias(&self) -> bool {
+        self.imu_is_fresh()
+            && self.unsettled_s <= 0.0
+            && self.imu.gyro_radps.norm() < self.config.bias_max_rate_radps
     }
 
     /// Pulls the heading to the magnetometer's, or adopts it when there was none to go by.
     fn correct_heading(&mut self, mag: &MagSample) {
+        let learn = self.may_learn_gyro_bias();
         let config = &self.config;
         let Some(attitude) = &mut self.attitude else {
             return;
@@ -338,7 +359,6 @@ impl ComplementaryFilter {
         } else {
             // Over the time this reading speaks for; never past it.
             let share = (config.mag_gain_per_s * self.mag_age_s).min(1.0);
-            let learn = self.imu.gyro_radps.norm() < config.bias_max_rate_radps;
             attitude.pull_heading(config, -error_rad * share, learn);
         }
         self.mag_age_s = 0.0;
@@ -439,9 +459,16 @@ impl Configurable for ComplementaryFilter {
         &self.config
     }
 
-    /// The estimate carries on from where it is under the new gains.
+    /// The estimate carries on from where it is under the new gains, with what it has learned of
+    /// the gyro bias and accelerometer offset cut to the new limits.
     fn set_config(&mut self, config: ComplementaryConfig) -> Result<(), InvalidConfig> {
         config.validate()?;
+        if let Some(attitude) = &mut self.attitude {
+            attitude.gyro_bias_radps =
+                clamp_symmetric_each(attitude.gyro_bias_radps, config.max_gyro_bias_radps);
+        }
+        self.height.accel_bias_mps2 =
+            clamp_symmetric(self.height.accel_bias_mps2, config.max_accel_bias_mps2);
         self.config = config;
         Ok(())
     }
@@ -514,15 +541,26 @@ impl Attitude {
         self.body_to_ned.renormalize();
     }
 
-    /// Pulls the tilt toward the measured `down` (a body-frame unit vector) over `dt`.
+    /// The estimated direction of down in the body frame, as a unit vector.
+    fn down(&self) -> Vec3 {
+        self.body_to_ned.inverse() * DOWN_NED
+    }
+
+    /// Pulls the tilt toward the measured `down` (a body-frame unit vector), `elapsed_s` after
+    /// the last reading.
     ///
     /// The cross product of two directions is the rotation from one to the other: its length
     /// the sine of the angle between them, its axis the one to turn about. Turning the body by
     /// `measured × estimated` brings the estimated down onto the measured one.
-    fn pull_down_to(&mut self, dt: f32, config: &ComplementaryConfig, down: &Vec3, learn: bool) {
-        let estimated_down = self.body_to_ned.inverse() * DOWN_NED;
-        let share = (config.accel_gain_per_s * dt).min(1.0);
-        let correction_rad = down.cross(&estimated_down) * share;
+    fn pull_down_to(
+        &mut self,
+        elapsed_s: f32,
+        config: &ComplementaryConfig,
+        down: &Vec3,
+        learn: bool,
+    ) {
+        let share = (config.accel_gain_per_s * elapsed_s).min(1.0);
+        let correction_rad = down.cross(&self.down()) * share;
         self.correct(config, correction_rad, learn);
     }
 
