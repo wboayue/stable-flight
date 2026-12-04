@@ -18,8 +18,8 @@ Merge only when told to. Squash vs rebase, and the `main` ruleset, are in AGENTS
    (AGENTS.md, **Builder and verifier**). If it is the head, it does. Otherwise
    `git fetch origin main <verified-sha> <head-sha>`, then
    `git range-diff <verified-base>..<verified-sha> $(git merge-base origin/main <head-sha>)..<head-sha>`:
-   every commit must show `=`. If `main` was merged into the branch, `git show --remerge-diff
-   <merge-sha>` must also be empty.
+   every commit must show `=`. If `main` was merged into the branch,
+   `git show --remerge-diff --format= <merge-sha>` must also print nothing.
    - Line missing, or a commit that isn't `=`: stop and tell the maintainer.
    - Anything listed as not verified: report it and wait for the maintainer's go, unless they
      already accepted it.
