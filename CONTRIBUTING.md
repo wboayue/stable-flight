@@ -35,6 +35,7 @@ testing style, docs and changelog upkeep, and the pre-PR checklist. In short:
 5. Describe what you changed and how you checked it. Changes to flight behavior, the link, or
    the bridge need a RealFlight check ([Flight checks](AGENTS.md#simulators-and-flight-checks)): say what you
    flew, or that you couldn't and the maintainer will fly it.
+   Leave the verification lines blank: the maintainer has a separate agent verify the PR.
 
 The `test`, `lint`, and `embedded` checks must pass before a PR can merge. Most PRs are
 squash-merged, so the PR title becomes the commit subject: make it a short imperative summary.
