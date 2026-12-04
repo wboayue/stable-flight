@@ -14,6 +14,11 @@
 //! host defaults to `10.211.55.3:8080` via `--host`; the link addresses are `--link-bind` and
 //! `--link-peer`. `--record` writes one row per tick (`CopterColumns`).
 //!
+//! It flies on RealFlight's true state. The reference filter runs beside it on sensor readings
+//! synthesized from that state, and the record has both (`EstimationColumns`), so the filter's
+//! error shows on a route that repeats. A script can't fly on that filter's estimate: it has no
+//! horizontal position to start from. `copter-manual-realflight --estimator` flies on it.
+//!
 //! ```text
 //! cargo run -p stable-flight-bridge   # once, in a second terminal
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight
@@ -28,13 +33,16 @@ use clap::{Parser, ValueEnum};
 use env_logger::Builder;
 use log::{debug, info, warn};
 
-use stable_flight::FlightLoop;
 use stable_flight::commanders::RouteEnd;
+use stable_flight::estimation::complementary::ComplementaryFilter;
+use stable_flight::estimation::synthetic::SensorModel;
 use stable_flight::guidance::copter::CopterGuidance;
 use stable_flight::stabilizers::copter::CopterStabilizer;
+use stable_flight::{FlightLoop, FlyOn, Sensed};
 use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::commanders::ScriptCommander;
+use stable_flight_sitl::estimation::RecordedSensed;
 use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
@@ -119,6 +127,15 @@ fn main() {
     ))
     .with_reconnect(connect);
 
+    // Sensor readings synthesized from the true state feed the reference filter, whose estimate
+    // is recorded beside the truth the loop flies on.
+    let vehicle = RecordedSensed::new(Sensed::new(
+        vehicle,
+        SensorModel::default(),
+        ComplementaryFilter::default(),
+        FlyOn::Truth,
+    ));
+
     // Position loops that turn each waypoint into an attitude setpoint.
     let guidance = CopterGuidance::new(airframe.guidance);
 
@@ -134,7 +151,7 @@ fn main() {
     let mut fc_link = FcLink::<32, 16>::new();
     let (mut poller, telemetry) = fc_link.wire(link_rx, link_tx);
 
-    let recorder = CsvRecorder::create(args.record.as_deref(), CopterColumns)
+    let recorder = CsvRecorder::create(args.record.as_deref(), vehicle.columns(CopterColumns))
         .expect("failed to create the record CSV");
 
     let mut flight_loop = FlightLoop::new(

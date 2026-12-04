@@ -15,6 +15,12 @@
 //! `--record <csv>` writes one row per tick: body rates, attitude, moments, the attitude
 //! setpoint, and the stick yaw (`stable_flight_sitl::recorder::CopterColumns`).
 //!
+//! An estimator runs beside the flight on sensor readings synthesized from RealFlight's true
+//! state, and the record has both states (`stable_flight_sitl::estimation::EstimationColumns`).
+//! `--estimator` picks the one to fly on: the truth (the default), or the reference filter's
+//! estimate, as a board would. That filter has no horizontal position, which the stick modes
+//! don't need.
+//!
 //! ```text
 //! cargo run -p stable-flight-bridge   # once, in a second terminal
 //! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight
@@ -22,6 +28,7 @@
 //! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --commander spektrum
 //! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --link-peer 192.168.1.30:14561
 //! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --record flight.csv
+//! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --estimator complementary --record flight.csv
 //! ```
 
 use std::time::Duration;
@@ -30,12 +37,15 @@ use clap::{Parser, ValueEnum};
 use env_logger::Builder;
 use log::{debug, warn};
 
+use stable_flight::estimation::complementary::ComplementaryFilter;
+use stable_flight::estimation::synthetic::SensorModel;
 use stable_flight::guidance::copter::CopterGuidance;
 use stable_flight::stabilizers::copter::CopterStabilizer;
-use stable_flight::{Commander, FlightLoop};
+use stable_flight::{Commander, FlightLoop, FlyOn, Sensed};
 use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::commanders::{Extreme3DCommander, SpektrumCommander};
+use stable_flight_sitl::estimation::RecordedSensed;
 use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
@@ -61,6 +71,9 @@ struct Args {
     /// Stick input device.
     #[arg(long, value_enum, default_value_t = Device::Extreme3d)]
     commander: Device,
+    /// State to fly on.
+    #[arg(long, value_enum, default_value_t = EstimatorKind::Truth)]
+    estimator: EstimatorKind,
     /// Write one CSV row per tick to this file.
     #[arg(long)]
     record: Option<String>,
@@ -73,6 +86,24 @@ enum Device {
     Extreme3d,
     /// Spektrum transmitter through the WS3000T dongle.
     Spektrum,
+}
+
+/// `--estimator`: the state the flight loop gets.
+#[derive(Clone, Copy, ValueEnum)]
+enum EstimatorKind {
+    /// RealFlight's true state; the reference filter only runs beside it.
+    Truth,
+    /// The reference filter's estimate (`ComplementaryFilter`).
+    Complementary,
+}
+
+impl From<EstimatorKind> for FlyOn {
+    fn from(estimator: EstimatorKind) -> Self {
+        match estimator {
+            EstimatorKind::Truth => FlyOn::Truth,
+            EstimatorKind::Complementary => FlyOn::Estimate,
+        }
+    }
 }
 
 fn main() {
@@ -110,6 +141,15 @@ fn fly(commander: impl Commander, args: &Args) {
     ))
     .with_reconnect(connect);
 
+    // Sensor readings synthesized from the true state feed the reference filter; the loop flies
+    // on the state `--estimator` picks.
+    let vehicle = RecordedSensed::new(Sensed::new(
+        vehicle,
+        SensorModel::default(),
+        ComplementaryFilter::default(),
+        args.estimator.into(),
+    ));
+
     // Heading hold for the attitude-mode sticks; the stabilizer tracks the resulting setpoint.
     let guidance = CopterGuidance::new(airframe.guidance);
     let stabilizer = CopterStabilizer::new(airframe.stabilizer);
@@ -122,7 +162,7 @@ fn fly(commander: impl Commander, args: &Args) {
         .into_halves();
     let mut fc_link = FcLink::<32, 16>::new();
     let (mut poller, link) = fc_link.wire(link_rx, link_tx);
-    let recorder = CsvRecorder::create(args.record.as_deref(), CopterColumns)
+    let recorder = CsvRecorder::create(args.record.as_deref(), vehicle.columns(CopterColumns))
         .expect("failed to create the record CSV");
 
     let mut flight_loop = FlightLoop::new(
