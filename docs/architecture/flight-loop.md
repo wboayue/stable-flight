@@ -117,12 +117,26 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   heading with zero control and a copter flight mode, so nothing winds up on the ground. Each
   disarmed → armed edge (including the first armed tick) re-primes guidance, then the
   stabilizer, from the fresh estimate, so integrals start from zero and the heading hold latches
-  where the vehicle points. Armed at ground idle, `CopterStabilizer` clears its integrals each
-  tick for the same reason. Guidance marks the setpoint `idle`, since only it knows the pilot's
-  throttle and the mode: thrust alone can't tell, because the altitude loop asks for zero thrust
-  in the air (shedding a climb) and a piloted idle throttle needn't be exactly zero. Waypoint and
-  land setpoints are never idle: core has no land detector to tell a touchdown
-  ([#395](https://github.com/wboayue/stable-flight/issues/395)). `arm` is a level the commander
+  where the vehicle points. Armed at [ground idle](../glossary.md), `CopterStabilizer` holds its
+  integrals and keeps them out of the moments for the same reason, so they neither wind up
+  against the ground nor push a trim into it, and a liftoff without disarming starts from the
+  trim the last flight built ([#397](https://github.com/wboayue/stable-flight/issues/397)); the
+  heading target follows the vehicle, which can't turn to it on the ground
+  ([#443](https://github.com/wboayue/stable-flight/issues/443)). Guidance marks the setpoint
+  `idle`, since only it knows the pilot's throttle and the mode: thrust alone can't tell,
+  because the altitude loop asks for zero thrust in the air (shedding a climb) and a piloted
+  idle throttle needn't be exactly zero. Altitude-hold, waypoint, and land flight read the
+  ground themselves (`GroundConfig`): a descending target the vehicle doesn't follow for a
+  second means the ground holds it up, and a climb lifts it off. Spooling up for a liftoff
+  flies, not idle: the yaw I term builds the trim against the ground still holding the
+  heading. Rejected: clearing the integrals at idle restarts QuadCopterX's yaw trim at every
+  liftoff (a 4.6° heading swing on the sim's second hop, against 0.9°); decaying them, as
+  ArduPilot's piloted modes do (`reset_rate_controller_I_terms_smoothly`), swings 4.4°; and
+  dropping the moments at idle, as ArduPilot's `GROUND_IDLE` mixes none, would also cut
+  attitude control for a throttle chopped in the air, which ArduPilot only drops after 400 ms
+  (`Copter::set_throttle_zero_flag`). A land the
+  commander disarms (`TouchdownDetector`, 1 s after the descent stops) disarms before guidance
+  reads the ground; one held armed (a link's) idles at zero thrust. `arm` is a level the commander
   returns every tick; arming checks are commander-side policy ([#136](https://github.com/wboayue/stable-flight/issues/136),
   [link failsafe](link.md#link-failsafe)).
 * **The copter's rate path** (`CopterStabilizer`): the rate loop flies the body rates through

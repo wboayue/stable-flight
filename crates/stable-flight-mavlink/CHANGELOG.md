@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `LandDetector::update` and `GroundTracker::update` take the flight
+  controller's ground reading (`landed: Option<bool>`, #395). With one, it decides the landed
+  state at any height, so an armed landing above home (a rooftop) reads on the ground; without
+  one, the height above home does, as before.
 - `heartbeat` reports `ControlMode::AltitudeHold` as manual and stabilized, as attitude
   (#441).
 
