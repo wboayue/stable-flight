@@ -38,7 +38,7 @@ pub mod view;
 use core::time::Duration;
 
 #[doc(inline)]
-pub use composition::ComposedVehicle;
+pub use composition::{ComposedVehicle, FlyOn, Sensed};
 #[doc(inline)]
 pub use flight_loop::FlightLoop;
 pub use view::View;
