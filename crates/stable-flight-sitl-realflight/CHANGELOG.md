@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `copter-companion-realflight` logs `autotune waits` and `autotune goes on` as the host turns
   slow and recovers (#705), as the other autotune examples do.
 
+### Fixed
+
+- `RealFlightVehicle` and `vehicle_state` report no acceleration while the aircraft touches the
+  ground (#79). RealFlight's body force is wrong there: at rest it gave a false downward
+  acceleration of up to 7.6 m/s².
+
 ## [0.3.0] - 2026-11-12
 
 ### Added

@@ -459,6 +459,36 @@ mod explora_rotation_conformance {
     }
 }
 
+/// Reports of an aircraft sitting still, from the Titan Cobra and eXplora captures (#79), and one
+/// with the same wrong force in the air, where it is taken as reported.
+#[test]
+fn on_the_ground_the_acceleration_is_zero_whatever_the_force_reads() {
+    for force in [[-0.01, -0.36, -2.24], [0.01, 0.0, -4.4], [0.03, 0.0, -8.91]] {
+        let report = SimulatorState {
+            orientation: realflight_orientation(&UnitQuaternion::identity()),
+            acceleration_body_mps2: force.into(),
+            is_touching_ground: true,
+            ..Default::default()
+        };
+        let on_ground = vehicle_state(&report, &UnitQuaternion::identity());
+        check!(on_ground.acceleration_mps2 == Vec3::zeros(), "{force:?}");
+
+        let in_air = vehicle_state(
+            &SimulatorState {
+                is_touching_ground: false,
+                ..report
+            },
+            &UnitQuaternion::identity(),
+        );
+        // World up: the force pushes up by `-force.z`, gravity pulls down.
+        let up_mps2 = -force[2] - GRAVITY;
+        check!(
+            (in_air.acceleration_mps2.z - up_mps2).abs() < 1e-3,
+            "{force:?}"
+        );
+    }
+}
+
 /// The eXplora sitting on its tail reads RealFlight-level: with its rotation, that is nose up,
 /// gravity along −x, at rest; RealFlight's body axes (x, y, z) become the vehicle's (z, y, −x),
 /// for rates and specific force alike.

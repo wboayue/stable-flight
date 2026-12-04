@@ -89,6 +89,7 @@ fn sample(exchange: &CapturedExchange, body_rotation: &UnitQuaternion<f32>) -> S
     let s = &exchange.state;
     let state = vehicle_state(s, body_rotation);
     let unrotated = vehicle_state(s, &UnitQuaternion::identity());
+    let f = s.acceleration_body_mps2;
     Sample {
         t_s: s.current_physics_time_s,
 
@@ -105,7 +106,8 @@ fn sample(exchange: &CapturedExchange, body_rotation: &UnitQuaternion<f32>) -> S
             ),
         }),
         grounded: s.is_touching_ground,
-        specific_force: specific_force(&state),
+        // The report's own: on the ground `state` has no acceleration, whatever this reads.
+        specific_force: body_rotation.inverse() * Vec3::new(f.x, f.y, f.z),
         state,
     }
 }
@@ -384,6 +386,12 @@ mod tests {
         check!(report.gravity[2].count == 1);
         check!(report.gravity[2].max < 1e-3);
         check!(report.realflight_euler[0].count == 1);
+
+        // A report whose force is tipped 45° from gravity shows it.
+        let mut tipped = exchange;
+        tipped.state.acceleration_body_mps2 = [GRAVITY, 0.0, -GRAVITY].into();
+        let error_rad = check(&[sample(&tipped, &nose_up)]).gravity[2].max;
+        check!((error_rad.to_degrees() - 45.0).abs() < 0.1);
     }
 
     /// Pitch bins split at 60° and 80°, and ±90° falls in the last.
