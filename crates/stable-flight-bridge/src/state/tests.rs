@@ -51,7 +51,7 @@ fn sends_nothing_until_the_first_state_then_every_stream_at_once() {
 
     check!(poll_names(&mut service, t0).is_empty(), "no state yet");
     check!(poll_names(&mut service, t0 + 500 * MS).is_empty());
-    service.on_state(&at_altitude(10.0), false, ControlMode::Attitude);
+    service.on_state(&at_altitude(10.0), false, ControlMode::Attitude, None);
     check!(
         poll_names(&mut service, t0 + 500 * MS) == all(),
         "every stream on the first state"
@@ -62,7 +62,7 @@ fn sends_nothing_until_the_first_state_then_every_stream_at_once() {
 fn sends_each_stream_at_its_rate() {
     let t0 = Instant::now();
     let mut service = service(Some(earth()), t0);
-    service.on_state(&at_altitude(10.0), false, ControlMode::Attitude);
+    service.on_state(&at_altitude(10.0), false, ControlMode::Attitude, None);
 
     // Two seconds of 4 ms polls (the bridge's busiest pace), with no home or landed changes.
     let mut sent = Vec::new();
@@ -94,7 +94,7 @@ fn sends_each_stream_at_its_rate() {
 fn sends_no_global_position_or_home_without_an_origin() {
     let t0 = Instant::now();
     let mut service = service(None, t0);
-    service.on_state(&at_altitude(10.0), false, ControlMode::Attitude);
+    service.on_state(&at_altitude(10.0), false, ControlMode::Attitude, None);
     check!(poll_names(&mut service, t0) == stream(false, &["EXTENDED_SYS_STATE"]));
 }
 
@@ -120,7 +120,7 @@ fn sends_home_and_landed_state_as_soon_as_they_change() {
     let t0 = Instant::now();
     let mut service = service(Some(earth()), t0);
     for (i, (armed, mode, altitude_m, (home_z, landed))) in ticks.into_iter().enumerate() {
-        service.on_state(&at_altitude(altitude_m), armed, mode);
+        service.on_state(&at_altitude(altitude_m), armed, mode, None);
         let mut out = Outbox::default();
         service.poll(t0 + i as u32 * 10 * MS, &mut out);
         check!(home_zs(&out.to_gcs) == Vec::from_iter(home_z), "tick {i}");
@@ -169,7 +169,7 @@ fn sends_the_vtol_state_as_soon_as_it_changes() {
         let t0 = Instant::now();
         let mut service = StateService::new(None, vehicle, STREAM, SLOW);
         service.fc_appeared(t0, &mut Outbox::default());
-        service.on_state(&at_altitude(10.0), true, ControlMode::Attitude);
+        service.on_state(&at_altitude(10.0), true, ControlMode::Attitude, None);
         for (i, (mode, vtol)) in modes.into_iter().zip(expected).enumerate() {
             service.on_flight_mode(mode);
             let mut out = Outbox::default();
@@ -190,7 +190,7 @@ fn a_hovering_tailsitter_reports_a_steady_attitude_and_heading() {
     for (i, pitch_deg) in [89.9_f32, 90.0, 90.1].into_iter().enumerate() {
         let mut state = hovering(30.0, pitch_deg);
         state.position_m = [0.0, 0.0, 10.0].into();
-        service.on_state(&state, true, ControlMode::Attitude);
+        service.on_state(&state, true, ControlMode::Attitude, None);
         let mut out = Outbox::default();
         service.poll(t0 + i as u32 * STREAM, &mut out);
         for msg in &out.to_gcs {
@@ -227,6 +227,7 @@ fn sends_the_latest_state_with_time_since_the_flight_controller_appeared() {
             },
             false,
             ControlMode::Attitude,
+            None,
         );
     }
     let mut out = Outbox::default();
@@ -267,7 +268,7 @@ fn throttle_and_saturation(service: &mut StateService, at: Instant) -> (Vec<u16>
 fn vfr_hud_throttle_is_the_latest_outputs_thrust() {
     let t0 = Instant::now();
     let mut service = service(None, t0);
-    service.on_state(&VehicleState::default(), true, ControlMode::Attitude);
+    service.on_state(&VehicleState::default(), true, ControlMode::Attitude, None);
 
     check!(
         throttle_and_saturation(&mut service, t0).0 == [0],
@@ -278,7 +279,7 @@ fn vfr_hud_throttle_is_the_latest_outputs_thrust() {
     check!(throttle_and_saturation(&mut service, t0 + STREAM).0 == [62]);
 
     service.fc_appeared(t0 + 5 * SLOW, &mut Outbox::default());
-    service.on_state(&VehicleState::default(), true, ControlMode::Attitude);
+    service.on_state(&VehicleState::default(), true, ControlMode::Attitude, None);
     check!(
         throttle_and_saturation(&mut service, t0 + 5 * SLOW).0 == [0],
         "a restarted flight controller has sent no output"
@@ -303,7 +304,7 @@ fn reports_every_saturation_since_the_last_stream_once() {
 
     let t0 = Instant::now();
     let mut service = service(None, t0);
-    service.on_state(&VehicleState::default(), true, ControlMode::Attitude);
+    service.on_state(&VehicleState::default(), true, ControlMode::Attitude, None);
     for (i, (outputs, at, expected)) in polls.into_iter().enumerate() {
         for saturation in outputs {
             service.on_output(&output(0.5, *saturation));
@@ -316,7 +317,7 @@ fn reports_every_saturation_since_the_last_stream_once() {
 
     service.on_output(&output(0.5, tilt));
     service.fc_appeared(t0 + 5 * SLOW, &mut Outbox::default());
-    service.on_state(&VehicleState::default(), true, ControlMode::Attitude);
+    service.on_state(&VehicleState::default(), true, ControlMode::Attitude, None);
     check!(
         throttle_and_saturation(&mut service, t0 + 5 * SLOW)
             .1
@@ -329,14 +330,14 @@ fn reports_every_saturation_since_the_last_stream_once() {
 fn starts_over_when_the_flight_controller_comes_back() {
     let t0 = Instant::now();
     let mut service = service(Some(earth()), t0);
-    service.on_state(&at_altitude(10.0), true, ControlMode::Attitude);
+    service.on_state(&at_altitude(10.0), true, ControlMode::Attitude, None);
     poll_names(&mut service, t0);
 
     let back = t0 + 10 * SLOW;
     service.fc_appeared(back, &mut Outbox::default());
     check!(poll_names(&mut service, back).is_empty(), "no state since");
 
-    service.on_state(&at_altitude(30.0), false, ControlMode::Attitude);
+    service.on_state(&at_altitude(30.0), false, ControlMode::Attitude, None);
     let mut out = Outbox::default();
     service.poll(back, &mut out);
     let names: Vec<_> = out.to_gcs.iter().map(|m| m.message_name()).collect();
@@ -361,11 +362,11 @@ fn position_is_the_latest_finite_one_since_the_flight_controller_appeared() {
         ..Default::default()
     };
     check!(service.position_m() == None, "no state yet");
-    service.on_state(&at(3.0), true, ControlMode::Attitude);
+    service.on_state(&at(3.0), true, ControlMode::Attitude, None);
     check!(service.position_m() == Some(Vec2::new(3.0, 4.0)));
-    service.on_state(&at(f32::NAN), true, ControlMode::Attitude);
+    service.on_state(&at(f32::NAN), true, ControlMode::Attitude, None);
     check!(service.position_m() == None, "not finite");
-    service.on_state(&at(3.0), true, ControlMode::Attitude);
+    service.on_state(&at(3.0), true, ControlMode::Attitude, None);
     service.fc_appeared(t0, &mut Outbox::default());
     check!(service.position_m() == None, "starts over");
 }

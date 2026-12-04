@@ -1519,9 +1519,12 @@ pub struct AttitudeSetpoint {
     /// ramps past its angle limit, `Tailsitter_Transition::update`).
     pub transition: bool,
     /// Ground idle: guidance sets it while a piloted throttle is at or below
-    /// [`idle_throttle`](crate::guidance::copter::CopterGuidanceConfig::idle_throttle) (or NaN), and a copter
-    /// stabilizer then clears its integrals. A zero `thrust` alone (the altitude loop in
-    /// flight) is not idle.
+    /// [`idle_throttle`](crate::guidance::copter::CopterGuidanceConfig::idle_throttle) (or NaN),
+    /// and while it reads the vehicle on the ground with nothing asking it up
+    /// ([`GroundConfig`](crate::guidance::copter::GroundConfig)). A copter stabilizer holds its
+    /// integrals and keeps them out of the moments, so they neither wind up against the ground
+    /// nor push a trim into it, and the next liftoff starts from the trim they held. A zero
+    /// `thrust` alone (the altitude loop in flight) is not idle.
     pub idle: bool,
 }
 
@@ -1681,6 +1684,14 @@ pub trait Guidance {
     /// tick's [`TelemetryRecord::wind`]. The default, `None`, estimates none. A guidance that
     /// wraps another forwards this.
     fn wind(&self) -> Option<WindEstimate> {
+        None
+    }
+
+    /// Whether the vehicle is on the ground, as this guidance reads it from the last
+    /// [`guide`](Self::guide) call. [`FlightLoop`] puts it in an armed tick's
+    /// [`TelemetryRecord::landed`]. The default, `None`, reads no ground. A guidance that wraps
+    /// another forwards this.
+    fn landed(&self) -> Option<bool> {
         None
     }
 }
@@ -1922,6 +1933,7 @@ pub trait TelemetryPublisher {
 ///     failsafe: None,
 ///     flight_mode: FlightModeReport::default(),
 ///     wind: None,
+///     landed: None,
 /// });
 /// ```
 #[derive(Debug, Clone, Copy)]
@@ -1950,6 +1962,9 @@ pub struct TelemetryRecord<'a> {
     pub flight_mode: FlightModeReport,
     /// Guidance's wind estimate ([`Guidance::wind`]); `None` without one.
     pub wind: Option<WindEstimate>,
+    /// Whether guidance reads the vehicle on the ground ([`Guidance::landed`]); `None` when it
+    /// reads no ground, and on a disarmed tick, where guidance doesn't run.
+    pub landed: Option<bool>,
 }
 
 /// One tick's actuator outputs: motors and servos, as generic slots.

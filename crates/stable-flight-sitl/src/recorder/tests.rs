@@ -30,6 +30,7 @@ fn tick(setpoint: Setpoint, input: ControlInput) -> RecordedTick {
         failsafe: None,
         flight_mode: FlightModeReport::default(),
         wind: None,
+        landed: None,
     }
 }
 

@@ -78,6 +78,7 @@ pub(crate) fn heartbeat(armed: bool) -> Downlink {
         mode: ControlMode::Attitude,
         flight_mode: FlightModeReport::default(),
         link_ok: true,
+        landed: None,
     }
 }
 

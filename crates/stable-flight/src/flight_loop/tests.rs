@@ -705,3 +705,36 @@ fn guidance_gets_the_requested_regime_and_the_record_its_flight_mode() {
         );
     }
 }
+
+/// An armed tick records guidance's ground reading; a disarmed one, where guidance doesn't
+/// run, records none.
+#[test]
+fn record_carries_guidances_ground_reading_while_armed() {
+    use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
+    use crate::mixers::TableMixer;
+    use crate::testing::{ConstantCommander, NullVehicle, RecordingTelemetry};
+
+    let waypoint = ControlInput::Waypoint(Default::default());
+    // (arm, input, recorded ground reading): armed on the ground at the origin.
+    let cases = [
+        (true, waypoint, Some(true)),
+        (true, ControlInput::default(), None),
+        (false, waypoint, None),
+    ];
+    for (arm, input, expected) in cases {
+        let mut flight_loop = FlightLoop::new(
+            ConstantCommander::new(Command::new(arm, input)),
+            NullVehicle::new(),
+            CopterGuidance::new(CopterGuidanceConfig::default()),
+            Flagged(Saturation::default()),
+            TableMixer::quad_x(),
+            RecordingTelemetry::<1>::new(),
+        );
+        flight_loop.prime();
+        flight_loop.step(Duration::from_millis(4));
+
+        let (.., telemetry) = flight_loop.into_parts();
+        assert2::assert!(let Some(tick) = telemetry.iter().last());
+        check!(tick.landed == expected, "{arm} {input:?}");
+    }
+}

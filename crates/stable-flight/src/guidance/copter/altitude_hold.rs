@@ -8,6 +8,7 @@ use crate::math::saturate_unit;
 use crate::{AltitudeHoldCommand, AttitudeSetpoint, VehicleState};
 
 use super::CopterGuidance;
+use super::ground::{Climb, Ground};
 
 #[cfg(test)]
 mod tests;
@@ -139,12 +140,8 @@ impl CopterGuidance {
     /// that the altitude loop flies, the rate fed forward. Centered, it brakes and locks the
     /// height ([`climb_target`](Self::climb_target)).
     ///
-    /// On the ground, a stick at or below the deadzone idles the motors, and above it the
-    /// vehicle takes off. On the ground means: entering altitude-hold flight idle (or just
-    /// armed) no higher than
-    /// [`airborne_height_m`](super::CopterGuidanceConfig::airborne_height_m) above where
-    /// guidance was primed, or the vehicle held still against a stick down, its target well
-    /// below it ([`update_ground`](Self::update_ground)). ArduPilot's AltHold
+    /// On the ground ([`update_ground`](Self::update_ground)), a stick at or below the
+    /// deadzone idles the motors, and above it the vehicle takes off. ArduPilot's AltHold
     /// idles the same way (`_TakeOff::triggered_ms`, and its land detector on the throttle
     /// held low).
     pub(super) fn altitude_hold(
@@ -161,8 +158,15 @@ impl CopterGuidance {
             estimated_state,
         );
         let rate_mps = self.config.altitude_hold.climb_rate_mps(command.climb);
-        let on_ground = self.update_ground(dt, rate_mps, estimated_state);
-        let thrust = if on_ground {
+        let climb = if rate_mps > 0.0 {
+            Climb::Up
+        } else if rate_mps < 0.0 {
+            Climb::Down
+        } else {
+            Climb::Hold
+        };
+        let ground = self.update_ground(dt, climb, estimated_state);
+        let thrust = if ground == Ground::Idle {
             0.0
         } else {
             let target = self.climb_target(
@@ -179,7 +183,7 @@ impl CopterGuidance {
             heading_rad: self.heading,
             thrust,
             transition: false,
-            idle: on_ground,
+            idle: ground.idle(),
         }
     }
 

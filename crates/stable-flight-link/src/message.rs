@@ -114,6 +114,7 @@ pub enum Uplink {
 ///     mode: ControlMode::Attitude,
 ///     flight_mode: FlightModeReport::default(),
 ///     link_ok: true,
+///     landed: None,
 /// };
 /// let mut frame = [0u8; MAX_FRAME_LEN];
 /// let len = heartbeat.encode(&mut frame).unwrap();
@@ -139,6 +140,9 @@ pub enum Downlink {
         /// The flight controller is hearing the companion: `false` while a failsafe flies the
         /// fallback ([`FailsafeState::Fallback`]), `true` otherwise, including without a failsafe.
         link_ok: bool,
+        /// Whether guidance reads the vehicle on the ground
+        /// ([`TelemetryRecord::landed`]); `None` when it reads no ground, or disarmed.
+        landed: Option<bool>,
     },
     /// Estimated vehicle state.
     State(VehicleState),
@@ -213,6 +217,7 @@ pub struct Output {
 ///     failsafe: None,
 ///     flight_mode: FlightModeReport::default(),
 ///     wind: None,
+///     landed: None,
 /// };
 ///
 /// let record = Record::from(&telemetry);
@@ -254,8 +259,10 @@ impl Record {
             saturation: self.saturation,
             failsafe: self.failsafe,
             flight_mode: self.flight_mode,
-            // The link doesn't carry the wind estimate.
+            // The link doesn't carry the wind estimate; the ground reading rides on
+            // `Downlink::Heartbeat`.
             wind: None,
+            landed: None,
         }
     }
 }

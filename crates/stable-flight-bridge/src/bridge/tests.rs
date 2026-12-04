@@ -507,7 +507,7 @@ fn arms_through_the_flight_controller_and_acks_unhandled_commands_unsupported() 
 }
 
 #[test]
-fn lands_at_the_latest_position_and_reports_landing_while_the_heartbeat_shows_it() {
+fn lands_at_the_latest_position_and_reports_landing_then_the_touchdown_the_heartbeat_shows() {
     let t0 = Instant::now();
     let ms = Duration::from_millis;
     let mut bridge = Bridge::new(BridgeConfig::default());
@@ -516,6 +516,7 @@ fn lands_at_the_latest_position_and_reports_landing_while_the_heartbeat_shows_it
         mode: ControlMode::Land,
         flight_mode: FlightModeReport::default(),
         link_ok: true,
+        landed: None,
     };
     let nav_land = MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
         command: MavCmd::MAV_CMD_NAV_LAND,
@@ -569,6 +570,20 @@ fn lands_at_the_latest_position_and_reports_landing_while_the_heartbeat_shows_it
             if a.command == MavCmd::MAV_CMD_NAV_LAND && a.result == MavResult::MAV_RESULT_ACCEPTED
     )));
     check!(landed(&out) == [MavLandedState::MAV_LANDED_STATE_LANDING]);
+
+    // The flight controller reads the touchdown 1 m over home: on the ground, armed.
+    out = Outbox::default();
+    let touched_down = Downlink::Heartbeat {
+        armed: true,
+        mode: ControlMode::Land,
+        flight_mode: FlightModeReport::default(),
+        link_ok: true,
+        landed: Some(true),
+    };
+    bridge.on_downlink(&touched_down, t0 + ms(400), &mut out);
+    bridge.on_downlink(&Downlink::State(at_altitude(11.0)), t0 + ms(400), &mut out);
+    bridge.poll(t0 + ms(400), &mut out);
+    check!(landed(&out) == [MavLandedState::MAV_LANDED_STATE_ON_GROUND]);
 }
 
 #[test]
@@ -587,6 +602,7 @@ fn a_vtol_reports_its_type_and_state_and_transitions_on_the_ground_stations_comm
             refusal: None,
         },
         link_ok: true,
+        landed: None,
     };
     let mut out = Outbox::default();
     bridge.on_downlink(&flying(FlightMode::Copter), t0, &mut out);

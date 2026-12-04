@@ -25,6 +25,7 @@ fn record_with_thrust(thrust: f32) -> RecordedTick {
         failsafe: None,
         flight_mode: Default::default(),
         wind: None,
+        landed: None,
     })
 }
 

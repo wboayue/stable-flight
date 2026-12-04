@@ -21,11 +21,11 @@ mod tests;
 /// use stable_flight_mavlink::mavlink::common::MavLandedState;
 ///
 /// let mut ground = GroundTracker::default();
-/// let changes = ground.update(true, Attitude, [0.0, 0.0, 10.0].into()); // armed: home latched
+/// let changes = ground.update(true, Attitude, None, [0.0, 0.0, 10.0].into()); // armed: home latched
 /// assert!(changes.home && changes.landed);
 /// assert_eq!(ground.landed_state(), MavLandedState::MAV_LANDED_STATE_ON_GROUND);
 ///
-/// let changes = ground.update(true, Attitude, [0.0, 0.0, 12.0].into()); // took off
+/// let changes = ground.update(true, Attitude, None, [0.0, 0.0, 12.0].into()); // took off
 /// assert!(!changes.home && changes.landed);
 /// assert_eq!(ground.landed_state(), MavLandedState::MAV_LANDED_STATE_IN_AIR);
 /// ```
@@ -56,18 +56,28 @@ impl Default for GroundTracker {
 }
 
 impl GroundTracker {
-    /// Advances by one update with the flight controller's arm state and `mode`, and local
+    /// Advances by one update with the flight controller's arm state, `mode`, and ground
+    /// reading (`landed`, `None` without one; [`LandDetector::update`]), and local
     /// `position_m` (north/east/up).
-    pub fn update(&mut self, armed: bool, mode: ControlMode, position_m: Vec3) -> GroundChanges {
+    pub fn update(
+        &mut self,
+        armed: bool,
+        mode: ControlMode,
+        landed: Option<bool>,
+        position_m: Vec3,
+    ) -> GroundChanges {
         let home = self.home.update(armed, position_m);
         let height_m = self
             .home
             .home_m()
             .map_or(f32::NAN, |home_m| position_m.z - home_m.z);
-        let landed_state = self.land_detector.update(armed, mode, height_m);
-        let landed = landed_state != self.landed_state;
+        let landed_state = self.land_detector.update(armed, mode, landed, height_m);
+        let changed = landed_state != self.landed_state;
         self.landed_state = landed_state;
-        GroundChanges { home, landed }
+        GroundChanges {
+            home,
+            landed: changed,
+        }
     }
 
     /// Home as local north/east/up, once a finite position has been seen.

@@ -93,10 +93,17 @@ impl StateService {
         self.slow.start(now);
     }
 
-    /// A state from the flight controller, whose latest heartbeat reported `armed` in `mode`.
-    pub(crate) fn on_state(&mut self, state: &VehicleState, armed: bool, mode: ControlMode) {
+    /// A state from the flight controller, whose latest heartbeat reported `armed` in `mode`,
+    /// with its ground reading `landed`.
+    pub(crate) fn on_state(
+        &mut self,
+        state: &VehicleState,
+        armed: bool,
+        mode: ControlMode,
+        landed: Option<bool>,
+    ) {
         let session = &mut self.session;
-        let changes = session.ground.update(armed, mode, state.position_m);
+        let changes = session.ground.update(armed, mode, landed, state.position_m);
         session.home_changed |= changes.home;
         session.landed_changed |= changes.landed;
         session.latest = Some(state.clone());

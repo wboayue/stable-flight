@@ -2,6 +2,7 @@ use approx::assert_relative_eq;
 use assert2::{assert, check};
 
 use super::*;
+use crate::commanders::touchdown::DESCENDING_MPS;
 use crate::controllers::AltitudeController;
 use crate::guidance::copter::CopterGuidanceConfig;
 use crate::{AttitudeCommand, ControlInput, FlightRegime, Guidance, Setpoint, WaypointCommand};
@@ -152,10 +153,18 @@ fn guide(
     attitude(guidance.guide(DT, FlightRegime::Copter, &input, state))
 }
 
+/// A stick up lifting the vehicle off the ground, climbing at 1 m/s.
+fn lift_off(guidance: &mut CopterGuidance) {
+    let setpoint = guide(guidance, hold(1.0), &at(0.0, 1.0));
+    assert!(!setpoint.idle, "lifted off");
+}
+
 /// Armed on the ground, a stick at or below the deadzone idles the motors; above it the
-/// vehicle takes off, its target rising from the ground.
+/// altitude loop flies them up, its target rising from the ground, and the guidance reads the
+/// vehicle landed until it lifts off: climbing faster than `DESCENDING_MPS`, or past
+/// `airborne_height_m` over where it landed.
 #[test]
-fn idles_on_the_ground_until_the_stick_climbs() {
+fn idles_on_the_ground_and_reads_landed_until_a_climb_lifts_it_off() {
     for stick in [0.0, 0.2, -1.0, f32::NAN] {
         let mut guidance = armed_on_ground();
         let setpoint = guide(&mut guidance, hold(stick), &at(0.0, 0.0));
@@ -166,14 +175,31 @@ fn idles_on_the_ground_until_the_stick_climbs() {
     let mut guidance = armed_on_ground();
     guide(&mut guidance, hold(0.0), &at(0.0, 0.0));
     let setpoint = guide(&mut guidance, hold(1.0), &at(0.0, 0.0));
-    check!(!setpoint.idle);
+    check!(!setpoint.idle, "lifting off");
+    check!(guidance.landed() == Some(true));
     let hover = CopterGuidanceConfig::default().altitude.hover_thrust;
-    check!(setpoint.thrust > hover, "climbs off the ground");
+    check!(setpoint.thrust > hover, "spools up to climb off the ground");
     let target_m = guidance.altitude_target_m.expect("latched");
     check!(
         target_m > 0.0 && target_m < 0.01,
         "one tick's climb: {target_m}"
     );
+
+    // (case, vehicle, landed): each from a stick up on the ground.
+    let rows = [
+        ("still", at(0.0, 0.0), true),
+        ("rising at DESCENDING_MPS", at(0.0, DESCENDING_MPS), true),
+        ("climbing", at(0.0, 0.3), false),
+        ("past airborne_height_m", at(1.1, 0.0), false),
+        ("NaN", at(f32::NAN, f32::NAN), true),
+    ];
+    for (case, vehicle, landed) in rows {
+        let mut guidance = armed_on_ground();
+        guide(&mut guidance, hold(1.0), &at(0.0, 0.0));
+        let setpoint = guide(&mut guidance, hold(1.0), &vehicle);
+        check!(!setpoint.idle, "{case}");
+        check!(guidance.landed() == Some(landed), "{case}");
+    }
 }
 
 /// Entered in the air, from flight that wasn't idle, even below the airborne height, it flies:
@@ -234,7 +260,7 @@ fn the_target_follows_the_stick_and_stays_leashed() {
 #[test]
 fn a_descent_the_ground_stops_idles_there() {
     let mut guidance = armed_on_ground();
-    guide(&mut guidance, hold(1.0), &at(0.0, 0.0));
+    lift_off(&mut guidance);
     for _ in 0..(1.0 / DT) as usize {
         let setpoint = guide(&mut guidance, hold(-1.0), &at(3.0, -1.0));
         check!(!setpoint.idle, "descending");
@@ -320,7 +346,7 @@ fn the_target_carries_between_waypoint_and_altitude_hold() {
 fn the_thrust_falls_well_under_hover_before_an_idle() {
     let config = CopterGuidanceConfig::default();
     let mut guidance = armed_on_ground();
-    guide(&mut guidance, hold(1.0), &at(0.0, 0.0));
+    lift_off(&mut guidance);
     let mut last_thrust = config.altitude.hover_thrust;
     let mut idled = false;
     for _ in 0..(4.0 / DT) as usize {
@@ -395,8 +421,8 @@ fn a_released_climb_holds_where_the_vehicle_stops() {
 #[test]
 fn a_stick_down_on_the_ground_idles_without_a_descent() {
     let mut guidance = armed_on_ground();
-    guide(&mut guidance, hold(1.0), &at(0.0, 0.0));
-    // Released on the ground: brakes and locks the height there, flying, not idle.
+    lift_off(&mut guidance);
+    // Back on the ground and released: brakes and locks the height there, flying, not idle.
     for _ in 0..(1.0 / DT) as usize {
         let setpoint = guide(&mut guidance, hold(0.0), &at(0.0, 0.0));
         check!(!setpoint.idle);

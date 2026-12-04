@@ -256,6 +256,15 @@ pub struct CopterStabilizer {
 }
 
 /// Per-axis clips (roll, pitch, yaw) of one tick.
+/// The integrals held out of a ground-idle tick: body-rate per axis (normalized moment),
+/// attitude roll and pitch (rad·s), and yaw (rad·s).
+#[derive(Clone, Copy, Debug)]
+struct HeldIntegrals {
+    body_rate: Vec3,
+    attitude: Vec2,
+    yaw: f32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Clipped {
     /// The rate loop's moment hit ±1.
@@ -332,6 +341,15 @@ impl Stabilizer for CopterStabilizer {
         assert_dt(dt);
         self.saturation = Saturation::default();
 
+        // At ground idle the I terms can't act on anything: added to the moments, they would
+        // push the trim they hold into the ground, and integrating, they would wind up
+        // against a resting attitude to kick at liftoff (#443). They are held out of this
+        // tick and put back after it, so the moments are the P and D terms alone and liftoff
+        // starts from the trim the last flight built up (#397). PX4 holds its rate integrator
+        // while landed (`MulticopterRateControl::Run`), and ArduPilot holds its I terms on the
+        // motor limit flags its ground idle sets (`AC_PID::update_i`).
+        let held = setpoint.idle().then(|| self.take_integrals());
+
         let output = match setpoint {
             Setpoint::Attitude(attitude) => self.track_attitude(dt, attitude, estimated_state),
             Setpoint::Rate(rates) => {
@@ -358,14 +376,8 @@ impl Stabilizer for CopterStabilizer {
             }
         };
 
-        // At ground idle the I terms can't act on anything and would wind up against a
-        // resting attitude, to kick at liftoff; clear them every such tick. ArduPilot decays
-        // its rate I terms at GROUND_IDLE instead (`ModeStabilize::run`,
-        // `reset_rate_controller_I_terms_smoothly`); which to follow is #397.
-        if setpoint.idle() {
-            self.body_rate.clear_integral();
-            self.attitude.clear_integral();
-            self.yaw.clear_integral();
+        if let Some(held) = held {
+            self.restore_integrals(held);
         }
 
         // The rate loop clamps each moment to [-1, 1]; landing on a bound means it clipped.
@@ -400,6 +412,22 @@ impl Stabilizer for CopterStabilizer {
 }
 
 impl CopterStabilizer {
+    /// Zeroes the body-rate, attitude, and yaw integrals and returns what they were.
+    fn take_integrals(&mut self) -> HeldIntegrals {
+        HeldIntegrals {
+            body_rate: self.body_rate.take_integral(),
+            attitude: self.attitude.take_integral(),
+            yaw: self.yaw.take_integral(),
+        }
+    }
+
+    /// Puts back the integrals [`take_integrals`](Self::take_integrals) returned.
+    fn restore_integrals(&mut self, held: HeldIntegrals) {
+        self.body_rate.restore_integral(held.body_rate);
+        self.attitude.restore_integral(held.attitude);
+        self.yaw.restore_integral(held.yaw);
+    }
+
     /// Tracks an [AttitudeSetpoint].
     ///
     /// Converts the desired roll, pitch, and heading into angular rates using the attitude and

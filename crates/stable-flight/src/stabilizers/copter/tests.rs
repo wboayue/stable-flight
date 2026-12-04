@@ -709,8 +709,8 @@ fn reports_what_the_last_stabilize_clipped() {
 
 /// Resting 3° off level (the yaw rate loop on a steady 0.1 rad/s too), a flying setpoint lets
 /// the I terms build the moments up over time, even at zero thrust (the altitude loop shedding a
-/// climb, #326); an idle one (ground idle, whatever its thrust) clears them every tick, so the
-/// moments stay at what P alone gives.
+/// climb, #326); an idle one (ground idle, whatever its thrust) keeps them out, so the moments
+/// stay at what P alone gives.
 #[test]
 fn idle_setpoint_keeps_the_integrals_from_winding_up() {
     let resting = VehicleState {
@@ -767,6 +767,90 @@ fn idle_setpoint_keeps_the_integrals_from_winding_up() {
     }
 }
 
+/// Ground idle holds the integrals a flight built and keeps them out of the moments: the
+/// moments are what a stabilizer with no integrals gives, the integrals come back unchanged
+/// however long the idle lasts, and the next flying tick picks the trim up where it left off
+/// (#397, #443). Resting 3° nose up with the yaw rate loop asked for 0.1 rad/s, a flight builds
+/// a pitch trim in the attitude and rate loops and a yaw trim in the rate loop.
+#[test]
+fn idle_holds_the_integrals_out_of_the_moments() {
+    let resting = VehicleState {
+        attitude: UnitQuaternion::from_euler_angles(0.0, 3.0_f32.to_radians(), 0.0),
+        ..Default::default()
+    };
+    let attitude = |idle| {
+        Setpoint::Attitude(AttitudeSetpoint {
+            thrust: 0.5,
+            idle,
+            ..Default::default()
+        })
+    };
+    let rate = |idle| {
+        Setpoint::Rate(RateSetpoint {
+            yaw_rate: 0.1,
+            thrust: 0.5,
+            idle,
+            ..Default::default()
+        })
+    };
+    let body_rate = |idle| {
+        Setpoint::BodyRate(BodyRateSetpoint {
+            yaw_radps: 0.1,
+            thrust: 0.5,
+            idle,
+            ..Default::default()
+        })
+    };
+    // (case, flying setpoint, idle setpoint, moment axis the trim shows on)
+    let cases = [
+        ("attitude", attitude(false), attitude(true), 1),
+        ("rate", rate(false), rate(true), 2),
+        ("body rate", body_rate(false), body_rate(true), 2),
+    ];
+    let integrals = |stabilizer: &CopterStabilizer| {
+        let attitude = stabilizer.attitude.integral();
+        [
+            stabilizer.body_rate.integral_term(0),
+            stabilizer.body_rate.integral_term(1),
+            stabilizer.body_rate.integral_term(2),
+            attitude.x,
+            attitude.y,
+            stabilizer.yaw.integral(),
+        ]
+    };
+    for (case, flying, idle, axis) in cases {
+        let mut stabilizer = setup_controller();
+        stabilizer.prime(&resting);
+        for _ in 0..500 {
+            stabilizer.stabilize(0.004, &flying, &resting);
+        }
+        let flying_moment = stabilizer.stabilize(0.004, &flying, &resting).moments[axis];
+        let built = integrals(&stabilizer);
+        check!(
+            built.iter().any(|i| i.abs() > 0.01),
+            "{case}: built {built:?}"
+        );
+
+        let mut fresh = setup_controller();
+        fresh.prime(&resting);
+        for _ in 0..500 {
+            let held = stabilizer.stabilize(0.004, &idle, &resting).moments;
+            let without = fresh.stabilize(0.004, &idle, &resting).moments;
+            assert!(
+                (held - without).amax() < 1e-6,
+                "{case}: {held} vs {without}"
+            );
+        }
+        check!(integrals(&stabilizer) == built, "{case}");
+
+        let resumed = stabilizer.stabilize(0.004, &flying, &resting).moments[axis];
+        check!(
+            (resumed - flying_moment).abs() < 0.01,
+            "{case}: {resumed} after the idle, {flying_moment} before"
+        );
+    }
+}
+
 /// Shooting up past a waypoint, guidance's altitude loop asks for zero thrust in the air; the
 /// setpoint isn't idle, so the yaw trim the rate loop's I term holds survives it (#326).
 #[test]
@@ -793,7 +877,11 @@ fn zero_thrust_in_flight_keeps_the_yaw_trim() {
     assert!(trim > 0.01, "trim {trim}");
 
     let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
-    guidance.prime(&shooting_up);
+    // Primed on the ground 10 m below: in flight.
+    guidance.prime(&VehicleState {
+        position_m: Vec3::new(0.0, 0.0, -10.0),
+        ..shooting_up.clone()
+    });
     let level_off = ControlInput::Waypoint(WaypointCommand::default());
     // Latched at rest, so the climb overtakes the target.
     guidance.guide(

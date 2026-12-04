@@ -1,9 +1,12 @@
-//! Whether a copter sits on the ground: read on entering a flight from how it was flying and its
-//! height, and in flight from the ground holding it up against a target well below it. Its
-//! settings: [`GroundConfig`].
+//! Whether a copter sits on the ground, for altitude-hold, waypoint, and land flight: read on
+//! entering one from how the vehicle was flying and its height, in flight from the ground
+//! holding it up against a target well below it, and left once a climb lifts it off. On the
+//! ground with nothing asking it up, the setpoint is [idle](crate::AttitudeSetpoint::idle).
+//! Its settings: [`GroundConfig`].
 
 use crate::VehicleState;
 use crate::commanders::TouchdownConfig;
+use crate::commanders::touchdown::DESCENDING_MPS;
 use crate::controllers::{AltitudeController, InvalidConfig, check_unit_interval};
 
 use super::CopterGuidance;
@@ -66,18 +69,61 @@ impl GroundConfig {
     }
 }
 
-/// Whether the vehicle is on the ground, and what reads it.
+/// Where the vehicle is against the ground this tick, as [`update_ground`] reads it.
+///
+/// [`update_ground`]: CopterGuidance::update_ground
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ground {
+    /// Flying: the altitude loop flies the target.
+    Airborne,
+    /// On the ground with nothing asking it up: the motors idle at zero thrust.
+    Idle,
+    /// On the ground with a climb asked for: the altitude loop spools the motors up, and the
+    /// setpoint flies, so the yaw I term builds the trim the vehicle needs while the ground
+    /// still holds its heading. Held idle instead, QuadCopterX's yaw on the sim swung 10.8° and
+    /// 6.1° at two altitude-hold liftoffs, against 4.1° and 0.9° (#397).
+    LiftingOff,
+}
+
+impl Ground {
+    /// Whether the setpoint is idle: on the ground with nothing asking it up.
+    pub(super) fn idle(self) -> bool {
+        self == Ground::Idle
+    }
+}
+
+/// Which way a flight asks the vehicle to go, for [`update_ground`].
+///
+/// [`update_ground`]: CopterGuidance::update_ground
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Climb {
+    /// A climb: takes off from the ground.
+    Up,
+    /// Neither: holds, on the ground or off it.
+    Hold,
+    /// A sink: may read a touchdown.
+    Down,
+}
+
+/// Whether the vehicle is on the ground, and what reads it. Altitude-hold, waypoint, and land
+/// flight share it, as they share the altitude target.
 #[derive(Debug, Clone)]
 pub(super) struct GroundState {
-    /// The last setpoint of any flight idled, or guidance was just primed: altitude-hold flight
-    /// entered low starts on the ground. Kept across [`reset`](Self::reset).
+    /// The last setpoint of any flight idled, or guidance was just primed: a flight that reads
+    /// the ground, entered low, starts on it. Kept across [`reset`](Self::reset).
     last_idle: bool,
-    /// `None` until altitude-hold flight starts, which reads it from the height above the
-    /// ground the guidance was primed on.
+    /// `None` until a flight that reads the ground starts, which reads it from how the last
+    /// setpoint flew and the height above the ground the guidance was primed on.
     landed: Option<bool>,
-    /// How long, in s, the vehicle has held still against a stick down, its target well below
-    /// it: the ground holding it up.
+    /// The altitude, in meters, the vehicle landed at, or entered landed at: past
+    /// `airborne_height_m` above it, a lifting-off vehicle is airborne.
+    ground_altitude_m: f32,
+    /// How long, in s, the vehicle has held still against a sink, its target well below it:
+    /// the ground holding it up.
     grounded_s: f32,
+    /// A VTOL flies outside hover: a wing may be holding it up, so nothing reads as a
+    /// touchdown. Kept across [`reset`](Self::reset).
+    outside_hover: bool,
 }
 
 impl Default for GroundState {
@@ -86,33 +132,59 @@ impl Default for GroundState {
         Self {
             last_idle: true,
             landed: None,
+            ground_altitude_m: f32::NAN,
             grounded_s: 0.0,
+            outside_hover: false,
         }
     }
 }
 
 impl GroundState {
-    /// Forgets whether the vehicle is landed, for when altitude-hold flight ends; the last
-    /// setpoint's idle stays.
+    /// Forgets whether the vehicle is landed, for when flight that reads the ground ends; the
+    /// last setpoint's idle stays.
     pub(super) fn reset(&mut self) {
         *self = Self {
             last_idle: self.last_idle,
+            outside_hover: self.outside_hover,
             ..Self::default()
         };
+    }
+
+    /// Marks a VTOL flying outside hover, or back in it.
+    pub(super) fn set_outside_hover(&mut self, outside: bool) {
+        self.outside_hover = outside;
     }
 
     /// Notes whether this tick's setpoint, of any flight, idled.
     pub(super) fn note_idle(&mut self, idle: bool) {
         self.last_idle = idle;
     }
+
+    /// Whether the vehicle is on the ground, up to liftoff; `None` outside altitude-hold,
+    /// waypoint, and land flight.
+    pub(super) fn landed(&self) -> Option<bool> {
+        self.landed
+    }
 }
 
 impl CopterGuidance {
-    /// Updates whether the vehicle is on the ground and returns whether it sits there this
-    /// tick, idling: landed (on entry, from its height; in flight, once the ground holds it up
-    /// against a stick down) and the stick at or below the deadzone. A climb takes off, the
-    /// altitude target then latching from the vehicle. Landing in flight clears the altitude
-    /// target, its rate, and the altitude loop.
+    /// Updates whether the vehicle is on the ground and returns where it is this tick, for a
+    /// flight asking it to `climb`:
+    ///
+    /// - Landed, a climb lifts off: [`Ground::LiftingOff`] until the vehicle climbs faster than
+    ///   the touchdown detector's [`DESCENDING_MPS`] or rises
+    ///   [`airborne_height_m`](super::CopterGuidanceConfig::airborne_height_m) above where it
+    ///   landed, then [`Ground::Airborne`]. Anything else idles there ([`Ground::Idle`]),
+    ///   clearing the altitude target, its rate, and the altitude loop, so the next climb starts
+    ///   from the vehicle and carries none of the integral the ground pushed against.
+    ///   ArduPilot clears its landed state only once the throttle rises too
+    ///   (`ModeStabilize::run`'s `set_land_complete`).
+    /// - In flight, a sink the ground holds up lands it ([`Ground::Idle`]); outside a VTOL's
+    ///   hover ([`set_outside_hover`](Self::set_outside_hover)) nothing does.
+    ///
+    /// Landed on entry means the last setpoint idled (or guidance was just primed, as at
+    /// arming) within `airborne_height_m` of the ground it was primed on. A hover that low
+    /// isn't landed: its last setpoint flew.
     ///
     /// The ground holds it up when, for [`touchdown`](GroundConfig::touchdown)'s
     /// `hold_s`, it stays slower than its `stopped_mps` while its target is at least
@@ -133,30 +205,29 @@ impl CopterGuidance {
     pub(super) fn update_ground(
         &mut self,
         dt: f32,
-        rate_mps: f32,
+        climb: Climb,
         estimated_state: &VehicleState,
-    ) -> bool {
+    ) -> Ground {
         let airborne_height_m = self.config.airborne_height_m;
-        // Entering on the ground means idling there: the last setpoint idled (or guidance was
-        // just primed, as at arming) within `airborne_height_m` of the ground. A hover that
-        // low isn't landed: its last setpoint flew.
-        let landed_on_entry =
-            self.ground.last_idle && self.wind.on_ground(airborne_height_m, estimated_state);
-        let landed = *self.ground.landed.get_or_insert(landed_on_entry);
-        if landed {
-            if rate_mps <= 0.0 {
-                return true;
+        let altitude_m = estimated_state.position_m.z;
+        let landed = match self.ground.landed {
+            Some(landed) => landed,
+            None => {
+                let landed = self.ground.last_idle
+                    && self.wind.on_ground(airborne_height_m, estimated_state);
+                self.ground.landed = Some(landed);
+                self.ground.ground_altitude_m = altitude_m;
+                landed
             }
-            self.ground.landed = Some(false);
-            self.ground.grounded_s = 0.0;
-            return false;
+        };
+        if landed {
+            return self.on_the_ground(climb, estimated_state);
         }
-        if rate_mps >= 0.0 {
+        if climb != Climb::Down || self.ground.outside_hover {
             self.ground.grounded_s = 0.0;
-            return false;
+            return Ground::Airborne;
         }
         let config = &self.config.ground;
-        let altitude_m = estimated_state.position_m.z;
         let below_m = self.config.altitude_leash_m * config.grounded_target_share;
         let target_below = self
             .altitude_target_m
@@ -169,14 +240,30 @@ impl CopterGuidance {
             0.0
         };
         if self.ground.grounded_s < config.touchdown.hold_s {
-            return false;
+            return Ground::Airborne;
         }
-        // Down: the next climb starts from the vehicle, not from a target leashed below it,
-        // and carries none of the integral the ground pushed against.
         self.ground.landed = Some(true);
-        self.altitude_target_m = None;
-        self.descent_speed_mps = 0.0;
-        self.altitude = AltitudeController::default();
-        true
+        self.ground.ground_altitude_m = altitude_m;
+        self.ground.grounded_s = 0.0;
+        self.on_the_ground(climb, estimated_state)
+    }
+
+    /// A landed vehicle asked to `climb`: lifting off, airborne once it climbs off, or idle.
+    fn on_the_ground(&mut self, climb: Climb, estimated_state: &VehicleState) -> Ground {
+        if climb != Climb::Up {
+            self.altitude_target_m = None;
+            self.descent_speed_mps = 0.0;
+            self.altitude = AltitudeController::default();
+            return Ground::Idle;
+        }
+        let liftoff_m = self.ground.ground_altitude_m + self.config.airborne_height_m;
+        // `>` is false for NaN: an unknown climb or height doesn't lift off on its own.
+        let lifted_off = estimated_state.velocity_mps.z > DESCENDING_MPS
+            || estimated_state.position_m.z > liftoff_m;
+        if !lifted_off {
+            return Ground::LiftingOff;
+        }
+        self.ground.landed = Some(false);
+        Ground::Airborne
     }
 }
