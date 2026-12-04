@@ -232,7 +232,9 @@ impl ComplementaryConfig {
 ///   last rates for [`imu_timeout_s`](ComplementaryConfig::imu_timeout_s). Back after a longer
 ///   gap, the tilt is healthy again only once it is near the accelerometer's and has had time to
 ///   correct what went unseen (15 s by default). Part of that correction is taken for gyro bias,
-///   so the tilt can still be 9° off then, and the heading 29°; both are gone in 2 min (#241).
+///   so it can be healthy and still off: after a 60° roll went unseen, the tilt by 9° and the
+///   heading by 26° (#241). More missed motion, or a bias not learned yet, adds to that. At the
+///   default gains it is gone in 2 min.
 /// - Health says which sensors are there, not how good the estimate is: just started on a
 ///   0.02 rad/s gyro bias, a healthy tilt drifts 5° before the bias is learned.
 ///
