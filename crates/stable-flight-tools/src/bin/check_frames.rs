@@ -74,8 +74,8 @@ struct Sample {
     realflight_euler: Option<RealFlightEuler>,
     /// On the ground.
     grounded: bool,
-    /// RealFlight's body specific force, in the vehicle's FRD body frame, m/s²: recovered from
-    /// the converted state, so it goes through the backend's body rotation.
+    /// Body specific force (FRD, m/s²): RealFlight's as reported, turned by the body rotation;
+    /// X-Plane's recovered from the converted state.
     specific_force: Vec3,
 }
 

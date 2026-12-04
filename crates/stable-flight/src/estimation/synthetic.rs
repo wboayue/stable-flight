@@ -23,8 +23,8 @@ pub const DEFAULT_ACCEL_NOISE_MPS2: f32 = 0.1;
 /// 1.2 kg/m³.
 pub const DEFAULT_BARO_NOISE_M: f32 = 0.085;
 
-/// Default [`SensorModelConfig::mag_noise_ut`]: the 0.02 G PX4's `SensorMagSim` has on north and
-/// east (its down has 0.03 G).
+/// Default [`SensorModelConfig::mag_noise_ut`]: the 0.02 G PX4's `SensorMagSim` has along the
+/// body's forward and right (0.03 G along its down).
 pub const DEFAULT_MAG_NOISE_UT: f32 = 2.0;
 
 /// Default [`SensorModelConfig::gyro_bias_radps`] on each axis: 0.3°/s, a tenth of the most the
