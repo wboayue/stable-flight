@@ -1249,7 +1249,8 @@ impl<T: StateSource + Actuator> Vehicle for T {}
 /// The name describes the role, not how the state is obtained. Implementors include:
 /// - **Simulator backends** that report the simulator's true state (e.g. `RealFlightVehicle`);
 /// - **Test doubles** that report a fixed state (`testing::NullVehicle`);
-/// - **Estimators** that fuse sensor readings into an estimate (IMU, baro, mag, GNSS).
+/// - **[`Fused`](estimation::Fused)** sensors and an [`Estimator`](estimation::Estimator), which
+///   turns their readings (IMU, baro, mag) into an estimate.
 ///
 /// Every implementor reports in the [`VehicleState` frame contract](VehicleState#frame-contract).
 pub trait StateSource {
