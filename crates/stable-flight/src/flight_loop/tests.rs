@@ -707,23 +707,39 @@ fn guidance_gets_the_requested_regime_and_the_record_its_flight_mode() {
 }
 
 /// An armed tick records guidance's ground reading; a disarmed one, where guidance doesn't
-/// run, records none.
+/// run, records none, even after an armed tick that read the ground.
 #[test]
 fn record_carries_guidances_ground_reading_while_armed() {
     use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
     use crate::mixers::TableMixer;
-    use crate::testing::{ConstantCommander, NullVehicle, RecordingTelemetry};
+    use crate::testing::{NullVehicle, RecordingTelemetry};
+
+    /// Arms on each tick as `arms` says, flying `input`.
+    struct Arms {
+        arms: Vec<bool>,
+        input: ControlInput,
+    }
+    impl Commander for Arms {
+        fn next_command(&mut self, _dt: f32, _state: &VehicleState) -> Command {
+            Command::new(self.arms.remove(0), self.input)
+        }
+    }
 
     let waypoint = ControlInput::Waypoint(Default::default());
-    // (arm, input, recorded ground reading): armed on the ground at the origin.
+    // (arm on each tick, input, recorded ground reading on the last): on the ground at the
+    // origin.
     let cases = [
-        (true, waypoint, Some(true)),
-        (true, ControlInput::default(), None),
-        (false, waypoint, None),
+        (vec![true], waypoint, Some(true)),
+        (vec![true], ControlInput::default(), None),
+        (vec![true, false], waypoint, None),
     ];
-    for (arm, input, expected) in cases {
+    for (arms, input, expected) in cases {
+        let ticks = arms.len();
         let mut flight_loop = FlightLoop::new(
-            ConstantCommander::new(Command::new(arm, input)),
+            Arms {
+                arms: arms.clone(),
+                input,
+            },
             NullVehicle::new(),
             CopterGuidance::new(CopterGuidanceConfig::default()),
             Flagged(Saturation::default()),
@@ -731,10 +747,12 @@ fn record_carries_guidances_ground_reading_while_armed() {
             RecordingTelemetry::<1>::new(),
         );
         flight_loop.prime();
-        flight_loop.step(Duration::from_millis(4));
+        for _ in 0..ticks {
+            flight_loop.step(Duration::from_millis(4));
+        }
 
         let (.., telemetry) = flight_loop.into_parts();
         assert2::assert!(let Some(tick) = telemetry.iter().last());
-        check!(tick.landed == expected, "{arm} {input:?}");
+        check!(tick.landed == expected, "{arms:?} {input:?}");
     }
 }
