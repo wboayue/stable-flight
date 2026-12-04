@@ -13,7 +13,7 @@
 <!-- Filled in after a separate agent verifies the PR (AGENTS.md, Builder and verifier).
      Outside contributors: leave it, the maintainer will. -->
 
-- Verified commit (and its base):
+- Verified commit (and its base), full SHAs:
 - Rerun:
 - Not verified:
 
