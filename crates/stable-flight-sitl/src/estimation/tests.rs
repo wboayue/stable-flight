@@ -1,0 +1,138 @@
+use assert2::check;
+use stable_flight::estimation::SensorFrame;
+use stable_flight::estimation::synthetic::SensorModel;
+use stable_flight::nalgebra::UnitQuaternion;
+use stable_flight::testing::{NullVehicle, RecordedTick};
+use stable_flight::{
+    Command, ControlOutput, FlightModeReport, FlyOn, RateSetpoint, Saturation, Setpoint,
+    TelemetryPublisher,
+};
+
+use super::*;
+use crate::recorder::CsvRecorder;
+
+/// Always estimates the same state, trusting its tilt and height.
+struct Fixed(VehicleState);
+
+impl Estimator for Fixed {
+    fn estimate(&mut self, _dt: Duration, _frame: &SensorFrame) -> VehicleState {
+        self.0.clone()
+    }
+    fn health(&self) -> EstimatorHealth {
+        EstimatorHealth {
+            tilt: true,
+            vertical: true,
+            ..Default::default()
+        }
+    }
+}
+
+/// Records the altitude flown on.
+struct Altitude;
+
+impl Columns for Altitude {
+    const HEADER: &'static str = "altitude";
+
+    fn write_row(&mut self, out: &mut impl Write, record: &TelemetryRecord) -> io::Result<()> {
+        write!(out, "{:.3}", record.state.position_m.z)
+    }
+}
+
+fn state(roll_deg: f32, heading_deg: f32, north_m: f32, altitude_m: f32) -> VehicleState {
+    VehicleState {
+        position_m: Vec3::new(north_m, 2.0, altitude_m),
+        velocity_mps: Vec3::new(3.0, 4.0, 0.5),
+        attitude: UnitQuaternion::from_euler_angles(
+            roll_deg.to_radians(),
+            0.0,
+            heading_deg.to_radians(),
+        ),
+        angular_velocity_radps: Vec3::new(0.1, 0.2, 0.3),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
+    let truth = state(10.0, 0.0, 7.0, 5.0);
+    let estimate = state(13.0, 0.0, f32::NAN, 6.0);
+    for (fly_on, flown_altitude) in [(FlyOn::Truth, "5.000"), (FlyOn::Estimate, "6.000")] {
+        let mut vehicle = RecordedSensed::new(Sensed::new(
+            NullVehicle::with_state(truth.clone()),
+            SensorModel::default(),
+            Fixed(estimate.clone()),
+            fly_on,
+        ));
+        let mut recorder =
+            CsvRecorder::new(Some(Vec::new()), vehicle.columns(Altitude)).expect("header written");
+
+        let flown = vehicle.state(Duration::ZERO);
+        let tick = RecordedTick {
+            landed: None,
+            dt: Duration::from_millis(4),
+            command: Command::default(),
+            setpoint: Setpoint::Rate(RateSetpoint::default()),
+            state: flown,
+            control: ControlOutput::default(),
+            actuators: ActuatorCommand::default(),
+            saturation: Saturation::default(),
+            failsafe: None,
+            flight_mode: FlightModeReport::default(),
+            wind: None,
+        };
+        recorder.publish(&tick.as_record());
+
+        let csv = String::from_utf8(recorder.into_writer().expect("a writer")).expect("UTF-8");
+        let mut lines = csv.lines().map(|line| line.split(',').collect::<Vec<_>>());
+        let (header, row) = (lines.next().expect("header"), lines.next().expect("a row"));
+        check!(header.len() == row.len());
+        let expected = [
+            ("altitude", flown_altitude),
+            ("true_roll_rate", "0.1000"),
+            ("true_pitch_rate", "0.2000"),
+            ("true_yaw_rate", "0.3000"),
+            ("true_roll", "0.1745"),
+            ("true_altitude", "5.000"),
+            ("true_climb_mps", "0.500"),
+            ("true_north_m", "7.000"),
+            ("true_east_m", "2.000"),
+            ("true_vel_north_mps", "3.000"),
+            ("true_vel_east_mps", "4.000"),
+            ("est_roll_rate", "0.1000"),
+            ("est_roll", "0.2269"),
+            ("est_altitude", "6.000"),
+            ("est_climb_mps", "0.500"),
+            ("tilt_error_deg", "3.000"),
+            ("est_tilt_ok", "1"),
+            ("est_heading_ok", "0"),
+            ("est_vertical_ok", "1"),
+            ("est_horizontal_ok", "0"),
+        ];
+        for (name, value) in expected {
+            let index = header.iter().position(|h| *h == name).expect(name);
+            check!(row[index] == value, "{name}, {fly_on:?}");
+        }
+    }
+}
+
+#[test]
+fn tilt_error_ignores_the_heading() {
+    let error_deg = tilt_error_deg(&state(20.0, 0.0, 0.0, 0.0), &state(20.0, 90.0, 0.0, 0.0));
+    check!(error_deg < 0.1, "{error_deg}°");
+}
+
+#[test]
+fn commands_reach_the_vehicle() {
+    let mut vehicle = RecordedSensed::new(Sensed::new(
+        NullVehicle::new(),
+        SensorModel::default(),
+        Fixed(VehicleState::default()),
+        FlyOn::Estimate,
+    ));
+    vehicle.actuate(&ActuatorCommand {
+        motors: [0.75; 8],
+        ..Default::default()
+    });
+    let simulator = vehicle.sensed().vehicle();
+    check!(simulator.last_actuation().map(|c| c.motors[0]) == Some(0.75));
+}
