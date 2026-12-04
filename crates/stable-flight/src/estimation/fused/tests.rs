@@ -54,6 +54,7 @@ fn each_frame_reaches_the_estimator_on_the_tick_it_was_sampled() {
 
     check!(source.state(Duration::ZERO).position_m.z == 1.0);
     check!(source.state(Duration::from_millis(4)).position_m.z == 2.0);
+    check!(source.sensors().dts.len() == 2);
 }
 
 #[test]
