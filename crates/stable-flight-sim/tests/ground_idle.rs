@@ -180,8 +180,8 @@ fn a_waypoint_just_above_the_ground_idles_there() {
 }
 
 /// Most QuadCopterX's heading may swing in the 8 s after a liftoff from ground idle, armed
-/// since its last flight, in degrees: measured 0.91° with the yaw trim held through ground
-/// idle, against 4.6° with it rebuilt from zero; 2° leaves about 2× margin. The first liftoff
+/// since its last flight, in degrees: measured 0.91° with the integrals held through ground
+/// idle, against 3.24° with them cleared at idle; 2° leaves about 2× margin. The first liftoff
 /// after arming rebuilds it whatever ground idle does (#712).
 const SECOND_LIFTOFF_SWING_DEG: f32 = 2.0;
 

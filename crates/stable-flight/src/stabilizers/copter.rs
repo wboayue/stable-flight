@@ -255,7 +255,6 @@ pub struct CopterStabilizer {
     gyro_filters: [GyroFilter; 3],
 }
 
-/// Per-axis clips (roll, pitch, yaw) of one tick.
 /// The integrals held out of a ground-idle tick: body-rate per axis (normalized moment),
 /// attitude roll and pitch (rad·s), and yaw (rad·s).
 #[derive(Clone, Copy, Debug)]
@@ -265,6 +264,7 @@ struct HeldIntegrals {
     yaw: f32,
 }
 
+/// Per-axis clips (roll, pitch, yaw) of one tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Clipped {
     /// The rate loop's moment hit ±1.

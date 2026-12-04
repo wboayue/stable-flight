@@ -61,7 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** `CopterStabilizer` holds its integrals at ground idle and keeps them
   out of the moments, where it cleared them (#397, #443): the yaw trim a flight built carries
   to the next liftoff without disarming (QuadCopterX's yaw on the sim: a 0.9° heading swing at a
-  second altitude-hold liftoff, against 4.6°), and no trim pushes into the ground.
+  second altitude-hold liftoff, against 3.2°), and no trim pushes into the ground. The first
+  liftoff after arming still starts the trim from zero (#712).
 - **Breaking (behavior):** an idle setpoint's heading follows the vehicle's (#443): the
   heading loop asks no yaw moment on the ground, and the next liftoff holds the heading the
   vehicle landed at. At ground idle the yaw stick no longer slews the heading target.
