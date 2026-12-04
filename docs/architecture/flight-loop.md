@@ -111,11 +111,14 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   because the altitude loop asks for zero thrust in the air (shedding a climb) and a piloted
   idle throttle needn't be exactly zero. Altitude-hold, waypoint, and land flight read the
   ground themselves (`GroundConfig`): a descending target the vehicle doesn't follow for a
-  second means the ground holds it up, and a climb lifts it off. Spooling up for a liftoff
+  second means the ground holds it up, and a climb lifts it off; waypoint flight's climb must
+  be a quarter of the leash, so a waypoint just over the ground idles there instead of
+  flipping between idle and a spool-up on the altitude estimate's noise. Spooling up for a liftoff
   flies, not idle: the yaw I term builds the trim against the ground still holding the
   heading. Rejected: clearing the integrals at idle restarts QuadCopterX's yaw trim at every
-  liftoff (a 4.6° heading swing on the sim's second hop, against 0.9°); decaying them, as
-  ArduPilot's piloted modes do (`reset_rate_controller_I_terms_smoothly`), swings 4.4°; and
+  liftoff (on the sim's second altitude-hold hop, a 4.6° heading swing against 1.0°, liftoff
+  read at 5 cm); decaying them, as ArduPilot's piloted modes do
+  (`reset_rate_controller_I_terms_smoothly`), swings 4.5°; and
   dropping the moments at idle, as ArduPilot's `GROUND_IDLE` mixes none, would also cut
   attitude control for a throttle chopped in the air, which ArduPilot only drops after 400 ms
   (`Copter::set_throttle_zero_flag`). A land the
