@@ -851,6 +851,37 @@ fn idle_holds_the_integrals_out_of_the_moments() {
     }
 }
 
+/// Going idle snaps the heading target onto the vehicle's heading (guidance's ground idle), so
+/// a landing that touched down short of its heading target drops the heading error to zero in
+/// one tick. That drop isn't a yaw rate: the first idle tick's yaw moment is that of a
+/// stabilizer with no history (#443).
+#[test]
+fn going_idle_onto_the_vehicles_heading_kicks_no_yaw() {
+    let resting = VehicleState::default(); // heading 0
+    let turning = Setpoint::Attitude(AttitudeSetpoint {
+        heading_rad: 1.0,
+        thrust: 0.5,
+        ..Default::default()
+    });
+    let idle = Setpoint::Attitude(AttitudeSetpoint {
+        heading_rad: 0.0,
+        thrust: 0.5,
+        idle: true,
+        ..Default::default()
+    });
+    let mut stabilizer = setup_controller();
+    stabilizer.prime(&resting);
+    for _ in 0..10 {
+        stabilizer.stabilize(0.004, &turning, &resting);
+    }
+    let mut fresh = setup_controller();
+    fresh.prime(&resting);
+
+    let kicked = stabilizer.stabilize(0.004, &idle, &resting).moments.z;
+    let without = fresh.stabilize(0.004, &idle, &resting).moments.z;
+    assert!((kicked - without).abs() < 1e-6, "{kicked} vs {without}");
+}
+
 /// Shooting up past a waypoint, guidance's altitude loop asks for zero thrust in the air; the
 /// setpoint isn't idle, so the yaw trim the rate loop's I term holds survives it (#326).
 #[test]
