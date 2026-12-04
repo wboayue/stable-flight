@@ -162,7 +162,7 @@ fn lift_off(guidance: &mut CopterGuidance) {
 /// Armed on the ground, a stick at or below the deadzone idles the motors; above it the
 /// altitude loop flies them up, its target rising from the ground, and the guidance reads the
 /// vehicle landed until it lifts off: climbing faster than `DESCENDING_MPS`, or past
-/// `airborne_height_m` over where it landed.
+/// a quarter of the leash over where it landed.
 #[test]
 fn idles_on_the_ground_and_reads_landed_until_a_climb_lifts_it_off() {
     for stick in [0.0, 0.2, -1.0, f32::NAN] {
@@ -190,7 +190,8 @@ fn idles_on_the_ground_and_reads_landed_until_a_climb_lifts_it_off() {
         ("still", at(0.0, 0.0), true),
         ("rising at DESCENDING_MPS", at(0.0, DESCENDING_MPS), true),
         ("climbing", at(0.0, 0.3), false),
-        ("past airborne_height_m", at(1.1, 0.0), false),
+        ("short of the ground margin", at(0.2, 0.0), true),
+        ("past the ground margin", at(0.3, 0.0), false),
         ("NaN", at(f32::NAN, f32::NAN), true),
     ];
     for (case, vehicle, landed) in rows {
