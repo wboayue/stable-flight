@@ -119,29 +119,9 @@ fn holds_every_scenario_at_rest() {
 
 #[test]
 fn follows_the_motion_into_every_moving_scenario() {
-    /// Accelerations are the last reading turned by the attitude at the tick's end, so a
-    /// turning vehicle's are off by what it turns in a tick: 2.5 mm/s² measured on the
-    /// prototype, held to four times that.
-    const LINEAR_BAND: f32 = 0.01;
-
     for scenario in [CLIMBING, YAW_RIGHT_RATE, COMBINED_RATES] {
-        let state = moved_into(&scenario);
-        let expected = scenario.expected_state();
-        let name = scenario.name;
-        check!(tilt_error_deg(&state, &expected) < 0.1, "{name}");
-        check!(heading_error_deg(&state, &expected) < 0.1, "{name}");
-        for (estimated, expected) in [
-            (state.position_m, expected.position_m),
-            (state.velocity_mps, expected.velocity_mps),
-            (state.acceleration_mps2, expected.acceleration_mps2),
-            (
-                state.angular_velocity_radps,
-                expected.angular_velocity_radps,
-            ),
-        ] {
-            let off = (estimated - expected).amax();
-            check!(off < LINEAR_BAND, "{name}: {estimated} for {expected}");
-        }
+        let result = scenario.check(&moved_into(&scenario));
+        check!(result.is_ok(), "{result:?}");
     }
 }
 

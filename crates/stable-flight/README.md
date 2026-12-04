@@ -42,12 +42,13 @@ Input-device and file-based commanders (joysticks, CSV scripts) live in `stable-
 ### Composition
 
 - `ComposedVehicle::new(source, actuator)` makes a `Vehicle` from a separate `StateSource` and `Actuator` — the usual shape on hardware (IMU/estimator + ESC driver).
+- `estimation::Fused::new(sensors, estimator)` makes that `StateSource` from `Sensors` (a board's drivers) and an `Estimator`. `estimation::complementary::ComplementaryFilter` is a reference estimator: attitude, altitude, and climb rate from an IMU, magnetometer, and barometer, with no horizontal position.
 - A tuple of telemetry publishers is a publisher: `(mavlink, (file_log, console))` sends every tick to all three; `()` publishes nothing.
 - `FlightLoop::into_parts()` hands the components back after a run.
 
 ### Testing
 
-Enable the `testing` feature in `[dev-dependencies]` for allocation-free doubles in `stable_flight::testing`: `NullVehicle` (fixed state, counts calls), `ConstantCommander`, and `RecordingTelemetry<N>` (keeps the last `N` ticks). `settled_yaw_rate` checks a body-rate config's yaw loop against a constant torque, such as an airframe's measured hover yaw imbalance.
+Enable the `testing` feature in `[dev-dependencies]` for allocation-free doubles in `stable_flight::testing`: `NullVehicle` (fixed state, counts calls), `ConstantCommander`, and `RecordingTelemetry<N>` (keeps the last `N` ticks). `settled_yaw_rate` checks a body-rate config's yaw loop against a constant torque, such as an airframe's measured hover yaw imbalance. `ideal_sensors` gives what perfect sensors read in a given state, to test an `Estimator`.
 
 `testing::conformance` checks a `StateSource` (simulator backend or estimator) against the `VehicleState` frame contract. It is a table of physical scenarios (level, banked, nose up, heading east, climbing, moving northeast, yaw and combined rates) with the state each must produce. A simulator backend or estimator adapter builds its native input for each scenario, and `conformance_tests!` generates one test per scenario, plus one that fails if a scenario is left uncovered:
 

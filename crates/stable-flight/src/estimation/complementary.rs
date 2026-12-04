@@ -15,11 +15,11 @@ mod tests;
 
 /// Default [`ComplementaryConfig::accel_gain_per_s`]: PX4's `ATT_W_ACC`. On the sim's `quad_x`
 /// flown on the filter through half-stick pushes, 0.2 read the tilt 7° off at worst, 0.5 15°,
-/// and 0.05 2°, but 14° with a 0.01 rad/s gyro bias to hold off (#241).
+/// and 0.05 2°, but 11° with a 0.01 rad/s gyro bias to hold off (#241).
 pub const DEFAULT_ACCEL_GAIN_PER_S: f32 = 0.2;
 
 /// Default [`ComplementaryConfig::mag_gain_per_s`]: twice PX4's `ATT_W_MAG`. Started on a
-/// 0.02 rad/s gyro bias, the heading is 0.6° off after 30 s, against 4.3° at PX4's 0.1 (#241).
+/// 0.02 rad/s gyro bias, the heading is 0.6° off after 30 s, against 4.6° at PX4's 0.1 (#241).
 pub const DEFAULT_MAG_GAIN_PER_S: f32 = 0.2;
 
 /// Default [`ComplementaryConfig::gyro_bias_gain_per_s`]: PX4's `ATT_W_GYRO_BIAS`.
