@@ -11,28 +11,7 @@ fn off_draws_nothing() {
         ..Default::default()
     });
     check!(gyro.error_radps(1.0).is_none());
-    check!(gyro.rng == SplitMix64(3));
-}
-
-#[test]
-fn normal_draws_have_zero_mean_and_unit_variance() {
-    const SAMPLES: usize = 100_000;
-    let mut rng = SplitMix64(42);
-    let draws: Vec<f32> = (0..SAMPLES).map(|_| rng.normal()).collect();
-    let mean = draws.iter().sum::<f32>() / SAMPLES as f32;
-    let variance = draws.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / SAMPLES as f32;
-    // Standard error of the mean is 1/√N ≈ 0.003; of the variance √(2/N) ≈ 0.0045.
-    check!(mean.abs() < 0.015);
-    assert_relative_eq!(variance, 1.0, epsilon = 0.02);
-}
-
-#[test]
-fn uniform_stays_in_the_half_open_unit_interval() {
-    let mut rng = SplitMix64(0);
-    for _ in 0..10_000 {
-        let u = rng.uniform();
-        check!(u > 0.0 && u <= 1.0);
-    }
+    check!(gyro.rng == SplitMix64::new(3));
 }
 
 #[test]

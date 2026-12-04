@@ -3,7 +3,7 @@
 //! [`cap_magnitude`], [`clamp_symmetric`] and its per-component [`clamp_symmetric_each`],
 //! [`limit_or_zero`], [`all_finite`], [`neu_to_ned`], [`assert_dt`], [`tilt_boost`], [`guard_sink`],
 //! [`shaped_closing_speed`], [`twist_angle_rad`], and
-//! [`wrap_angle`] and [`euler_angles`] (both public at the crate root).
+//! [`wrap_angle`], [`euler_angles`], and [`SplitMix64`] (public at the crate root).
 //!
 //! They implement the per-tick input policy (saturate, NaN → neutral, never let a non-finite
 //! error into controller state, wrap angles), which is specified in `architecture.md`,
@@ -15,8 +15,11 @@ use nalgebra::{SVector, UnitQuaternion};
 
 use crate::{Vec2, Vec3};
 
+mod split_mix;
 #[cfg(test)]
 mod tests;
+
+pub use split_mix::SplitMix64;
 
 /// Panics unless `dt` is positive and finite: the one per-tick assert the input policy allows.
 /// Runners guarantee it; a zero, negative, NaN, or infinite `dt` is a caller bug, and an
