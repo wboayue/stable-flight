@@ -59,6 +59,8 @@ let recorder = CsvRecorder::create(args.record.as_deref(), CopterColumns)?;
 let telemetry = (telemetry, recorder);
 ```
 
+To check an estimator against the truth, wrap the backend in core's `Sensed` and that in `estimation::RecordedSensed`; `vehicle.columns(CopterColumns)` then adds the true state, the estimate, the tilt error, and the estimator's health to the row.
+
 ### Running the Loop
 
 With all components configured, assemble a core `FlightLoop` and drive it with this crate's `RealTimeRunner`, stopping on a `ShutdownSignal`:

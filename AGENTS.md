@@ -27,11 +27,11 @@ README owns its usage.
 
 | Crate | Role | Key dependencies |
 |---|---|---|
-| `stable-flight` (core) | `no_std` flight control: pipeline traits and types (`lib.rs`), `FlightLoop`, `commanders`, `composition`, `controllers`, `estimation` (`Sensors`, `Estimator`, `complementary`, `wind`), `guidance`, `stabilizers`, `mixers`, `params` (+ `params::metadata`, feature `param-metadata`), `timing`, `tuning` (autotune), `view`, `testing` (feature) | `nalgebra` (`libm`), `libm`, `thiserror`, `log`; `serde` (feature) |
+| `stable-flight` (core) | `no_std` flight control: pipeline traits and types (`lib.rs`), `FlightLoop`, `commanders`, `composition`, `controllers`, `estimation` (`Sensors`, `Estimator`, `complementary`, `synthetic`, `wind`), `guidance`, `stabilizers`, `mixers`, `params` (+ `params::metadata`, feature `param-metadata`), `timing`, `tuning` (autotune), `view`, `testing` (feature) | `nalgebra` (`libm`), `libm`, `thiserror`, `log`; `serde` (feature) |
 | `stable-flight-link` | `no_std` FC ⇄ companion protocol: messages, COBS frames, router, publisher, `ParamServer`, `autotune` (requests, reports), `FcLink` (wires them), `UdpLink` (`std`), `loopback` (`testing`) | core (`serde`), `postcard`, `heapless`, `cobs`, `crc` |
 | `stable-flight-mavlink` | Pure builders from core values to MAVLink payloads, plus origin, home, land, and ground trackers; `testing::MockConnection` | core, `mavlink` (`emit-extensions`: struct literals need v2 extension fields) |
 | `stable-flight-bridge` | Companion binary: native link ⇄ MAVLink v2 for ground stations (FC as sysid 1/compid 1); pure `Bridge` services, `Pump` for I/O, `http` for QGC param metadata | link (`std`), core (`param-metadata`), `stable-flight-mavlink`, `mavlink`, `crc`, `serde_json`, `clap` |
-| `stable-flight-sitl` | Simulator-independent SITL: commanders (joystick, Spektrum, script), `RealTimeRunner`, `TickRate`, `ShutdownSignal`, `recorder` | core, `gilrs`, `signal-hook` |
+| `stable-flight-sitl` | Simulator-independent SITL: commanders (joystick, Spektrum, script), `RealTimeRunner`, `TickRate`, `ShutdownSignal`, `recorder`, `estimation` (an estimate recorded beside the truth) | core, `gilrs`, `signal-hook` |
 | `stable-flight-sitl-realflight` | RealFlight backend: `RealFlightVehicle`, `ActuatorMapping`, `airframes`, `capture`, and the RealFlight examples | core, `realflight-bridge`; sitl and link as dev-dependencies |
 | `stable-flight-sitl-xplane` | X-Plane backend: `XPlaneVehicle`, `LocalOrigin`, `ActuatorMapping`, `airframes`, `sweep`, `capture`, and the X-Plane examples | core, `xplane-bridge`; sitl as a dev-dependency |
 | `stable-flight-sim` | Unpublished `no_std` deterministic simulator: copter, plane, tailsitter, and quadplane models (lockstep `StateSource` + `Actuator`), wind, perturbations, `airframes`; closed-loop tests in `tests/` (wiring in `tests/common`) | core, `libm`, `thiserror` |
@@ -102,7 +102,8 @@ Traits and their contracts are in core `src/lib.rs` rustdoc: read it before impl
 - `Vehicle` = `StateSource` + `Actuator` (blanket-implemented: implement those two, never
   `Vehicle`). `VehicleState` rustdoc holds the frame contract; `Vehicle` rustdoc the timing
   contract. Without a true state to report, a `StateSource` is `Fused`: `Sensors` →
-  `SensorFrame` (its rustdoc holds the readings' frame contract) → `Estimator`.
+  `SensorFrame` (its rustdoc holds the readings' frame contract) → `Estimator`. A simulator
+  backend flies an `Estimator` inside `Sensed`, on readings synthesized from its true state.
 - `Guidance` → `Setpoint` (copter: `Attitude`, `Rate`, `BodyRate`; plane: `Plane`,
   `PlaneRate`; the variant picks the controller); `Stabilizer` → `ControlOutput` (thrust,
   moments); `Mixer` → `ActuatorCommand` (`motors: [f32; 8]` in [0, 1], `servos: [f32; 8]` in
@@ -126,6 +127,7 @@ Traits and their contracts are in core `src/lib.rs` rustdoc: read it before impl
 | `Commander` | `Extreme3DCommander`, `SpektrumCommander`, `ScriptCommander` | sitl |
 | `Commander` | `LinkCommander` (a `LinkedCommander`, from `FcLink::wire_linked`) | link |
 | `StateSource` + `Actuator` | `ComposedVehicle<S, A>`; `testing::NullVehicle` | core |
+| `StateSource` + `Actuator` | `Sensed<V, E: Estimator>` (a simulator `V`, flown on the truth or the estimate) | core |
 | `StateSource` | `Fused<S: Sensors, E: Estimator>` | core |
 | `Estimator` | `ComplementaryFilter` (reference: IMU, baro, mag) | core |
 | `StateSource` + `Actuator` | `RealFlightVehicle<T: RealFlightBridge>` | sitl-realflight |

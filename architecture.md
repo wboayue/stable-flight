@@ -102,7 +102,7 @@ ticks happen. Details: [`flight-loop.md`](docs/architecture/flight-loop.md).
 ## Core Components
 
 The pipeline's stages: commander, vehicle (`StateSource + Actuator`; on hardware the state source
-is `Sensors` fused by an `Estimator`), guidance (the outer loops,
+is `Sensors` fused by an `Estimator`; in simulation `Sensed` can stand in for both), guidance (the outer loops,
 and owner of the flight mode; a plane's altitude and airspeed are one total energy loop), the
 copter wind estimate, stabilizer (the inner loops), mixer (thrust and moments to motor and servo
 slots), telemetry publisher, and `View`, which runs any guidance or stabilizer in a rotated body

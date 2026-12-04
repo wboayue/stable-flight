@@ -43,6 +43,7 @@ Input-device and file-based commanders (joysticks, CSV scripts) live in `stable-
 
 - `ComposedVehicle::new(source, actuator)` makes a `Vehicle` from a separate `StateSource` and `Actuator` — the usual shape on hardware (IMU/estimator + ESC driver).
 - `estimation::Fused::new(sensors, estimator)` makes that `StateSource` from `Sensors` (a board's drivers) and an `Estimator`. `estimation::complementary::ComplementaryFilter` is a reference estimator: attitude, altitude, and climb rate from an IMU, magnetometer, and barometer, with no horizontal position.
+- `Sensed::new(simulator, sensors, estimator, fly_on)` flies a simulator backend on an `Estimator`: `estimation::synthetic::SensorModel` makes the readings from the backend's true state, and `FlyOn` picks the state the loop gets, the truth or the estimate.
 - A tuple of telemetry publishers is a publisher: `(mavlink, (file_log, console))` sends every tick to all three; `()` publishes nothing.
 - `FlightLoop::into_parts()` hands the components back after a run.
 

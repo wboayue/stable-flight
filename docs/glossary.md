@@ -139,6 +139,8 @@ Code comments and docs link here instead of redefining a term.
   accelerometer's down, `ComplementaryFilter`).
 - **Gyro bias:** the rate a gyro reads at rest. Left in, it turns the attitude estimate away
   steadily; an estimator learns it from the corrections it keeps making the same way.
+- **Synthesized sensors:** readings computed from a simulator's true state, with noise and bias
+  added, so an estimator flies there as it would on a board (`SensorModel`).
 - **High-pass filter:** the signal less its low-pass: passes changes, drops what holds
   steady. The TECS high-passes the airspeed rate so a steady acceleration isn't a rate
   error.
