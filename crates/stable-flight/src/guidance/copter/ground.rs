@@ -40,9 +40,10 @@ pub struct GroundConfig {
     /// [`altitude_leash_m`](super::CopterGuidanceConfig::altitude_leash_m), for a vehicle held
     /// still to read as on the ground: a target that far below and a vehicle not following it
     /// means something holds it up. In the air the vehicle keeps up with a sinking target to
-    /// within its tracking error, centimeters on the sim. Higher: a slow push on the ground
-    /// idles later; lower: a lagging sink reads as grounded sooner. In `(0, 1]`. Defaults to
-    /// [`DEFAULT_GROUNDED_TARGET_SHARE`].
+    /// within its tracking error, centimeters on the sim. Waypoint flight's target must be as
+    /// far above a landed vehicle to lift it off. Higher: a slow push on the ground idles
+    /// later, and a low waypoint stays on the ground; lower: a lagging sink reads as grounded
+    /// sooner. In `(0, 1]`. Defaults to [`DEFAULT_GROUNDED_TARGET_SHARE`].
     pub grounded_target_share: f32,
 }
 

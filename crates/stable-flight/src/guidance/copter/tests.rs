@@ -1741,7 +1741,7 @@ fn retuning_integral_gains_rescales_the_integrals() {
     let mut config = CopterGuidanceConfig::default();
     config.lateral.velocity.i = 0.1; // default 0
     let mut guidance = CopterGuidance::new(config);
-    guidance.prime(&state);
+    prime_aloft(&mut guidance, &state);
     for _ in 0..20 {
         guidance.guide(0.004, FlightRegime::Copter, &command, &state);
     }
