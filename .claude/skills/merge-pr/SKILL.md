@@ -20,6 +20,9 @@ Merge only when told to. Squash vs rebase, and the `main` ruleset, are in AGENTS
    `git range-diff <verified-base>..<verified-sha> $(git merge-base origin/main <head-sha>)..<head-sha>`:
    every commit must show `=`. If `main` was merged into the branch,
    `git show --remerge-diff --format= <merge-sha>` must also print nothing.
+   - Dependabot PR: skip this step if
+     `gh pr view <n> --json author,commits,files -q '.author.login, .commits[].authors[].login, .files[].path'`
+     prints only `app/dependabot`, `dependabot[bot]`, and `Cargo.lock` paths.
    - Line missing, or a commit that isn't `=`: stop and tell the maintainer.
    - Anything listed as not verified: report it and wait for the maintainer's go, unless they
      already accepted it.
