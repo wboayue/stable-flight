@@ -7,7 +7,7 @@ use nalgebra::UnitQuaternion;
 
 use super::{BaroSample, Estimator, EstimatorHealth, ImuSample, MagSample, SensorFrame};
 use crate::controllers::{InvalidConfig, check, check_limit, check_positive, check_unit_interval};
-use crate::math::{all_finite, clamp_symmetric, clamp_symmetric_each};
+use crate::math::{clamp_symmetric, clamp_symmetric_each};
 use crate::{Configurable, GRAVITY, Vec2, Vec3, VehicleState, euler_angles, wrap_angle};
 
 #[cfg(test)]
@@ -405,7 +405,7 @@ impl Estimator for ComplementaryFilter {
         self.baro_age_s += dt;
 
         self.update_attitude(dt, frame.imu.filter(usable_imu));
-        if let Some(mag) = frame.mag.filter(|mag| all_finite(&mag.field_ut)) {
+        if let Some(mag) = frame.mag {
             self.correct_heading(&mag);
         }
         // With no acceleration to go by, the climb rate holds and the barometer corrects it.
@@ -527,13 +527,14 @@ impl Attitude {
     }
 
     /// How far the estimated heading is clockwise of the magnetometer's, in rad; `None` when
-    /// the field has no horizontal part to read one from.
+    /// the field has no horizontal part to read one from, or isn't finite.
     ///
     /// Turned into NED by a right attitude, the field points `declination_rad` east of north;
     /// a heading too far clockwise turns it clockwise by as much.
     fn heading_error_rad(&self, mag: &MagSample, declination_rad: f32) -> Option<f32> {
         let field_ned = self.body_to_ned * mag.field_ut;
         let horizontal = Vec2::new(field_ned.x, field_ned.y);
+        // Not finite if any part of the reading isn't: the rotation mixes all three.
         let horizontal_ut = horizontal.norm();
         (horizontal_ut >= MIN_HORIZONTAL_FIELD_UT && horizontal_ut.is_finite())
             .then(|| wrap_angle(libm::atan2f(horizontal.y, horizontal.x) - declination_rad))
