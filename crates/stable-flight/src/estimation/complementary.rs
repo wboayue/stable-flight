@@ -1,0 +1,612 @@
+//! A small estimator for tests and first flights: attitude from the IMU and magnetometer,
+//! height from the barometer. See [`ComplementaryFilter`].
+
+use core::time::Duration;
+
+use nalgebra::UnitQuaternion;
+
+use super::{BaroSample, Estimator, EstimatorHealth, ImuSample, MagSample, SensorFrame};
+use crate::controllers::{InvalidConfig, check, check_limit, check_positive, check_unit_interval};
+use crate::math::{all_finite, clamp_symmetric, clamp_symmetric_each};
+use crate::{Configurable, GRAVITY, Vec2, Vec3, VehicleState, euler_angles, wrap_angle};
+
+#[cfg(test)]
+mod tests;
+
+/// Default [`ComplementaryConfig::accel_gain_per_s`]: PX4's `ATT_W_ACC`. On the sim's `quad_x`
+/// flown on the filter through half-stick pushes, 0.2 read the tilt 7° off at worst, 0.5 15°,
+/// and 0.05 2°, but 14° with a 0.01 rad/s gyro bias to hold off (#241).
+pub const DEFAULT_ACCEL_GAIN_PER_S: f32 = 0.2;
+
+/// Default [`ComplementaryConfig::mag_gain_per_s`]: twice PX4's `ATT_W_MAG`. Started on a
+/// 0.02 rad/s gyro bias, the heading is 0.6° off after 30 s, against 4.3° at PX4's 0.1 (#241).
+pub const DEFAULT_MAG_GAIN_PER_S: f32 = 0.2;
+
+/// Default [`ComplementaryConfig::gyro_bias_gain_per_s`]: PX4's `ATT_W_GYRO_BIAS`.
+pub const DEFAULT_GYRO_BIAS_GAIN_PER_S: f32 = 0.1;
+
+/// Default [`ComplementaryConfig::max_gyro_bias_radps`]: PX4's `ATT_BIAS_MAX`.
+pub const DEFAULT_MAX_GYRO_BIAS_RADPS: f32 = 0.05;
+
+/// Default [`ComplementaryConfig::bias_max_rate_radps`]: 10°/s, the rate PX4's
+/// `AttitudeEstimatorQ::update` stops learning the bias at.
+pub const DEFAULT_BIAS_MAX_RATE_RADPS: f32 = 0.175;
+
+/// Default [`ComplementaryConfig::accel_gate`]: PX4's `AttitudeEstimatorQ::update` uses the
+/// accelerometer within 10% of 1 g.
+pub const DEFAULT_ACCEL_GATE: f32 = 0.1;
+
+/// Default [`ComplementaryConfig::altitude_gain_per_s`].
+pub const DEFAULT_ALTITUDE_GAIN_PER_S: f32 = 2.0;
+
+/// Default [`ComplementaryConfig::climb_gain_per_s2`]: with
+/// [`DEFAULT_ALTITUDE_GAIN_PER_S`], both roots of the height error's `s² + 2s + 1` sit at 1/s.
+/// An altitude error halves in 0.3 s, swings about 14% the other way, and is gone in a few
+/// seconds.
+pub const DEFAULT_CLIMB_GAIN_PER_S2: f32 = 1.0;
+
+/// Default [`ComplementaryConfig::accel_bias_gain_per_s3`]: learns an offset over about 10 s,
+/// slow beside the 1 s altitude correction, so a barometer error isn't taken for one.
+pub const DEFAULT_ACCEL_BIAS_GAIN_PER_S3: f32 = 0.1;
+
+/// Default [`ComplementaryConfig::max_accel_bias_mps2`]: PX4's `EKF2_ABL_LIM`.
+pub const DEFAULT_MAX_ACCEL_BIAS_MPS2: f32 = 0.4;
+
+/// Default [`ComplementaryConfig::imu_timeout_s`]: 25 ticks at 250 Hz. Turning at 100°/s on a
+/// rate that has since stopped, the attitude is 10° off by then.
+pub const DEFAULT_IMU_TIMEOUT_S: f32 = 0.1;
+
+/// Default [`ComplementaryConfig::aiding_timeout_s`]: PX4 gives up on a height source after
+/// 5 s (`hgt_fusion_timeout_max`).
+pub const DEFAULT_AIDING_TIMEOUT_S: f32 = 5.0;
+
+/// How many of the accelerometer's time constants the tilt has to settle for, after the IMU
+/// dropped out, before it is trusted again: 3 leave 5% of the error.
+const RESETTLE_TIME_CONSTANTS: f32 = 3.0;
+
+/// Least horizontal field, in µT, a heading is read from. The Earth's is 15 µT or more away
+/// from the magnetic poles; near zero its direction is noise.
+const MIN_HORIZONTAL_FIELD_UT: f32 = 1.0;
+
+/// How hard each slow sensor pulls on what the IMU says, and how long each may be missing.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight::estimation::complementary::ComplementaryConfig;
+///
+/// // Magnetic north is 13° east of true north here.
+/// let config = ComplementaryConfig {
+///     declination_rad: 13_f32.to_radians(),
+///     ..Default::default()
+/// };
+/// assert!(config.validate().is_ok());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ComplementaryConfig {
+    /// How fast the tilt moves to the accelerometer's, in 1/s: the share of the error taken out
+    /// per second. Higher: recovers sooner from a bad start or a gyro bias, but leans on an
+    /// accelerometer that a moving vehicle tips. Must be positive and finite. Defaults to
+    /// [`DEFAULT_ACCEL_GAIN_PER_S`].
+    pub accel_gain_per_s: f32,
+    /// How fast the heading moves to the magnetometer's, in 1/s. Higher: less heading drift,
+    /// more of the motors' magnetic field. Must be positive and finite. Defaults to
+    /// [`DEFAULT_MAG_GAIN_PER_S`].
+    pub mag_gain_per_s: f32,
+    /// How fast steady corrections are taken for gyro bias, in 1/s. Higher: learns a bias
+    /// sooner, swings past it further. 0 never learns one. Must be non-negative and finite.
+    /// Defaults to [`DEFAULT_GYRO_BIAS_GAIN_PER_S`].
+    pub gyro_bias_gain_per_s: f32,
+    /// Most gyro bias taken out of each axis, in rad/s. Must be non-negative and finite.
+    /// Defaults to [`DEFAULT_MAX_GYRO_BIAS_RADPS`].
+    pub max_gyro_bias_radps: f32,
+    /// Body rate, in rad/s, past which the bias isn't learned: in a turn, corrections come from
+    /// the maneuver. Must be positive and finite. Defaults to [`DEFAULT_BIAS_MAX_RATE_RADPS`].
+    pub bias_max_rate_radps: f32,
+    /// How far from 1 g, as a fraction of it, the accelerometer may read and still show which
+    /// way is down. Wider: uses more of a maneuver, and its error. Must be in (0, 1]. Defaults
+    /// to [`DEFAULT_ACCEL_GATE`].
+    pub accel_gate: f32,
+    /// Magnetic declination where the vehicle flies, in rad: how far magnetic north is east of
+    /// true north. Must be finite. Defaults to 0 (headings from magnetic north).
+    pub declination_rad: f32,
+    /// How fast the altitude moves to the barometer's, in 1/s. Higher: follows the barometer
+    /// and its noise. Must be positive and finite. Defaults to
+    /// [`DEFAULT_ALTITUDE_GAIN_PER_S`].
+    pub altitude_gain_per_s: f32,
+    /// How fast an altitude error corrects the climb rate, in m/s² per m. Higher: less climb
+    /// drift, more barometer noise. Must be positive and finite. Defaults to
+    /// [`DEFAULT_CLIMB_GAIN_PER_S2`].
+    pub climb_gain_per_s2: f32,
+    /// How fast an altitude error is taken for an accelerometer offset, in m/s³ per m. 0 never
+    /// learns one. Must be non-negative, and below `altitude_gain_per_s · climb_gain_per_s2`,
+    /// past which the height oscillates and grows. Defaults to
+    /// [`DEFAULT_ACCEL_BIAS_GAIN_PER_S3`].
+    pub accel_bias_gain_per_s3: f32,
+    /// Most accelerometer offset taken out of the vertical, in m/s². Must be non-negative and
+    /// finite. Defaults to [`DEFAULT_MAX_ACCEL_BIAS_MPS2`].
+    pub max_accel_bias_mps2: f32,
+    /// How long, in s, the attitude keeps turning at the last body rates while the IMU reports
+    /// nothing. Past it the attitude stops, the rates read NaN (which the rate loop gives no
+    /// moment), and nothing is healthy. Must be positive and finite. Defaults to
+    /// [`DEFAULT_IMU_TIMEOUT_S`].
+    pub imu_timeout_s: f32,
+    /// How long, in s, the heading stays healthy without a magnetometer reading, and the height
+    /// without a barometer's. The next reading after that is adopted outright. Must be positive
+    /// and finite. Defaults to [`DEFAULT_AIDING_TIMEOUT_S`].
+    pub aiding_timeout_s: f32,
+}
+
+impl Default for ComplementaryConfig {
+    fn default() -> Self {
+        ComplementaryConfig {
+            accel_gain_per_s: DEFAULT_ACCEL_GAIN_PER_S,
+            mag_gain_per_s: DEFAULT_MAG_GAIN_PER_S,
+            gyro_bias_gain_per_s: DEFAULT_GYRO_BIAS_GAIN_PER_S,
+            max_gyro_bias_radps: DEFAULT_MAX_GYRO_BIAS_RADPS,
+            bias_max_rate_radps: DEFAULT_BIAS_MAX_RATE_RADPS,
+            accel_gate: DEFAULT_ACCEL_GATE,
+            declination_rad: 0.0,
+            altitude_gain_per_s: DEFAULT_ALTITUDE_GAIN_PER_S,
+            climb_gain_per_s2: DEFAULT_CLIMB_GAIN_PER_S2,
+            accel_bias_gain_per_s3: DEFAULT_ACCEL_BIAS_GAIN_PER_S3,
+            max_accel_bias_mps2: DEFAULT_MAX_ACCEL_BIAS_MPS2,
+            imu_timeout_s: DEFAULT_IMU_TIMEOUT_S,
+            aiding_timeout_s: DEFAULT_AIDING_TIMEOUT_S,
+        }
+    }
+}
+
+impl ComplementaryConfig {
+    /// Checks every field against the range its docs give.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] naming the first field out of range.
+    pub fn validate(&self) -> Result<(), InvalidConfig> {
+        check_positive("accel_gain_per_s", self.accel_gain_per_s)?;
+        check_positive("mag_gain_per_s", self.mag_gain_per_s)?;
+        check_limit("gyro_bias_gain_per_s", self.gyro_bias_gain_per_s)?;
+        check_limit("max_gyro_bias_radps", self.max_gyro_bias_radps)?;
+        check_positive("bias_max_rate_radps", self.bias_max_rate_radps)?;
+        check_unit_interval("accel_gate", self.accel_gate)?;
+        check(
+            "declination_rad",
+            self.declination_rad.is_finite(),
+            "finite",
+        )?;
+        check_positive("altitude_gain_per_s", self.altitude_gain_per_s)?;
+        check_positive("climb_gain_per_s2", self.climb_gain_per_s2)?;
+        // Routh's condition for s³ + altitude·s² + climb·s + bias, the height error's dynamics.
+        check(
+            "accel_bias_gain_per_s3",
+            self.accel_bias_gain_per_s3 >= 0.0
+                && self.accel_bias_gain_per_s3 < self.altitude_gain_per_s * self.climb_gain_per_s2,
+            "non-negative and below altitude_gain_per_s · climb_gain_per_s2",
+        )?;
+        check_limit("max_accel_bias_mps2", self.max_accel_bias_mps2)?;
+        check_positive("imu_timeout_s", self.imu_timeout_s)?;
+        check_positive("aiding_timeout_s", self.aiding_timeout_s)
+    }
+}
+
+/// Estimates attitude, altitude, and climb rate from an IMU, a magnetometer, and a barometer.
+///
+/// Each quantity has a fast sensor that drifts and a slow one that doesn't, and the
+/// [complementary filter](https://github.com/wboayue/stable-flight/blob/main/docs/glossary.md)
+/// takes the best of both:
+///
+/// - **Attitude** turns with the gyro every tick, and is pulled slowly to where gravity
+///   (the accelerometer) says down is and the magnetometer says north is. A pull that keeps
+///   going the same way is gyro bias, which it learns and takes out.
+/// - **Altitude and climb rate** follow the vertical acceleration every tick, and are pulled to
+///   the barometer's altitude. A steady pull there is accelerometer offset.
+///
+/// The attitude half has the structure of PX4's `AttitudeEstimatorQ` (`attitude_estimator_q`).
+/// It is the reference estimator, small enough to read and test whole; a board flies a filter
+/// that also weighs how good each sensor is.
+///
+/// # Limits
+///
+/// An accelerometer can't tell tilt from a sustained push: accelerating at 1.6 m/s² for 3 s the
+/// tilt reads 5° off. Nothing measures horizontal position or velocity, so those read NaN and
+/// [`EstimatorHealth::horizontal`] is never set; the controllers hold level on them. Airspeed
+/// is `None`.
+///
+/// # Starting, and missing readings
+///
+/// - Roll and pitch start from the first accelerometer reading near 1 g, the heading from the
+///   first magnetometer reading, the altitude from the first barometer reading. Until then
+///   the body rates, and the altitude and climb rate, read NaN. Start it at rest, as
+///   [`FlightLoop::prime`](crate::FlightLoop::prime) does. Without a magnetometer the heading
+///   counts from wherever the nose pointed at the start.
+/// - A non-finite reading counts as missing. A missing IMU reading turns the attitude at the
+///   last rates for [`imu_timeout_s`](ComplementaryConfig::imu_timeout_s). Back after a longer
+///   gap, the tilt is healthy again only once the accelerometer has had time to correct what
+///   went unseen.
+/// - Health says which sensors are there, not how good the estimate is: just started on a
+///   0.02 rad/s gyro bias, a healthy tilt drifts 5° before the bias is learned.
+///
+/// # Examples
+///
+/// ```
+/// use std::time::Duration;
+/// use stable_flight::estimation::complementary::ComplementaryFilter;
+/// use stable_flight::estimation::{Estimator, ImuSample, SensorFrame};
+/// use stable_flight::{GRAVITY, Vec3};
+///
+/// // Banked 30° right and still: the push that holds it up leans toward the left wing.
+/// let frame = SensorFrame {
+///     imu: Some(ImuSample {
+///         gyro_radps: Vec3::zeros(),
+///         specific_force_mps2: Vec3::new(0.0, -0.5, -0.866_025) * GRAVITY,
+///     }),
+///     ..Default::default()
+/// };
+/// let mut filter = ComplementaryFilter::default();
+/// let state = filter.estimate(Duration::ZERO, &frame);
+/// assert!((state.roll_rad.to_degrees() - 30.0).abs() < 0.01);
+/// assert!(filter.health().tilt && !filter.health().heading); // no magnetometer
+/// ```
+#[derive(Debug, Clone)]
+pub struct ComplementaryFilter {
+    config: ComplementaryConfig,
+    /// `None` until an accelerometer reading near 1 g starts it.
+    attitude: Option<Attitude>,
+    height: Height,
+    /// The last usable IMU reading; `imu_age_s` says how old.
+    imu: ImuSample,
+    /// Seconds since each sensor's last usable reading; infinite before the first.
+    imu_age_s: f32,
+    mag_age_s: f32,
+    baro_age_s: f32,
+    /// Seconds of accelerometer aiding left before the tilt is trusted after an IMU dropout.
+    unsettled_s: f32,
+}
+
+impl Default for ComplementaryFilter {
+    /// With [`ComplementaryConfig::default`].
+    fn default() -> Self {
+        Self::new(ComplementaryConfig::default())
+    }
+}
+
+impl ComplementaryFilter {
+    /// A filter that hasn't had a reading yet.
+    ///
+    /// # Panics
+    ///
+    /// If `config` is invalid ([`ComplementaryConfig::validate`]).
+    pub fn new(config: ComplementaryConfig) -> Self {
+        if let Err(error) = config.validate() {
+            panic!("invalid ComplementaryConfig: {error}");
+        }
+        ComplementaryFilter {
+            config,
+            attitude: None,
+            height: Height::UNKNOWN,
+            imu: ImuSample::default(),
+            imu_age_s: f32::INFINITY,
+            mag_age_s: f32::INFINITY,
+            baro_age_s: f32::INFINITY,
+            unsettled_s: 0.0,
+        }
+    }
+
+    /// The gyro bias taken out of the rates about forward, right, and down, in rad/s; zero
+    /// before the filter starts.
+    pub fn gyro_bias_radps(&self) -> Vec3 {
+        self.attitude.map_or(Vec3::zeros(), |a| a.gyro_bias_radps)
+    }
+
+    /// Takes in the tick's IMU reading, if any, and turns the attitude through the tick.
+    fn update_attitude(&mut self, dt: f32, imu: Option<ImuSample>) {
+        let config = &self.config;
+        if let Some(imu) = imu {
+            if self.attitude.is_some() && self.imu_age_s > config.imu_timeout_s {
+                self.unsettled_s = RESETTLE_TIME_CONSTANTS / config.accel_gain_per_s;
+            }
+            self.imu = imu;
+            self.imu_age_s = 0.0;
+        }
+        let down = imu.and_then(|imu| measured_down(&imu, config.accel_gate));
+        let Some(attitude) = &mut self.attitude else {
+            self.attitude = down.map(Attitude::from_down);
+            return;
+        };
+        if self.imu_age_s <= config.imu_timeout_s {
+            attitude.turn(dt, &self.imu.gyro_radps);
+        }
+        if let Some(down) = down {
+            let learn = self.imu.gyro_radps.norm() < config.bias_max_rate_radps;
+            attitude.pull_down_to(dt, config, &down, learn);
+            self.unsettled_s = (self.unsettled_s - dt).max(0.0);
+        }
+    }
+
+    /// Pulls the heading to the magnetometer's, or adopts it when there was none to go by.
+    fn correct_heading(&mut self, mag: &MagSample) {
+        let config = &self.config;
+        let Some(attitude) = &mut self.attitude else {
+            return;
+        };
+        let Some(error_rad) = attitude.heading_error_rad(mag, config.declination_rad) else {
+            return;
+        };
+        if self.mag_age_s > config.aiding_timeout_s {
+            attitude.turn_heading(-error_rad);
+        } else {
+            // Over the time this reading speaks for; never past it.
+            let share = (config.mag_gain_per_s * self.mag_age_s).min(1.0);
+            let learn = self.imu.gyro_radps.norm() < config.bias_max_rate_radps;
+            attitude.pull_heading(config, -error_rad * share, learn);
+        }
+        self.mag_age_s = 0.0;
+    }
+
+    /// Pulls the height to the barometer's, or adopts it when there was none to go by.
+    fn correct_height(&mut self, baro: &BaroSample) {
+        if self.baro_age_s > self.config.aiding_timeout_s {
+            self.height.restart(baro.altitude_m);
+        } else {
+            self.height
+                .pull_to(self.baro_age_s, &self.config, baro.altitude_m);
+        }
+        self.baro_age_s = 0.0;
+    }
+
+    /// World acceleration (north, east, up), in m/s², from the last IMU reading; `None` without
+    /// an attitude or a recent reading.
+    fn acceleration_mps2(&self) -> Option<Vec3> {
+        let attitude = self.attitude.filter(|_| self.imu_is_fresh())?;
+        let specific_force_ned = attitude.body_to_ned * self.imu.specific_force_mps2;
+        Some(Vec3::new(
+            specific_force_ned.x,
+            specific_force_ned.y,
+            -specific_force_ned.z - GRAVITY - self.height.accel_bias_mps2,
+        ))
+    }
+
+    fn imu_is_fresh(&self) -> bool {
+        self.imu_age_s <= self.config.imu_timeout_s
+    }
+
+    /// The estimate in the state's frames.
+    fn state(&self) -> VehicleState {
+        let unknown = f32::NAN;
+        let body_to_ned = self
+            .attitude
+            .map_or_else(UnitQuaternion::identity, |a| a.body_to_ned);
+        let (roll_rad, pitch_rad, heading_rad) = euler_angles(&body_to_ned);
+        let rates_known = self.attitude.is_some() && self.imu_is_fresh();
+        VehicleState {
+            position_m: Vec3::new(unknown, unknown, self.height.altitude_m),
+            velocity_mps: Vec3::new(unknown, unknown, self.height.climb_mps),
+            acceleration_mps2: self.acceleration_mps2().unwrap_or(Vec3::repeat(unknown)),
+            attitude: body_to_ned,
+            angular_velocity_radps: if rates_known {
+                self.imu.gyro_radps - self.gyro_bias_radps()
+            } else {
+                Vec3::repeat(unknown)
+            },
+            roll_rad,
+            pitch_rad,
+            heading_rad,
+            airspeed_mps: None,
+        }
+    }
+}
+
+impl Estimator for ComplementaryFilter {
+    fn estimate(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
+        let dt = dt.as_secs_f32();
+        self.imu_age_s += dt;
+        self.mag_age_s += dt;
+        self.baro_age_s += dt;
+
+        self.update_attitude(dt, frame.imu.filter(usable_imu));
+        if let Some(mag) = frame.mag.filter(|mag| all_finite(&mag.field_ut)) {
+            self.correct_heading(&mag);
+        }
+        // With no acceleration to go by, the climb rate holds and the barometer corrects it.
+        let climb_accel_mps2 = self.acceleration_mps2().map_or(0.0, |a| a.z);
+        self.height.climb(dt, climb_accel_mps2);
+        if let Some(baro) = frame.baro.filter(usable_baro) {
+            self.correct_height(&baro);
+        }
+        self.state()
+    }
+
+    /// `tilt` while the IMU reports (and, after it dropped out, once the tilt has settled);
+    /// `heading` and `vertical` while that holds and their sensor has reported within
+    /// [`aiding_timeout_s`](ComplementaryConfig::aiding_timeout_s); never `horizontal`.
+    fn health(&self) -> EstimatorHealth {
+        let tilt = self.attitude.is_some() && self.imu_is_fresh() && self.unsettled_s <= 0.0;
+        let aided = |age_s: f32| tilt && age_s <= self.config.aiding_timeout_s;
+        EstimatorHealth {
+            tilt,
+            heading: aided(self.mag_age_s),
+            vertical: aided(self.baro_age_s),
+            horizontal: false,
+        }
+    }
+}
+
+impl Configurable for ComplementaryFilter {
+    type Config = ComplementaryConfig;
+
+    fn config(&self) -> &ComplementaryConfig {
+        &self.config
+    }
+
+    /// The estimate carries on from where it is under the new gains.
+    fn set_config(&mut self, config: ComplementaryConfig) -> Result<(), InvalidConfig> {
+        config.validate()?;
+        self.config = config;
+        Ok(())
+    }
+}
+
+/// Most body rate, in rad/s, and specific force, in m/s², a reading may hold and be used: far
+/// past any sensor's range (a 2000°/s gyro reads 35 rad/s, a 32 g accelerometer 314 m/s²), and
+/// small enough that nothing computed from it overflows.
+const MAX_IMU_READING: f32 = 1e4;
+
+/// Whether every component is finite and physically possible. NaN fails the comparison.
+fn usable_imu(imu: &ImuSample) -> bool {
+    imu.gyro_radps
+        .iter()
+        .chain(&imu.specific_force_mps2)
+        .all(|reading| reading.abs() <= MAX_IMU_READING)
+}
+
+/// Furthest from the datum, in m, a barometer reading may be and be used: above any altitude a
+/// barometer works at, and small enough that nothing computed from it overflows.
+const MAX_BARO_ALTITUDE_M: f32 = 1e5;
+
+/// Whether the altitude is finite and physically possible. NaN fails the comparison.
+fn usable_baro(baro: &BaroSample) -> bool {
+    baro.altitude_m.abs() <= MAX_BARO_ALTITUDE_M
+}
+
+/// The direction of down in the body frame, as a unit vector, by the accelerometer: opposite
+/// the push that holds the vehicle up. `None` when it reads more than `gate` of 1 g away from
+/// 1 g, so something besides gravity is in it.
+fn measured_down(imu: &ImuSample, gate: f32) -> Option<Vec3> {
+    let magnitude_mps2 = imu.specific_force_mps2.norm();
+    let off_1g = (magnitude_mps2 / GRAVITY - 1.0).abs();
+    // The magnitude is checked too: a gate of 1 would let a zero through to the division.
+    (off_1g < gate && magnitude_mps2 > 0.0).then(|| -imu.specific_force_mps2 / magnitude_mps2)
+}
+
+/// Down in NED.
+const DOWN_NED: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+
+/// The attitude and the gyro bias, which the same corrections drive.
+#[derive(Debug, Clone, Copy)]
+struct Attitude {
+    body_to_ned: UnitQuaternion<f32>,
+    /// What the gyro reads at rest, in rad/s about the body axes.
+    gyro_bias_radps: Vec3,
+}
+
+impl Attitude {
+    /// The smallest tilt from level that puts down along `down` (a body-frame unit vector).
+    fn from_down(down: Vec3) -> Self {
+        // `None` is exactly upside down, where any half roll will do.
+        let body_to_ned = UnitQuaternion::rotation_between(&down, &DOWN_NED)
+            .unwrap_or_else(|| UnitQuaternion::from_euler_angles(core::f32::consts::PI, 0.0, 0.0));
+        Attitude {
+            body_to_ned,
+            gyro_bias_radps: Vec3::zeros(),
+        }
+    }
+
+    /// Turns through `dt` at the gyro's rates less the bias.
+    fn turn(&mut self, dt: f32, gyro_radps: &Vec3) {
+        self.turn_body((gyro_radps - self.gyro_bias_radps) * dt);
+    }
+
+    /// Turns by `rotation_rad`, a rotation vector in the body frame.
+    fn turn_body(&mut self, rotation_rad: Vec3) {
+        self.body_to_ned *= UnitQuaternion::from_scaled_axis(rotation_rad);
+        // Rounding would let the length drift over a long flight.
+        self.body_to_ned.renormalize();
+    }
+
+    /// Pulls the tilt toward the measured `down` (a body-frame unit vector) over `dt`.
+    ///
+    /// The cross product of two directions is the rotation from one to the other: its length
+    /// the sine of the angle between them, its axis the one to turn about. Turning the body by
+    /// `measured × estimated` brings the estimated down onto the measured one.
+    fn pull_down_to(&mut self, dt: f32, config: &ComplementaryConfig, down: &Vec3, learn: bool) {
+        let estimated_down = self.body_to_ned.inverse() * DOWN_NED;
+        let share = (config.accel_gain_per_s * dt).min(1.0);
+        let correction_rad = down.cross(&estimated_down) * share;
+        self.correct(config, correction_rad, learn);
+    }
+
+    /// How far the estimated heading is clockwise of the magnetometer's, in rad; `None` when
+    /// the field has no horizontal part to read one from.
+    ///
+    /// Turned into NED by a right attitude, the field points `declination_rad` east of north;
+    /// a heading too far clockwise turns it clockwise by as much.
+    fn heading_error_rad(&self, mag: &MagSample, declination_rad: f32) -> Option<f32> {
+        let field_ned = self.body_to_ned * mag.field_ut;
+        let horizontal = Vec2::new(field_ned.x, field_ned.y);
+        let horizontal_ut = horizontal.norm();
+        (horizontal_ut >= MIN_HORIZONTAL_FIELD_UT && horizontal_ut.is_finite())
+            .then(|| wrap_angle(libm::atan2f(horizontal.y, horizontal.x) - declination_rad))
+    }
+
+    /// Turns the heading by `turn_rad`, clockwise positive, the tilt unchanged.
+    fn turn_heading(&mut self, turn_rad: f32) {
+        self.turn_body(self.body_to_ned.inverse() * (DOWN_NED * turn_rad));
+    }
+
+    /// As [`turn_heading`](Self::turn_heading), a correction the bias may be learned from.
+    fn pull_heading(&mut self, config: &ComplementaryConfig, turn_rad: f32, learn: bool) {
+        let correction_rad = self.body_to_ned.inverse() * (DOWN_NED * turn_rad);
+        self.correct(config, correction_rad, learn);
+    }
+
+    /// Turns by `correction_rad` (body frame), and with `learn` takes part of it for bias: a
+    /// gyro that reads high turns the estimate too far, so corrections keep coming the other
+    /// way and the bias rises.
+    fn correct(&mut self, config: &ComplementaryConfig, correction_rad: Vec3, learn: bool) {
+        if learn {
+            self.gyro_bias_radps = clamp_symmetric_each(
+                self.gyro_bias_radps - correction_rad * config.gyro_bias_gain_per_s,
+                config.max_gyro_bias_radps,
+            );
+        }
+        self.turn_body(correction_rad);
+    }
+}
+
+/// Altitude and climb rate, and the accelerometer offset their corrections drive. Up positive.
+#[derive(Debug, Clone, Copy)]
+struct Height {
+    /// NaN until the first barometer reading, as is `climb_mps`.
+    altitude_m: f32,
+    climb_mps: f32,
+    /// How much more the accelerometer reads upward than is there, in m/s².
+    accel_bias_mps2: f32,
+}
+
+impl Height {
+    const UNKNOWN: Height = Height {
+        altitude_m: f32::NAN,
+        climb_mps: f32::NAN,
+        accel_bias_mps2: 0.0,
+    };
+
+    /// Climbs through `dt` at an acceleration of `accel_mps2` up.
+    fn climb(&mut self, dt: f32, accel_mps2: f32) {
+        self.altitude_m += (self.climb_mps + 0.5 * accel_mps2 * dt) * dt;
+        self.climb_mps += accel_mps2 * dt;
+    }
+
+    /// Adopts `altitude_m`, at rest: after this long without a barometer, or with none yet,
+    /// the climb rate is a guess. The next readings correct it.
+    fn restart(&mut self, altitude_m: f32) {
+        self.altitude_m = altitude_m;
+        self.climb_mps = 0.0;
+    }
+
+    /// Pulls the height toward the barometer's `altitude_m`, `elapsed_s` after its last
+    /// reading.
+    fn pull_to(&mut self, elapsed_s: f32, config: &ComplementaryConfig, altitude_m: f32) {
+        // A reading after a gap speaks for no longer than takes the altitude onto it.
+        let elapsed_s = elapsed_s.min(1.0 / config.altitude_gain_per_s);
+        let error_m = altitude_m - self.altitude_m;
+        self.altitude_m += config.altitude_gain_per_s * error_m * elapsed_s;
+        self.climb_mps += config.climb_gain_per_s2 * error_m * elapsed_s;
+        // Reading low against the barometer means the acceleration was taken too low: less
+        // offset to remove.
+        self.accel_bias_mps2 = clamp_symmetric(
+            self.accel_bias_mps2 - config.accel_bias_gain_per_s3 * error_m * elapsed_s,
+            config.max_accel_bias_mps2,
+        );
+    }
+}
