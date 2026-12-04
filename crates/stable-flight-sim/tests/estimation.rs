@@ -1,67 +1,23 @@
 //! The copter flown on the reference estimator (`ComplementaryFilter`) instead of the true
-//! state, from the readings ideal sensors would take on the simulated vehicle.
+//! state, from readings synthesized on the simulated vehicle (`Sensed`).
 
 mod common;
 
-use std::time::Duration;
-
 use assert2::check;
 use stable_flight::estimation::complementary::ComplementaryFilter;
+use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
 use stable_flight::estimation::{Estimator, EstimatorHealth};
 use stable_flight::guidance::copter::CopterGuidance;
 use stable_flight::mixers::TableMixer;
 use stable_flight::nalgebra::UnitQuaternion;
 use stable_flight::stabilizers::copter::CopterStabilizer;
-use stable_flight::testing::ideal_sensors;
 use stable_flight::{
-    Actuator, ActuatorCommand, AltitudeHoldCommand, Command, Commander, ControlInput, FlightLoop,
-    StateSource, Vec2, Vec3, VehicleState, WaypointCommand,
+    AltitudeHoldCommand, Command, Commander, ControlInput, FlightLoop, FlyOn, Sensed, Vec2, Vec3,
+    VehicleState, WaypointCommand, wrap_angle,
 };
 use stable_flight_sim::{SimCopter, airframes};
 
 use common::{Plant, fly};
-
-/// Ticks between barometer and magnetometer readings: 50 Hz under the 250 Hz loop.
-const SLOW_SENSOR_TICKS: u32 = 5;
-
-/// A simulated copter whose loop sees the filter's estimate. The state and the sensors come
-/// from the one simulator, so the two can't be the halves of a `ComposedVehicle`.
-struct SensedCopter {
-    sim: SimCopter,
-    filter: ComplementaryFilter,
-    ticks: u32,
-    truth: VehicleState,
-}
-
-impl SensedCopter {
-    fn new(sim: SimCopter) -> Self {
-        SensedCopter {
-            sim,
-            filter: ComplementaryFilter::default(),
-            ticks: 0,
-            truth: VehicleState::default(),
-        }
-    }
-}
-
-impl StateSource for SensedCopter {
-    fn state(&mut self, dt: Duration) -> VehicleState {
-        self.truth = self.sim.state(dt);
-        let mut frame = ideal_sensors(&self.truth);
-        if !self.ticks.is_multiple_of(SLOW_SENSOR_TICKS) {
-            frame.baro = None;
-            frame.mag = None;
-        }
-        self.ticks += 1;
-        self.filter.estimate(dt, &frame)
-    }
-}
-
-impl Actuator for SensedCopter {
-    fn actuate(&mut self, command: &ActuatorCommand) {
-        self.sim.actuate(command);
-    }
-}
 
 /// Climbs for 4 s on altitude hold, then flies what `then` says at each second.
 struct ClimbThen<F> {
@@ -83,17 +39,32 @@ impl<F: FnMut(f32) -> ControlInput> Commander for ClimbThen<F> {
     }
 }
 
-type SensedLoop<F> =
-    FlightLoop<ClimbThen<F>, SensedCopter, CopterGuidance, CopterStabilizer, TableMixer<4>, ()>;
+type SensedLoop<F> = FlightLoop<
+    ClimbThen<F>,
+    Sensed<SimCopter, ComplementaryFilter>,
+    CopterGuidance,
+    CopterStabilizer,
+    TableMixer<4>,
+    (),
+>;
 
-fn sensed_loop<F: FnMut(f32) -> ControlInput>(then: F) -> SensedLoop<F> {
-    let plant = Plant::clean(airframes::quad_x());
+/// `plant` on the ground, flown on the estimate from `sensors`, primed.
+fn sensed_loop<F: FnMut(f32) -> ControlInput>(
+    plant: &Plant,
+    sensors: SensorModelConfig,
+    then: F,
+) -> SensedLoop<F> {
     let mut flight_loop = FlightLoop::new(
         ClimbThen {
             elapsed_s: 0.0,
             then,
         },
-        SensedCopter::new(plant.vehicle()),
+        Sensed::new(
+            plant.vehicle(),
+            SensorModel::new(sensors),
+            ComplementaryFilter::default(),
+            FlyOn::Estimate,
+        ),
         CopterGuidance::new(plant.airframe.guidance),
         CopterStabilizer::new(plant.airframe.stabilizer),
         plant.airframe.mixer,
@@ -111,57 +82,138 @@ fn tilt_between_deg(a: &UnitQuaternion<f32>, b: &UnitQuaternion<f32>) -> f32 {
         .to_degrees()
 }
 
+/// Half stick each way on roll, then on pitch, then a turn, hovering between, on altitude hold.
+fn stick_pushes(t: f32) -> ControlInput {
+    let (roll, pitch, yaw) = match t {
+        12.0..14.0 => (0.5, 0.0, 0.0),
+        14.0..16.0 => (-0.5, 0.0, 0.0),
+        20.0..22.0 => (0.0, -0.5, 0.0),
+        22.0..24.0 => (0.0, 0.5, 0.0),
+        30.0..33.0 => (0.0, 0.0, 0.5),
+        _ => (0.0, 0.0, 0.0),
+    };
+    ControlInput::AltitudeHold(AltitudeHoldCommand {
+        roll,
+        pitch,
+        yaw,
+        climb: 0.0,
+    })
+}
+
+/// The estimate's worst errors over a flight, and how it ended.
+#[derive(Debug)]
+struct Flown {
+    tilt_error_deg: f32,
+    heading_error_deg: f32,
+    height_error_m: f32,
+    /// The most the vehicle truly tilted.
+    tilt_deg: f32,
+    end_speed_mps: f32,
+    end_height_m: f32,
+}
+
+/// A minute of [`stick_pushes`] on `plant`, flown on the estimate from `sensors`.
+fn fly_stick_pushes(plant: &Plant, sensors: SensorModelConfig) -> Flown {
+    let mut flight_loop = sensed_loop(plant, sensors, stick_pushes);
+    let mut flown = Flown {
+        tilt_error_deg: 0.0,
+        heading_error_deg: 0.0,
+        height_error_m: 0.0,
+        tilt_deg: 0.0,
+        end_speed_mps: 0.0,
+        end_height_m: 0.0,
+    };
+    fly(&mut flight_loop, 60.0, |flight_loop, _| {
+        let truth = flight_loop.vehicle().truth();
+        let estimate = flight_loop.state();
+        let tilt_error_deg = tilt_between_deg(&estimate.attitude, &truth.attitude);
+        let heading_error_rad = wrap_angle(estimate.heading_rad - truth.heading_rad);
+        let height_error_m = estimate.position_m.z - truth.position_m.z;
+        let tilt_deg = tilt_between_deg(&truth.attitude, &UnitQuaternion::identity());
+        flown.tilt_error_deg = flown.tilt_error_deg.max(tilt_error_deg);
+        flown.heading_error_deg = flown
+            .heading_error_deg
+            .max(heading_error_rad.abs().to_degrees());
+        flown.height_error_m = flown.height_error_m.max(height_error_m.abs());
+        flown.tilt_deg = flown.tilt_deg.max(tilt_deg);
+    });
+    let truth = flight_loop.vehicle().truth();
+    flown.end_speed_mps = truth.velocity_mps.norm();
+    flown.end_height_m = truth.position_m.z;
+    flown
+}
+
 #[test]
 fn altitude_hold_flies_on_the_estimate_through_stick_pushes() {
-    /// Worst tilt error, in degrees: measured 6.7° (#241), a third over. It comes from the
-    /// pushes, which an accelerometer reads as tilt.
-    const TILT_ERROR_DEG: f32 = 9.0;
-    /// Worst height error, in m: measured 0.20 m (#241), half over.
-    const HEIGHT_ERROR_M: f32 = 0.3;
-    /// Speed left at the end, in m/s: measured 0.07 m/s (#241), most of it the drift the pushes
-    /// leave, which nothing measures.
-    const END_SPEED_MPS: f32 = 0.15;
-
-    // Half stick each way on roll, then on pitch, then a turn, hovering between.
-    let mut flight_loop = sensed_loop(|t| {
-        let (roll, pitch, yaw) = match t {
-            12.0..14.0 => (0.5, 0.0, 0.0),
-            14.0..16.0 => (-0.5, 0.0, 0.0),
-            20.0..22.0 => (0.0, -0.5, 0.0),
-            22.0..24.0 => (0.0, 0.5, 0.0),
-            30.0..33.0 => (0.0, 0.0, 0.5),
-            _ => (0.0, 0.0, 0.0),
-        };
-        ControlInput::AltitudeHold(AltitudeHoldCommand {
-            roll,
-            pitch,
-            yaw,
-            climb: 0.0,
-        })
+    /// The most each error may be: the worst measured over seeds 0–19 (#79), a third over.
+    struct Bands {
+        /// Most of it from the pushes, which an accelerometer reads as tilt.
+        tilt_error_deg: f32,
+        /// With noise, the first magnetometer reading's, which the heading starts from.
+        heading_error_deg: f32,
+        height_error_m: f32,
+        /// The drift the pushes leave, and an accelerometer bias, which nothing measures.
+        end_speed_mps: f32,
+    }
+    let noise_free = [SensorModelConfig::noise_free()];
+    // Among them the worst of the 20 for heading (8), height (10), and tilt and speed (19).
+    let noisy = [0, 8, 10, 19].map(|seed| SensorModelConfig {
+        seed,
+        ..Default::default()
     });
-
-    let (mut tilt_deg, mut height_m, mut flown_deg) = (0.0_f32, 0.0_f32, 0.0_f32);
-    fly(&mut flight_loop, 60.0, |flight_loop, _| {
-        let truth = &flight_loop.vehicle().truth;
-        let estimate = flight_loop.state();
-        tilt_deg = tilt_deg.max(tilt_between_deg(&estimate.attitude, &truth.attitude));
-        height_m = height_m.max((estimate.position_m.z - truth.position_m.z).abs());
-        flown_deg = flown_deg.max(tilt_between_deg(
-            &truth.attitude,
-            &UnitQuaternion::identity(),
-        ));
-    });
-
-    check!(flown_deg > 15.0, "the pushes should have tilted it");
-    check!(tilt_deg < TILT_ERROR_DEG, "{tilt_deg}°");
-    check!(height_m < HEIGHT_ERROR_M, "{height_m} m");
-    let truth = &flight_loop.vehicle().truth;
-    check!(truth.position_m.z > 5.0);
-    check!(
-        truth.velocity_mps.norm() < END_SPEED_MPS,
-        "{}",
-        truth.velocity_mps
-    );
+    let rows: [(&str, f32, &[SensorModelConfig], Bands); 3] = [
+        (
+            "noise-free",
+            1.0,
+            &noise_free,
+            // Measured 6.7°, 7.4°, 0.20 m, 0.07 m/s.
+            Bands {
+                tilt_error_deg: 9.0,
+                heading_error_deg: 10.0,
+                height_error_m: 0.27,
+                end_speed_mps: 0.1,
+            },
+        ),
+        (
+            "noisy",
+            1.0,
+            &noisy,
+            // Measured 7.3°, 16.6°, 0.25 m, 0.36 m/s.
+            Bands {
+                tilt_error_deg: 9.8,
+                heading_error_deg: 22.0,
+                height_error_m: 0.33,
+                end_speed_mps: 0.48,
+            },
+        ),
+        (
+            // RealFlight at 223 Hz under the 250 Hz loop.
+            "noisy, physics 12% ahead of the ticks",
+            1.12,
+            &noisy,
+            // Measured 9.2°, 16.6°, 0.27 m, 0.33 m/s.
+            Bands {
+                tilt_error_deg: 12.3,
+                heading_error_deg: 22.0,
+                height_error_m: 0.36,
+                end_speed_mps: 0.44,
+            },
+        ),
+    ];
+    for (name, time_scale, sensors, bands) in rows {
+        let mut plant = Plant::clean(airframes::quad_x());
+        plant.perturbations.time_scale = time_scale;
+        for &config in sensors {
+            let flown = fly_stick_pushes(&plant, config);
+            let row = format!("{name}, seed {}: {flown:?}", config.seed);
+            check!(flown.tilt_deg > 15.0, "the pushes should tilt it; {row}");
+            check!(flown.tilt_error_deg < bands.tilt_error_deg, "{row}");
+            check!(flown.heading_error_deg < bands.heading_error_deg, "{row}");
+            check!(flown.height_error_m < bands.height_error_m, "{row}");
+            check!(flown.end_speed_mps < bands.end_speed_mps, "{row}");
+            check!(flown.end_height_m > 5.0, "{row}");
+        }
+    }
 }
 
 #[test]
@@ -171,7 +223,8 @@ fn a_waypoint_with_no_position_to_fly_by_is_hovered_level() {
     const TILT_DEG: f32 = 0.5;
     const OFF_M: f32 = 0.1;
 
-    let mut flight_loop = sensed_loop(|_| {
+    let plant = Plant::clean(airframes::quad_x());
+    let mut flight_loop = sensed_loop(&plant, SensorModelConfig::noise_free(), |_| {
         ControlInput::Waypoint(WaypointCommand {
             position_m: Vec2::new(10.0, 0.0),
             altitude_m: 8.0,
@@ -180,7 +233,7 @@ fn a_waypoint_with_no_position_to_fly_by_is_hovered_level() {
     });
     let mut tilt_deg = 0.0_f32;
     fly(&mut flight_loop, 40.0, |flight_loop, _| {
-        let truth = &flight_loop.vehicle().truth;
+        let truth = flight_loop.vehicle().truth();
         tilt_deg = tilt_deg.max(tilt_between_deg(
             &truth.attitude,
             &UnitQuaternion::identity(),
@@ -189,12 +242,12 @@ fn a_waypoint_with_no_position_to_fly_by_is_hovered_level() {
 
     let vehicle = flight_loop.vehicle();
     check!(tilt_deg < TILT_DEG);
-    check!((vehicle.truth.position_m - Vec3::new(0.0, 0.0, 8.0)).norm() < OFF_M);
+    check!((vehicle.truth().position_m - Vec3::new(0.0, 0.0, 8.0)).norm() < OFF_M);
     let everything_but_horizontal = EstimatorHealth {
         tilt: true,
         heading: true,
         vertical: true,
         horizontal: false,
     };
-    check!(vehicle.filter.health() == everything_but_horizontal);
+    check!(vehicle.estimator().health() == everything_but_horizontal);
 }
