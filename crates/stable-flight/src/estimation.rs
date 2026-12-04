@@ -13,11 +13,15 @@
 //! [`complementary`] is the reference estimator: attitude and height from an IMU, a
 //! magnetometer, and a barometer.
 //!
+//! [`synthetic`] makes up the readings from a simulator's true state, so an estimator flies
+//! there too.
+//!
 //! [`wind`] estimates the wind from the state.
 
 pub mod complementary;
 mod fused;
 mod sensors;
+pub mod synthetic;
 pub mod wind;
 
 pub use fused::{Estimator, EstimatorHealth, Fused};

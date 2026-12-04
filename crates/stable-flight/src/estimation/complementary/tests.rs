@@ -4,6 +4,7 @@ use approx::assert_relative_eq;
 use assert2::{assert, check};
 
 use super::*;
+use crate::estimation::synthetic::{SensorModel, SensorModelConfig};
 use crate::testing::conformance::{
     BANKED_CLIMB_EAST, CLIMBING, COMBINED_RATES, HEADING_EAST, LEVEL, MOVING_NORTHEAST,
     PITCH_UP_15, ROLL_RIGHT_30, SCENARIOS, Scenario, YAW_RIGHT_RATE,
@@ -22,6 +23,20 @@ fn hold(filter: &mut ComplementaryFilter, frame: &SensorFrame, seconds: f32) -> 
     let mut state = filter.estimate(Duration::ZERO, frame);
     for _ in 0..ticks(seconds) {
         state = filter.estimate(TICK, frame);
+    }
+    state
+}
+
+/// Primes `filter` on what `sensors` read in `truth`, then holds it there for `seconds`.
+fn held(
+    filter: &mut ComplementaryFilter,
+    sensors: &mut SensorModel,
+    truth: &VehicleState,
+    seconds: f32,
+) -> VehicleState {
+    let mut state = filter.estimate(Duration::ZERO, &sensors.sample(Duration::ZERO, truth));
+    for _ in 0..ticks(seconds) {
+        state = filter.estimate(TICK, &sensors.sample(TICK, truth));
     }
     state
 }
@@ -90,10 +105,11 @@ fn moved_into(scenario: &Scenario) -> VehicleState {
 
     let moving_ticks = ticks(moving_s);
     let mut filter = ComplementaryFilter::default();
-    hold(&mut filter, &ideal_sensors(&state_at(f32::INFINITY)), 10.0);
-    let mut state = VehicleState::default();
+    let mut sensors = SensorModel::new(SensorModelConfig::noise_free());
+    let mut state = held(&mut filter, &mut sensors, &state_at(f32::INFINITY), 10.0);
     for ticks_left in (0..moving_ticks).rev() {
-        state = filter.estimate(TICK, &ideal_sensors(&state_at(ticks_left as f32 * DT)));
+        let frame = sensors.sample(TICK, &state_at(ticks_left as f32 * DT));
+        state = filter.estimate(TICK, &frame);
     }
     with_horizontal_of(scenario, state)
 }
@@ -107,10 +123,11 @@ fn holds_every_scenario_at_rest() {
         HEADING_EAST,
         BANKED_CLIMB_EAST,
     ] {
-        let frame = ideal_sensors(&scenario.expected_state());
+        let truth = scenario.expected_state();
         for seconds in [0.0, 30.0] {
             let mut filter = ComplementaryFilter::default();
-            let state = hold(&mut filter, &frame, seconds);
+            let mut sensors = SensorModel::new(SensorModelConfig::noise_free());
+            let state = held(&mut filter, &mut sensors, &truth, seconds);
             let result = scenario.check(&with_horizontal_of(&scenario, state));
             check!(result.is_ok(), "{seconds} s: {result:?}");
         }
