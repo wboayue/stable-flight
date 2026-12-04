@@ -67,8 +67,9 @@ const RESETTLE_TIME_CONSTANTS: f32 = 3.0;
 
 /// Furthest the tilt may be from the accelerometer's, in rad, and count as settling: 30°. The
 /// correction goes with the sine of the error, so a larger one closes slower than the time
-/// constant says, and one near 180° hardly at all. Above the 20° that the most default gyro bias,
-/// unlearned on two axes, holds the tilt off by, so a bias can't keep it from settling.
+/// constant says, and one near 180° hardly at all. A gyro bias can hold the tilt further off than
+/// this at a low `accel_gain_per_s`, so the bias is learned while settling too: otherwise neither
+/// would ever end (#241).
 const SETTLING_TILT_RAD: f32 = 0.52;
 
 /// Least horizontal field, in µT, a heading is read from. The Earth's is 15 µT or more away
@@ -230,7 +231,8 @@ impl ComplementaryConfig {
 /// - A non-finite reading counts as missing. A missing IMU reading turns the attitude at the
 ///   last rates for [`imu_timeout_s`](ComplementaryConfig::imu_timeout_s). Back after a longer
 ///   gap, the tilt is healthy again only once it is near the accelerometer's and has had time to
-///   correct what went unseen (15 s by default), and gyro bias isn't learned until then.
+///   correct what went unseen (15 s by default). Part of that correction is taken for gyro bias,
+///   so the tilt can still be 9° off then, and the heading 29°; both are gone in 2 min (#241).
 /// - Health says which sensors are there, not how good the estimate is: just started on a
 ///   0.02 rad/s gyro bias, a healthy tilt drifts 5° before the bias is learned.
 ///
@@ -328,20 +330,17 @@ impl ComplementaryFilter {
             attitude.turn(dt, &self.imu.gyro_radps);
         }
         if let Some(down) = down {
-            if attitude.down().angle(&down) < SETTLING_TILT_RAD {
+            if self.unsettled_s > 0.0 && attitude.down().angle(&down) < SETTLING_TILT_RAD {
                 self.unsettled_s = (self.unsettled_s - elapsed_s).max(0.0);
             }
             attitude.pull_down_to(elapsed_s, config, &down, learn);
         }
     }
 
-    /// Whether corrections come from gyro bias: not in a turn, where they come from the maneuver,
-    /// nor during an IMU dropout or while settling after one, where they make up for motion the
-    /// gyro missed.
+    /// Whether to take corrections for gyro bias: not in a turn, where they come from the
+    /// maneuver, nor during an IMU dropout, where they come from motion the gyro isn't seeing.
     fn may_learn_gyro_bias(&self) -> bool {
-        self.imu_is_fresh()
-            && self.unsettled_s <= 0.0
-            && self.imu.gyro_radps.norm() < self.config.bias_max_rate_radps
+        self.imu_is_fresh() && self.imu.gyro_radps.norm() < self.config.bias_max_rate_radps
     }
 
     /// Pulls the heading to the magnetometer's, or adopts it when there was none to go by.
