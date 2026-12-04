@@ -78,6 +78,8 @@ cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight --
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --record flight.csv
 # Spektrum transmitter through the WS3000T dongle instead
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --commander spektrum
+# Flies on the reference estimator, from synthesized sensors; the record has the true state too
+cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --estimator complementary --record flight.csv
 
 # eXplora VTOL tailsitter on TailsitterGuidance/TailsitterStabilizer: D-pad Right asks for plane
 # (transition), Left for copter, Up rate sticks; --record writes every tick to CSV.

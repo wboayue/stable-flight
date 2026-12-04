@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `estimation::complementary::ComplementaryFilter` (#241), a reference `Estimator`: attitude,
   altitude, and climb rate from an IMU, a magnetometer, and a barometer, learning gyro bias and
   accelerometer offset. Horizontal position and velocity read NaN.
+- `Sensed` and `FlyOn` (#79): a simulator backend flown on an `Estimator`, or on its true state
+  with the estimator running beside it.
+- `estimation::synthetic::{SensorModel, SensorModelConfig}` (#79): IMU, barometer, and
+  magnetometer readings from a true state, with seeded noise, bias, and reading rates.
+- `SplitMix64` (#79): the seeded generator behind that noise.
 - `testing::ideal_sensors` (#241): the `SensorFrame` perfect sensors read in a given state.
 - `ControlInput::AltitudeHold` and `ControlMode::AltitudeHold` (#441): attitude sticks with a
   climb-rate stick, as ArduPilot's AltHold flies. `CopterGuidance` turns the stick into a climb

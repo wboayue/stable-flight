@@ -23,6 +23,18 @@ Each simulator gets its own `stable-flight-sitl-<simulator>` crate, so its depen
   scenarios and the `VehicleState` each must yield; `conformance_tests!` runs a backend's native
   fixtures through them. It lives in the core so backends and in-core estimators test against it
   without the harness.
+* **Estimators in simulation.** A backend reports the true state; `Sensed<V, E>` (core) wraps one
+  to fly an `Estimator` as a board would. `estimation::synthetic::SensorModel` makes IMU,
+  barometer, and magnetometer readings from the true state, with seeded noise, bias, and reading
+  rates, and the estimator works the state out again. The estimator always runs and `FlyOn` picks
+  the state the loop gets, so a controller's fault and an estimator's can be told apart, and an
+  estimator can be measured on a flight that doesn't depend on it; sitl's `estimation` records
+  both states. It is a combinator rather than `ComposedVehicle<Fused<..>, _>` because the sensors
+  need the state the actuator's simulator exchange returns. Rejected
+  ([#79](https://github.com/wboayue/stable-flight/issues/79)): gyro readings from the change
+  in attitude over the tick, which follow a simulator running ahead of the loop but spike the
+  rate loop after a gap in the ticks; and the truth in `TelemetryRecord`, which a board has none
+  of.
 * **Airframes.** Tuned gains, the mixer, channel mapping, and body rotation live in the
   backend's `airframes` module, next to the simulated model they were tuned on.
 * **Per-backend mapping types.** Each backend has its own `ActuatorMapping` (and `Airframe`):
