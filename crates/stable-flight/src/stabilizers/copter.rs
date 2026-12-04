@@ -44,10 +44,12 @@
 //!   [`max_angles_rad`](AttitudeControllerConfig::max_angles_rad), pitch to ±π/2 for a
 //!   [`transition`](crate::AttitudeSetpoint::transition) ramp.
 //!
-//! An [`idle`](Setpoint::idle) setpoint (guidance's ground idle) clears every loop's integral
-//! after the tick: on the ground there's nothing for the I terms to hold, and they'd wind up
-//! against the resting attitude. Zero thrust alone doesn't: in the air it is the altitude loop
-//! shedding a climb, and the I terms hold the trim.
+//! An [`idle`](Setpoint::idle) setpoint (guidance's ground idle) holds every loop's integral
+//! out of the tick and puts it back after: on the ground the I terms have nothing to act on
+//! and would wind up against the resting attitude, and liftoff starts from the trim they hold.
+//! The heading loop also drops its previous error, so the idle heading target snapping onto
+//! the vehicle's heading kicks no yaw. Zero thrust alone does neither: in the air it is the
+//! altitude loop shedding a climb, and the I terms hold the trim.
 //!
 //! # Tuning
 //!
@@ -349,6 +351,13 @@ impl Stabilizer for CopterStabilizer {
         // while landed (`MulticopterRateControl::Run`), and ArduPilot holds its I terms on the
         // motor limit flags its ground idle sets (`AC_PID::update_i`).
         let held = setpoint.idle().then(|| self.take_integrals());
+        // Idle's heading target is the vehicle's heading: the heading error drops to zero in
+        // one tick when a landing touches down short of its heading target, and read as a rate
+        // it would kick a full yaw moment (#443). Without the previous error, the D term
+        // starts over.
+        if setpoint.idle() {
+            self.yaw.hand_back();
+        }
 
         let output = match setpoint {
             Setpoint::Attitude(attitude) => self.track_attitude(dt, attitude, estimated_state),
