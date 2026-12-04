@@ -1,6 +1,6 @@
 ---
 name: merge-pr
-description: Merge a stable-flight PR once the maintainer says to merge: confirm CI and verification on the head commit, squash or rebase, and merge the bottom of a PR stack without closing the PRs above it.
+description: Merge a stable-flight PR once the maintainer says to merge. Covers confirming CI and verification on the head commit, squash or rebase, and merging the bottom of a PR stack without closing the PRs above it.
 ---
 
 # Merge a PR
@@ -20,9 +20,12 @@ Merge only when told to. Squash vs rebase, and the `main` ruleset, are in AGENTS
    `git range-diff <verified-base>..<verified-sha> $(git merge-base origin/main <head-sha>)..<head-sha>`:
    every commit must show `=`. If `main` was merged into the branch,
    `git show --remerge-diff --format= <merge-sha>` must also print nothing.
-   - Dependabot PR: skip this step if
-     `gh pr view <n> --json author,commits,files -q '.author.login, .commits[].authors[].login, .files[].path'`
-     prints only `app/dependabot`, `dependabot[bot]`, and `Cargo.lock` paths.
+   - Dependabot PR: skip this step if both hold.
+     - `gh pr view <n> --json author,files -q '.author.login, .files[].path'` prints only
+       `app/dependabot` and `Cargo.lock` paths.
+     - `gh api 'repos/{owner}/{repo}/pulls/<n>/commits' -q '.[] | (.author, .committer) | .login // "unknown"'`
+       prints only `dependabot[bot]` and `web-flow` (GitHub). An amended commit keeps Dependabot
+       as its author, so the committer counts too.
    - Line missing, or a commit that isn't `=`: stop and tell the maintainer.
    - Anything listed as not verified: report it and wait for the maintainer's go, unless they
      already accepted it.

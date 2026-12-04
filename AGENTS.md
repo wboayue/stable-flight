@@ -405,7 +405,8 @@ The agent that writes a change doesn't verify it: it checks what it meant to bui
 repeats its own blind spots. Every PR gets a verifier before it merges, following
 [`.claude/skills/verify-pr`](.claude/skills/verify-pr/SKILL.md). A docs-only PR that states no
 measured or flight facts gets the review only (the lenses above). A Dependabot PR that changes
-only `Cargo.lock` files, with no one else's commits, needs no verifier: CI covers it.
+only `Cargo.lock` files, with no one else's commits, needs no verifier: CI tests the workspace
+on it, and builds the firmware (no test runs it).
 
 - **Builder:** plans, implements, writes the tests, runs the **Pre-PR checklist**, opens the PR,
   and supplies the evidence behind every number in it. The verifier doesn't replace its own checks.
