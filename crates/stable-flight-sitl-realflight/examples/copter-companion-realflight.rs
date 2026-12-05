@@ -19,7 +19,7 @@
 //! afterwards, in the air or landed, puts the start gains back. Each step goes down the link
 //! as an `AutotuneReport`.
 //!
-//! `--record <csv>` writes every tick's telemetry (sitl's `CopterColumns`).
+//! `--record <csv>` writes every tick's telemetry (sitl's `CopterColumns` and `EstimationColumns`).
 //!
 //! An estimator runs beside the flight on sensor readings synthesized from RealFlight's true
 //! state, and the record has both states (`stable_flight_sitl::estimation::EstimationColumns`).
@@ -87,7 +87,7 @@ struct Args {
     /// State to fly on.
     #[arg(long, value_enum, default_value_t = EstimatorKind::Truth)]
     estimator: EstimatorKind,
-    /// Write every tick's telemetry to this CSV (sitl's `CopterColumns`).
+    /// Write every tick's telemetry to this CSV (sitl's `CopterColumns` and `EstimationColumns`).
     #[arg(long)]
     record: Option<String>,
 }
