@@ -157,7 +157,8 @@ impl<T: RealFlightBridge> RealFlightConfiguration<T> {
 /// pitch rates in the contract's sense; angles in degrees. World acceleration is unreliable, so it
 /// is derived from the FRD body specific force. That force is wrong too while the aircraft touches
 /// the ground (#79), so there the vertical acceleration is the change in climb rate since the last
-/// tick, which holds a landing's jolt, and the horizontal is 0. Body rates are passed on as reported,
+/// tick, which holds a landing's jolt, and the horizontal is 0. The first tick off the ground takes
+/// its vertical acceleration the same way, for a bounce's. Body rates are passed on as reported,
 /// and on the ground they can be false: a QuadCopterX at rest for 10 s reported rates adding up to
 /// 8° of pitch while it pitched 0.4°, which put an estimator's tilt 5° off before takeoff (#79). This
 /// type converts all of these to the `VehicleState` frame contract (north/east/up, radians) at the
@@ -207,6 +208,8 @@ where
     on_ground: bool,
     /// Climb rate in the state last returned, in m/s.
     last_climb_mps: f32,
+    /// The aircraft touched the ground in the state last returned.
+    last_on_ground: bool,
     /// Configuration mapping actuator commands to simulator channels.
     mapping: ActuatorMapping,
     /// The vehicle's body frame expressed in RealFlight's.
@@ -276,7 +279,9 @@ where
 
         let mut state = self.state.clone();
         let climb_mps = state.velocity_mps.z;
-        if self.on_ground && !dt.is_zero() {
+        // Also on the first tick off the ground: a bounce that ends between two reports pushed the
+        // aircraft up by as much as 1.1 m/s that the airborne force doesn't show (#79).
+        if (self.on_ground || self.last_on_ground) && !dt.is_zero() {
             // Over the tick's own `dt`, so an estimator integrating it gets the whole jolt of a
             // landing. Without the jolt its climb rate stays at the sink for seconds, and the
             // altitude loop holds near-hover thrust on the ground (#79). Horizontally the contact
@@ -284,6 +289,7 @@ where
             state.acceleration_mps2.z = (climb_mps - self.last_climb_mps) / dt.as_secs_f32();
         }
         self.last_climb_mps = climb_mps;
+        self.last_on_ground = self.on_ground;
         state
     }
 }
@@ -372,6 +378,7 @@ where
             state: unread_state(),
             on_ground: false,
             last_climb_mps: 0.0,
+            last_on_ground: false,
             mapping: configuration.mapping,
             body_rotation: configuration.body_rotation,
             reconnect: None,
@@ -506,8 +513,8 @@ where
 
 /// Converts one RealFlight report to the `VehicleState` frame contract.
 ///
-/// This is the whole of [`RealFlightVehicle`]'s state estimate, as a pure function, so it can
-/// also convert recorded or replayed reports. See [Frames](RealFlightVehicle#frames) for
+/// A pure function, so it can also convert recorded or replayed reports. [`RealFlightVehicle`] adds
+/// only the vertical acceleration at the ground, which takes two reports. See [Frames](RealFlightVehicle#frames) for
 /// RealFlight's conventions, and [Body rotation](RealFlightVehicle#body-rotation) for
 /// `body_rotation`, the vehicle's body frame expressed in RealFlight's (identity for most models).
 ///
