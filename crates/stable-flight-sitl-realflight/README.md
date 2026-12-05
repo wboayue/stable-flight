@@ -81,6 +81,8 @@ cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight --
 # Flies on the reference estimator, from synthesized sensors; the record has the true state too.
 # That has no horizontal position: QGC shows the altitude and landed state, but no place on the map
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --estimator complementary --record flight.csv
+# The same on the board estimator (fusion-nav): arm once the log says "estimator ready", 2 s at rest
+cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --estimator fusion-nav --record flight.csv
 
 # eXplora VTOL tailsitter on TailsitterGuidance/TailsitterStabilizer: D-pad Right asks for plane
 # (transition), Left for copter, Up rate sticks; --record writes every tick to CSV.
@@ -92,6 +94,8 @@ cargo run -p stable-flight-sitl-realflight --example tailsitter-manual-realfligh
 # Scripted figure-eight (script path is the first argument): flies it once, then hovers; --end loop repeats it, --end land lands on the last waypoint and disarms
 # (flights/figure_eight.csv starts and ends over the QuadCopterX spawn point)
 cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- flights/figure_eight.csv
+# The board estimator (fusion-nav) recorded beside the truth it flies on
+cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --record fig8.csv
 # flights/heading_steps.csv turns the heading 30° each way over the start, holding 8 s each
 # (absolute headings, from Eli Field's spawn), to check the heading loop's damping
 

@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `estimation::complementary::ComplementaryFilter` (#241), a reference `Estimator`: attitude,
   altitude, and climb rate from an IMU, a magnetometer, and a barometer, learning gyro bias and
   accelerometer offset. Horizontal position and velocity read NaN.
+- `estimation::fusion_nav::{FusionNav, FusionNavConfig}` behind the new `fusion-nav` feature
+  (#92): the board `Estimator`, over fusion-nav's error-state Kalman filter. It aligns from 2 s
+  of readings, then fuses the IMU, barometer, and magnetometer. Horizontal position and velocity
+  read NaN without GNSS.
 - `Sensed` and `FlyOn` (#79): a simulator backend flown on an `Estimator`, or on its true state
   with the estimator running beside it.
 - `estimation::synthetic::{SensorModel, SensorModelConfig}` (#79): IMU, barometer, and

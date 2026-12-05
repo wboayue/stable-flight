@@ -1,7 +1,7 @@
 //! Placeholder pipeline components until real sensors, ESCs, and a transmitter are wired in.
 //! They let the full `FlightLoop` run on target so its timing and flash cost are real:
-//! the command, sensor readings, and motor commands pass through [`black_box`], so the optimizer can't
-//! fold the pipeline (or the guidance paths a constant command never takes) away. The core
+//! the command, sensor readings, and motor commands pass through [`black_box`], so the optimizer
+//! can't fold the pipeline (or the guidance paths a constant command never takes) away. The core
 //! `testing` doubles aren't reused: that feature is dev-only and carries formatting code.
 
 use core::hint::black_box;
