@@ -5,41 +5,14 @@ use assert2::{assert, check};
 
 use super::*;
 use crate::estimation::synthetic::{SensorModel, SensorModelConfig};
+use crate::estimation::test_support::{
+    DT, TICK, heading_error_deg, held, hold, moved_into, ticks, tilt_error_deg, with_horizontal_of,
+};
 use crate::testing::conformance::{
     BANKED_CLIMB_EAST, CLIMBING, COMBINED_RATES, HEADING_EAST, LEVEL, MOVING_NORTHEAST,
-    PITCH_UP_15, ROLL_RIGHT_30, SCENARIOS, Scenario, YAW_RIGHT_RATE,
+    PITCH_UP_15, ROLL_RIGHT_30, SCENARIOS, YAW_RIGHT_RATE,
 };
 use crate::testing::{IDEAL_FIELD_NED_UT, ideal_sensors};
-
-const TICK: Duration = Duration::from_millis(4);
-const DT: f32 = 0.004;
-
-fn ticks(seconds: f32) -> usize {
-    (seconds / DT).round() as usize
-}
-
-/// Primes `filter` on `frame`, then holds it for `seconds`.
-fn hold(filter: &mut ComplementaryFilter, frame: &SensorFrame, seconds: f32) -> VehicleState {
-    let mut state = filter.estimate(Duration::ZERO, frame);
-    for _ in 0..ticks(seconds) {
-        state = filter.estimate(TICK, frame);
-    }
-    state
-}
-
-/// Primes `filter` on what `sensors` read in `truth`, then holds it there for `seconds`.
-fn held(
-    filter: &mut ComplementaryFilter,
-    sensors: &mut SensorModel,
-    truth: &VehicleState,
-    seconds: f32,
-) -> VehicleState {
-    let mut state = filter.estimate(Duration::ZERO, &sensors.sample(Duration::ZERO, truth));
-    for _ in 0..ticks(seconds) {
-        state = filter.estimate(TICK, &sensors.sample(TICK, truth));
-    }
-    state
-}
 
 /// A filter that has sat level at rest, all sensors reading, for `seconds`.
 fn rested(seconds: f32) -> ComplementaryFilter {
@@ -50,68 +23,6 @@ fn rested(seconds: f32) -> ComplementaryFilter {
         seconds,
     );
     filter
-}
-
-/// Angle between the two states' down axes, in degrees.
-fn tilt_error_deg(a: &VehicleState, b: &VehicleState) -> f32 {
-    let down_in = |s: &VehicleState| s.attitude.inverse() * DOWN_NED;
-    down_in(a).angle(&down_in(b)).to_degrees()
-}
-
-fn heading_error_deg(a: &VehicleState, b: &VehicleState) -> f32 {
-    wrap_angle(a.heading_rad - b.heading_rad).abs().to_degrees()
-}
-
-/// `state` with the horizontal position and velocity, which nothing measures and the filter
-/// must report as NaN, taken from `scenario`, so the rest can be checked against it.
-fn with_horizontal_of(scenario: &Scenario, mut state: VehicleState) -> VehicleState {
-    let expected = scenario.expected_state();
-    for (estimated, expected) in [
-        (&mut state.position_m, expected.position_m),
-        (&mut state.velocity_mps, expected.velocity_mps),
-    ] {
-        check!(estimated.x.is_nan() && estimated.y.is_nan());
-        estimated.x = expected.x;
-        estimated.y = expected.y;
-    }
-    state
-}
-
-/// The filter's estimate of `scenario` reached by moving into it: 10 s at rest, then the
-/// scenario's rates for a second, or its acceleration from a standstill, ending in its state.
-fn moved_into(scenario: &Scenario) -> VehicleState {
-    let end = scenario.expected_state();
-    let acceleration_mps2 = end.acceleration_mps2;
-    let moving_s = if acceleration_mps2.norm() > 0.0 {
-        end.velocity_mps.norm() / acceleration_mps2.norm()
-    } else {
-        1.0
-    };
-    // The true state `before_s` ahead of the end.
-    let state_at = |before_s: f32| {
-        let moving = before_s < moving_s;
-        let before_s = before_s.min(moving_s);
-        let turned_rad = end.angular_velocity_radps * before_s;
-        VehicleState {
-            position_m: end.position_m - end.velocity_mps * before_s
-                + acceleration_mps2 * (0.5 * before_s * before_s),
-            velocity_mps: end.velocity_mps - acceleration_mps2 * before_s,
-            acceleration_mps2: acceleration_mps2 * f32::from(moving),
-            attitude: end.attitude * UnitQuaternion::from_scaled_axis(-turned_rad),
-            angular_velocity_radps: end.angular_velocity_radps * f32::from(moving),
-            ..Default::default()
-        }
-    };
-
-    let moving_ticks = ticks(moving_s);
-    let mut filter = ComplementaryFilter::default();
-    let mut sensors = SensorModel::new(SensorModelConfig::noise_free());
-    let mut state = held(&mut filter, &mut sensors, &state_at(f32::INFINITY), 10.0);
-    for ticks_left in (0..moving_ticks).rev() {
-        let frame = sensors.sample(TICK, &state_at(ticks_left as f32 * DT));
-        state = filter.estimate(TICK, &frame);
-    }
-    with_horizontal_of(scenario, state)
 }
 
 #[test]
@@ -137,7 +48,7 @@ fn holds_every_scenario_at_rest() {
 #[test]
 fn follows_the_motion_into_every_moving_scenario() {
     for scenario in [CLIMBING, YAW_RIGHT_RATE, COMBINED_RATES] {
-        let result = scenario.check(&moved_into(&scenario));
+        let result = scenario.check(&moved_into(ComplementaryFilter::default(), &scenario));
         check!(result.is_ok(), "{result:?}");
     }
 }
@@ -145,7 +56,7 @@ fn follows_the_motion_into_every_moving_scenario() {
 /// The documented limit: a push the accelerometer can't tell from tilt.
 #[test]
 fn a_sustained_horizontal_acceleration_reads_as_a_few_degrees_of_tilt() {
-    let state = moved_into(&MOVING_NORTHEAST);
+    let state = moved_into(ComplementaryFilter::default(), &MOVING_NORTHEAST);
     let error_deg = tilt_error_deg(&state, &MOVING_NORTHEAST.expected_state());
     // All of it would be atan(1.58 / 9.81) = 9.2°.
     check!((3.0..6.0).contains(&error_deg), "{error_deg}°");
