@@ -4,10 +4,10 @@
 //! ground with nothing asking it up, the setpoint is [idle](crate::AttitudeSetpoint::idle).
 //! Its settings: [`GroundConfig`].
 
-use crate::VehicleState;
 use crate::commanders::TouchdownConfig;
 use crate::commanders::touchdown::DESCENDING_MPS;
 use crate::controllers::{AltitudeController, InvalidConfig, check_positive, check_unit_interval};
+use crate::{Vec2, VehicleState};
 
 use super::CopterGuidance;
 
@@ -166,6 +166,10 @@ pub(super) struct GroundState {
     /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)). Each arming starts it over from where
     /// guidance was last primed on the ground.
     known_ground_m: Option<f32>,
+    /// Where across, in meters, the waypoint is that waypoint flight began landing on
+    /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)): that landing holds past the landing
+    /// radius until the waypoint moves or leaves the ground's height.
+    landing_on_m: Option<Vec2>,
 }
 
 impl Default for GroundState {
@@ -179,6 +183,7 @@ impl Default for GroundState {
             grounded_s: 0.0,
             outside_hover: false,
             known_ground_m: None,
+            landing_on_m: None,
         }
     }
 }
@@ -287,7 +292,8 @@ impl CopterGuidance {
         self.config.altitude_leash_m * self.config.ground.grounded_target_share
     }
 
-    /// Where a waypoint descent to `waypoint_m` aims, `distance_m` across from the waypoint:
+    /// Where a waypoint descent to `waypoint_m`, at `position_m` across, aims with the vehicle
+    /// `distance_m` across from it:
     /// `waypoint_m` as given, unless the waypoint is at the known ground's height, within the
     /// ground margin of it either way (the known ground: where guidance was primed on the
     /// ground, or last read landed). Then:
@@ -297,7 +303,7 @@ impl CopterGuidance {
     ///   [`land_speed_mps`](super::CopterGuidanceConfig::land_speed_mps): a landing.
     /// - Further out, or with the distance unknown, it holds the ground margin over the ground,
     ///   so the vehicle crosses to the waypoint without meeting the ground on the way, unless
-    ///   the landing has begun: the target already below that height, or the vehicle landed.
+    ///   the vehicle is landed, or began landing on this waypoint within the radius.
     ///
     /// A target stopped at the ground's height never reads a touchdown: it isn't descending,
     /// and a vehicle resting under it holds about hover thrust, too much for the low-thrust
@@ -310,7 +316,12 @@ impl CopterGuidance {
     /// flies as given: its target is still descending where the ground stops the vehicle,
     /// and a descent into a valley below the takeoff keeps its full speed. A NaN waypoint
     /// passes through.
-    pub(super) fn aim_waypoint(&self, waypoint_m: f32, distance_m: f32) -> WaypointAim {
+    pub(super) fn aim_waypoint(
+        &mut self,
+        waypoint_m: f32,
+        position_m: Vec2,
+        distance_m: f32,
+    ) -> WaypointAim {
         let as_given = WaypointAim {
             altitude_m: waypoint_m,
             max_descent_mps: self.config.max_descent_mps,
@@ -321,18 +332,23 @@ impl CopterGuidance {
         let margin_m = self.ground_margin_m();
         // `contains` is false for NaN: an unknown waypoint is flown as given.
         if !(ground_m - margin_m..=ground_m + margin_m).contains(&waypoint_m) {
+            self.ground.landing_on_m = None;
             return as_given;
         }
-        // `contains` is false for an unknown distance: crossing, not landing. A landing under
-        // way (the target already below the floor) or done keeps landing past the radius, so
-        // a landed vehicle whose altitude reads a few millimeters under the ground doesn't
-        // read the floor as a climb and spool up (verifier's probe: −5 mm, 1.2 m across).
-        let landing_begun = self.ground.landed == Some(true)
-            || self
-                .altitude_target_m
-                .is_some_and(|target_m| target_m < ground_m + margin_m);
-        let within_radius = (0.0..=self.config.ground.landing_radius_m).contains(&distance_m);
-        if !within_radius && !landing_begun {
+        // `contains` is false for an unknown distance: crossing, not landing.
+        if (0.0..=self.config.ground.landing_radius_m).contains(&distance_m) {
+            self.ground.landing_on_m = Some(position_m);
+        }
+        // A landing begun on this waypoint, or done, keeps landing past the radius, so a
+        // descent that drifts out still lands, and a landed vehicle whose altitude reads a few
+        // millimeters under the ground doesn't read the crossing height as a climb and spool
+        // up (verifier's probe: −5 mm, 1.2 m across). Latched on the waypoint, not read from
+        // the target's height: a target still low from a waypoint below the ground would
+        // land the vehicle where it is, 20 m short of the next one.
+        let landing =
+            self.ground.landed == Some(true) || self.ground.landing_on_m == Some(position_m);
+        if !landing {
+            self.ground.landing_on_m = None;
             return WaypointAim {
                 altitude_m: ground_m + margin_m,
                 ..as_given

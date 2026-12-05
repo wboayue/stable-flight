@@ -365,14 +365,15 @@ fn a_waypoint_at_the_known_grounds_height_lands_from_the_air() {
         }
     }
     // A NaN waypoint passes through unaimed.
-    let aim = armed_on_ground().aim_waypoint(f32::NAN, 0.0);
+    let aim = armed_on_ground().aim_waypoint(f32::NAN, Vec2::zeros(), 0.0);
     check!(aim.altitude_m.is_nan());
 }
 
 /// A landing on a waypoint at the ground's height, once begun, keeps landing past the landing
 /// radius: a descent that drifts out of it still idles, and a vehicle idling outside it stays
 /// idle with its altitude reading under the ground, rather than reading the crossing height as
-/// a climb (#717).
+/// a climb, as it does for any waypoint at the ground's height once landed. A target left low by a waypoint below the ground begins no landing on the next,
+/// distant one: the vehicle crosses to it (#717).
 #[test]
 fn a_begun_landing_holds_past_the_landing_radius() {
     let waypoint = waypoint_at(0.0);
@@ -400,6 +401,33 @@ fn a_begun_landing_holds_past_the_landing_radius() {
         let setpoint = guide(&mut guidance, &waypoint, &state);
         check!(setpoint.idle(), "tick {tick} at {reading_m} m");
     }
+    // Landed, a waypoint at the ground's height 20 m away idles it too, its altitude low.
+    let distant = ControlInput::Waypoint(WaypointCommand {
+        position_m: Vec2::new(20.0, 0.0),
+        ..Default::default()
+    });
+    let low = VehicleState {
+        position_m: Vec3::new(1.2, 0.0, -0.005),
+        ..at(0.0, 0.0)
+    };
+    for tick in 0..100 {
+        check!(
+            guide(&mut guidance, &distant, &low).idle(),
+            "distant, tick {tick}"
+        );
+    }
+
+    // Sinking toward a waypoint 3 m below the ground until the target is under the crossing
+    // height, then on to one at the ground's height 20 m away.
+    let mut guidance = armed_on_ground();
+    guide(&mut guidance, &flying(), &at(3.0, 0.0));
+    for _ in 0..(5.0 / DT) as usize {
+        guide(&mut guidance, &waypoint_at(-3.0), &at(0.6, -0.5));
+    }
+    check!(guidance.altitude_target_m.is_some_and(|t| t < 0.25));
+    let far = Vec2::new(20.0, 0.0);
+    let aim = guidance.aim_waypoint(0.0, far, 20.0);
+    check!(aim.altitude_m == 0.25 && aim.max_descent_mps == guidance.config.max_descent_mps);
 }
 
 /// Landing on a waypoint at the ground's height, the target descends no faster than the land
@@ -421,7 +449,7 @@ fn a_waypoint_landing_descends_at_the_land_speed() {
         ),
     ];
     for (case, waypoint_m, across_m, max_mps) in cases {
-        let aim = armed_on_ground().aim_waypoint(waypoint_m, across_m);
+        let aim = armed_on_ground().aim_waypoint(waypoint_m, Vec2::zeros(), across_m);
         check!(aim.max_descent_mps == max_mps, "{case}");
     }
 }

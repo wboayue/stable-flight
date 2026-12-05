@@ -938,7 +938,11 @@ impl CopterGuidance {
         estimated_state: &VehicleState,
     ) -> AttitudeSetpoint {
         let distance_m = (waypoint_command.position_m - estimated_state.position_m.xy()).norm();
-        let aim = self.aim_waypoint(waypoint_command.altitude_m, distance_m);
+        let aim = self.aim_waypoint(
+            waypoint_command.altitude_m,
+            waypoint_command.position_m,
+            distance_m,
+        );
         let target = self.descend_toward(
             dt,
             aim,
