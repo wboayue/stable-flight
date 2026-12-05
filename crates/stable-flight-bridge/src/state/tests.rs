@@ -403,9 +403,13 @@ fn starts_over_when_the_flight_controller_comes_back() {
         MavMessage::ATTITUDE(d) => Some(d.time_boot_ms),
         _ => None,
     });
+    let altitude_time_us = out.to_gcs.iter().find_map(|m| match m {
+        MavMessage::ALTITUDE(d) => Some(d.time_usec),
+        _ => None,
+    });
     check!(
-        time_boot_ms == Some(10_000),
-        "time keeps counting from the first appearance"
+        (time_boot_ms, altitude_time_us) == (Some(10_000), Some(10_000_000)),
+        "time keeps counting from the first appearance, in ms and us"
     );
 }
 

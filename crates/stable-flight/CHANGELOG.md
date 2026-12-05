@@ -97,8 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `HoldCommander`, and `AutotuneHold` with it, holds the height of a vehicle with no horizontal
-  position, such as one flown on `ComplementaryFilter` (#715). It waited for a full position
+- **Breaking (behavior):** `HoldCommander`, and `AutotuneHold` with it, holds the height of a
+  vehicle with no horizontal position, such as one flown on `ComplementaryFilter` (#715). It waited for a full position
   before it held anything, so on a lost link such a vehicle flew hover thrust and climbed or
   sank by however far that was off.
 
