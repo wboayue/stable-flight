@@ -17,6 +17,9 @@ repository = "https://github.com/wboayue/stable-flight"
 # nalgebra stays no_std (`libm` for float math) everywhere; host crates don't need its `std` feature.
 nalgebra = { version = "0.35", default-features = false, features = ["libm"] }
 libm = "0.2"
+# The board estimator (core's `fusion-nav` feature). `magnetic-model` stays off: its declination
+# table is read only where a GNSS fix places the origin, and core takes declination from config.
+fusion-nav = { version = "0.1", default-features = false }
 # no_std serde (derive only); core's `serde` feature and the link crate.
 serde = { version = "1", default-features = false, features = ["derive"] }
 log = "0.4.25"
