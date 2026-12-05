@@ -17,8 +17,8 @@ mod tests;
 /// Sends the flight controller's latest [`VehicleState`] to the ground station (the payloads,
 /// home, and landed state come from `stable-flight-mavlink`):
 ///
-/// - every `state_interval`: `ATTITUDE`, `LOCAL_POSITION_NED`, `GLOBAL_POSITION_INT`, `VFR_HUD`,
-///   and one `NAMED_VALUE_INT` per saturation flag (`SAT_*`, see
+/// - every `state_interval`: `ATTITUDE`, `LOCAL_POSITION_NED`, `GLOBAL_POSITION_INT`, `ALTITUDE`,
+///   `VFR_HUD`, and one `NAMED_VALUE_INT` per saturation flag (`SAT_*`, see
 ///   [`saturation`](stable_flight_mavlink::saturation));
 /// - every `slow_interval`, and as soon as either changes: `HOME_POSITION`, `EXTENDED_SYS_STATE`
 ///   (its VTOL state from the heartbeat's flown mode, for a VTOL [`VehicleKind`]).
@@ -29,9 +29,11 @@ mod tests;
 /// The flight controller streams state faster than this (50 Hz by default); only the latest is
 /// kept, but every one updates home and the landed state, with the arm state from its latest
 /// heartbeat. `GLOBAL_POSITION_INT` and `HOME_POSITION` need an origin ([`FlatEarth`]) and a
-/// home. `VFR_HUD`'s throttle is the commanded thrust from the latest [`Output`], 0 until one
-/// arrives. A saturation flag reads 1 if any `Output` since the last stream reported it, so a
-/// short saturation still shows.
+/// finite horizontal position. `ALTITUDE` needs neither and always goes out: QGC ignores
+/// `GLOBAL_POSITION_INT`'s altitudes once it has seen one
+/// ([`altitude`](stable_flight_mavlink::altitude)). `VFR_HUD`'s throttle is the commanded thrust
+/// from the latest [`Output`], 0 until one arrives. A saturation flag reads 1 if any `Output`
+/// since the last stream reported it, so a short saturation still shows.
 ///
 /// Nothing goes out until the first state arrives. `time_boot_ms` counts from when the flight
 /// controller first appeared: the link carries no flight-controller clock. The caller polls
@@ -143,10 +145,11 @@ impl StateService {
         };
         let shown = self.vehicle.shown(state, session.flight_mode);
         let state = &*shown;
+        let since_boot = self
+            .boot
+            .map_or(Duration::ZERO, |boot| now.saturating_duration_since(boot));
         // Truncates after about 49 days, like any `time_boot_ms`.
-        let time_boot_ms = self.boot.map_or(0, |boot| {
-            now.saturating_duration_since(boot).as_millis() as u32
-        });
+        let time_boot_ms = since_boot.as_millis() as u32;
         let home_m = session.ground.home_m();
 
         if self.stream.due(now) {
@@ -165,6 +168,13 @@ impl StateService {
             {
                 out.to_gcs.push(MavMessage::GLOBAL_POSITION_INT(data));
             }
+            out.to_gcs
+                .push(MavMessage::ALTITUDE(stable_flight_mavlink::altitude(
+                    self.earth.as_ref(),
+                    state,
+                    session.ground.home_altitude_m(),
+                    since_boot.as_micros() as u64,
+                )));
             out.to_gcs
                 .push(MavMessage::VFR_HUD(stable_flight_mavlink::vfr_hud(
                     state,
