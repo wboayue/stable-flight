@@ -372,8 +372,9 @@ fn a_waypoint_at_the_known_grounds_height_lands_from_the_air() {
 /// A landing on a waypoint at the ground's height, once begun, keeps landing past the landing
 /// radius: a descent that drifts out of it still idles, and a vehicle idling outside it stays
 /// idle with its altitude reading under the ground, rather than reading the crossing height as
-/// a climb, as it does for any waypoint at the ground's height once landed. A target left low by a waypoint below the ground begins no landing on the next,
-/// distant one: the vehicle crosses to it (#717).
+/// a climb, as it does for any waypoint at the ground's height once landed. A landing holds
+/// only for its waypoint: switched to a distant one before touchdown, or with the target left
+/// low by a waypoint below the ground, the vehicle crosses to the next one (#717).
 #[test]
 fn a_begun_landing_holds_past_the_landing_radius() {
     let waypoint = waypoint_at(0.0);
@@ -428,6 +429,15 @@ fn a_begun_landing_holds_past_the_landing_radius() {
     let far = Vec2::new(20.0, 0.0);
     let aim = guidance.aim_waypoint(0.0, far, 20.0);
     check!(aim.altitude_m == 0.25 && aim.max_descent_mps == guidance.config.max_descent_mps);
+
+    // A landing begun on one waypoint, still in the air, then another at the ground's height
+    // 20 m away: it crosses to the new one.
+    let mut guidance = armed_on_ground();
+    guide(&mut guidance, &flying(), &at(3.0, 0.0));
+    let here = guidance.aim_waypoint(0.0, Vec2::zeros(), 0.0);
+    check!(here.max_descent_mps == guidance.config.land_speed_mps);
+    let aim = guidance.aim_waypoint(0.0, far, 20.0);
+    check!(aim.altitude_m == 0.25, "moved waypoint: {aim:?}");
 }
 
 /// Landing on a waypoint at the ground's height, the target descends no faster than the land
