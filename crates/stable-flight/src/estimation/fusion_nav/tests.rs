@@ -209,28 +209,82 @@ fn an_unusable_reading_counts_as_a_missing_one() {
         SensorFrame { baro: None, ..good },
         SensorFrame { mag: None, ..good },
     ];
-    for (bad, missing) in bad.iter().zip(&missing) {
-        // While aligning, then running.
-        for seconds in [1.0, ALIGN_S] {
+    // (good seconds before, bad or missing seconds): from the start through alignment, and
+    // once running for longer than the IMU timeout.
+    for (before_s, during_s) in [(0.0, ALIGN_S), (ALIGN_S, 3.0 * DEFAULT_IMU_TIMEOUT_S)] {
+        for (bad, missing) in bad.iter().zip(&missing) {
+            let row = format!("{before_s} s, then {bad:?}");
             let (mut on_bad, mut on_missing) = (FusionNav::default(), FusionNav::default());
-            hold(&mut on_bad, &good, seconds);
-            hold(&mut on_missing, &good, seconds);
-            let mut states = (VehicleState::default(), VehicleState::default());
-            for _ in 0..ticks(0.05) {
-                states = (
-                    on_bad.estimate(TICK, bad),
-                    on_missing.estimate(TICK, missing),
-                );
-            }
-            check!(states.0.attitude == states.1.attitude, "{bad:?}");
-            check!(states.0.position_m.z == states.1.position_m.z, "{bad:?}");
-            check!(on_bad.health() == on_missing.health(), "{bad:?}");
-            let state = on_bad.estimate(TICK, &good);
+            hold(&mut on_bad, &good, before_s);
+            hold(&mut on_missing, &good, before_s);
+            let on_bad_state = hold_on(&mut on_bad, bad, during_s);
+            let on_missing_state = hold_on(&mut on_missing, missing, during_s);
+            check!(on_bad.is_aligned() == on_missing.is_aligned(), "{row}");
+            check!(on_bad.health() == on_missing.health(), "{row}");
+            check!(on_bad_state.attitude == on_missing_state.attitude, "{row}");
             check!(
-                state.attitude.coords.iter().all(|c| c.is_finite()),
-                "{bad:?}"
+                on_bad_state.position_m.z == on_missing_state.position_m.z,
+                "{row}"
             );
+            let rates_nan = |s: &VehicleState| s.angular_velocity_radps.map(f32::is_nan);
+            check!(
+                rates_nan(&on_bad_state) == rates_nan(&on_missing_state),
+                "{row}"
+            );
+            let state = on_bad.estimate(TICK, &good);
+            check!(state.attitude.coords.iter().all(|c| c.is_finite()), "{row}");
         }
+    }
+}
+
+#[test]
+fn keeps_the_turn_of_a_dropped_imu_reading() {
+    // Aligned level on the IMU alone, then yawing at 1 rad/s for 1 s.
+    let mut filter = FusionNav::default();
+    hold(&mut filter, &level_imu_only(), ALIGN_S);
+    let rate_radps = 1.0;
+    let mut state = VehicleState::default();
+    for i in 1..=ticks(1.0) {
+        let frame = SensorFrame {
+            imu: ideal_sensors(&VehicleState {
+                angular_velocity_radps: Vec3::new(0.0, 0.0, rate_radps),
+                ..Default::default()
+            })
+            .imu
+            .filter(|_| i % 2 == 0), // every other reading dropped
+            ..Default::default()
+        };
+        state = filter.estimate(TICK, &frame);
+    }
+    let error_deg = (state.heading_rad - rate_radps).abs().to_degrees();
+    check!(error_deg < 0.5, "{error_deg}°");
+}
+
+#[test]
+fn starts_over_on_an_imu_back_from_a_timeout() {
+    let rolled = ROLL_RIGHT_30.expected_state();
+    for gap_s in [2.0 * DEFAULT_IMU_TIMEOUT_S, 5.0 * DEFAULT_IMU_TIMEOUT_S] {
+        let mut filter = FusionNav::default();
+        hold(
+            &mut filter,
+            &ideal_sensors(&VehicleState::default()),
+            ALIGN_S,
+        );
+        // Rolled 30° while the IMU was silent; the barometer and magnetometer read on.
+        let unseen = SensorFrame {
+            imu: None,
+            ..ideal_sensors(&rolled)
+        };
+        hold_on(&mut filter, &unseen, gap_s);
+        check!(filter.health() == EstimatorHealth::default(), "{gap_s} s");
+
+        let state = hold_on(&mut filter, &ideal_sensors(&rolled), 0.1);
+        let tilt_deg = tilt_error_deg(&state, &rolled);
+        check!(tilt_deg < 1.0, "{gap_s} s: {tilt_deg}° off");
+        let state = hold_on(&mut filter, &ideal_sensors(&rolled), 30.0);
+        check!(filter.health() == NO_HORIZONTAL, "{gap_s} s");
+        check!(tilt_error_deg(&state, &rolled) < 1.0, "{gap_s} s");
+        check!(heading_error_deg(&state, &rolled) < 1.0, "{gap_s} s");
     }
 }
 
