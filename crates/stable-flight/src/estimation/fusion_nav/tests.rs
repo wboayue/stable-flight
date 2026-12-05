@@ -289,6 +289,39 @@ fn starts_over_on_an_imu_back_from_a_timeout() {
 }
 
 #[test]
+fn keeps_the_height_through_a_restart() {
+    let mut filter = FusionNav::default();
+    hold(
+        &mut filter,
+        &ideal_sensors(&VehicleState::default()),
+        ALIGN_S,
+    );
+    // 50 m up when the IMU comes back from a timeout.
+    let up = VehicleState {
+        position_m: Vec3::new(0.0, 0.0, 50.0),
+        ..Default::default()
+    };
+    let silent = SensorFrame {
+        imu: None,
+        ..ideal_sensors(&up)
+    };
+    hold_on(&mut filter, &silent, 2.0 * DEFAULT_IMU_TIMEOUT_S);
+    let state = filter.estimate(TICK, &ideal_sensors(&up));
+    check!(
+        (state.position_m.z - 50.0).abs() < 0.1,
+        "{} m",
+        state.position_m.z
+    );
+    let state = hold_on(&mut filter, &ideal_sensors(&up), 10.0);
+    check!(
+        (state.position_m.z - 50.0).abs() < 0.1,
+        "{} m",
+        state.position_m.z
+    );
+    check!(filter.health().vertical);
+}
+
+#[test]
 fn trusts_nothing_once_the_imu_stops() {
     let mut filter = FusionNav::default();
     hold(&mut filter, &level_imu_only(), ALIGN_S);
@@ -374,6 +407,13 @@ fn rejects_an_invalid_config() {
         (
             FusionNavConfig {
                 imu_timeout_s: 0.0,
+                ..default
+            },
+            "imu_timeout_s",
+        ),
+        (
+            FusionNavConfig {
+                imu_timeout_s: 0.2, // past the filter's max_predict_dt, 0.1 s
                 ..default
             },
             "imu_timeout_s",
