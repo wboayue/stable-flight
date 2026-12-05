@@ -36,8 +36,8 @@ Code comments and docs link here instead of redefining a term.
 - **Ground idle:** armed on the ground with the motors idling: the piloted throttle at or
   below `idle_throttle`, or guidance reading the vehicle landed (`GroundConfig`) with nothing
   asking it up. The setpoint is marked `idle`; the stabilizer holds its integrals and keeps
-  them out of the moments, and the heading target follows the vehicle. ArduPilot's
-  `GROUND_IDLE` spool state.
+  them out of the moments, and the heading target follows the vehicle. A piloted throttle
+  chopped in the air idles the same way. ArduPilot's `GROUND_IDLE` spool state.
 - **Maneuver:** a scripted sequence of body-rate segments flown by `ManeuverRunner` (a roll,
   a loop, a doublet), then a recovery to level.
 - **Path hold:** a maneuver segment's steering back onto its path (a roll's line, a loop's

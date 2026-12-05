@@ -129,7 +129,9 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   ground themselves (`GroundConfig`): a descending target the vehicle doesn't follow for a
   second means the ground holds it up, and a climb lifts it off; waypoint flight's climb must
   be a quarter of the leash, so a waypoint just over the ground idles there instead of
-  flipping between idle and a spool-up on the altitude estimate's noise. Spooling up for a liftoff
+  flipping between idle and a spool-up on the altitude estimate's noise. A waypoint descent
+  ending at the ground's own height reads no touchdown, since its target stops descending
+  ([#717](https://github.com/wboayue/stable-flight/issues/717)). Spooling up for a liftoff
   flies, not idle: the yaw I term builds the trim against the ground still holding the
   heading. Rejected: clearing the integrals at idle restarts QuadCopterX's yaw trim at every
   liftoff (on the sim's second altitude-hold hop, a 4.6° heading swing against 1.0°, liftoff

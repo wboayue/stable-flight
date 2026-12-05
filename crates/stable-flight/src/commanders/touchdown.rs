@@ -84,6 +84,12 @@ impl TouchdownConfig {
 /// It works only while a land is flown; hovering would read as touchdown. A non-finite speed
 /// restarts the stopped timer without clearing the descent.
 ///
+/// Copter guidance reads the ground itself with the same [`TouchdownConfig`]
+/// ([`GroundConfig`](crate::guidance::copter::GroundConfig)), to idle the motors in any
+/// altitude-hold, waypoint, or land flight. This detector stays for the commander's disarm,
+/// which needs no guidance and waits on no target running below the vehicle, so it ends a
+/// land first.
+///
 /// # Examples
 ///
 /// ```

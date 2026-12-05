@@ -397,7 +397,7 @@ mod metadata {
             LANDING
                 .param(
                     "GUID_GND_SHARE",
-                    "Share of GUID_ALT_LEASH the target must run below to read as grounded",
+                    "Share of GUID_ALT_LEASH: target below to read grounded, above to lift off, rise to read airborne",
                 )
                 .above(0.0)
                 .at_most(1.0),

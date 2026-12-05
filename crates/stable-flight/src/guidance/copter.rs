@@ -1097,7 +1097,9 @@ impl CopterGuidance {
     }
 
     /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
-    /// target. A descending target that the vehicle doesn't follow reads a touchdown. On the
+    /// target. A descending target that the vehicle doesn't follow reads a touchdown; a target
+    /// stopped at a waypoint doesn't, so a descent from the air to a waypoint at the ground's
+    /// height hovers on the ground rather than idling (#717). On the
     /// ground ([`update_ground`](Self::update_ground)), a target within the ground margin above
     /// the vehicle idles the motors, and one past it lifts the vehicle off.
     fn fly_to(
