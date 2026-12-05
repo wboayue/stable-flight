@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Each step of the run reaches the ground station as "AutoTune: …" `STATUSTEXT` (a failed
   stage at `ERROR`, which QGC pops up). `qgc/AutotuneActions.json` puts both in QGC's Fly view
   as MAVLink Actions.
+- `ALTITUDE` at 10 Hz, so a ground station shows the altitude above home and the landed state of
+  a flight controller with no horizontal position (#715). A horizontal position found in flight
+  sets home at the arming's altitude.
 
 ### Changed
 

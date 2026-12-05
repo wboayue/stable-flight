@@ -36,7 +36,7 @@ fn stream(global: bool, slow: &[&'static str]) -> Vec<&'static str> {
     } else {
         &position[..2]
     };
-    [position, &["VFR_HUD"], &saturation, slow].concat()
+    [position, &["ALTITUDE", "VFR_HUD"], &saturation, slow].concat()
 }
 
 /// Everything, as the first poll after a state sends it.
@@ -74,6 +74,7 @@ fn sends_each_stream_at_its_rate() {
         ("ATTITUDE", 20),
         ("LOCAL_POSITION_NED", 20),
         ("GLOBAL_POSITION_INT", 20),
+        ("ALTITUDE", 20),
         ("VFR_HUD", 20),
         (
             "NAMED_VALUE_INT",
@@ -96,6 +97,61 @@ fn sends_no_global_position_or_home_without_an_origin() {
     let mut service = service(None, t0);
     service.on_state(&at_altitude(10.0), false, ControlMode::Attitude, None);
     check!(poll_names(&mut service, t0) == stream(false, &["EXTENDED_SYS_STATE"]));
+}
+
+/// The relative altitude of each `ALTITUDE` in `msgs`.
+fn relative_altitudes_m(msgs: &[MavMessage]) -> Vec<f32> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            MavMessage::ALTITUDE(d) => Some(d.altitude_relative),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn altitude_and_landed_state_need_no_horizontal_position() {
+    use MavLandedState::{MAV_LANDED_STATE_IN_AIR as AIR, MAV_LANDED_STATE_ON_GROUND as GROUND};
+    const NAN: f32 = f32::NAN;
+    let no_position = |altitude_m| [NAN, NAN, altitude_m];
+    // (armed, position_m, expected relative altitude, landed state, HOME_POSITION z, and whether
+    // GLOBAL_POSITION_INT goes out), each polled a slow interval apart, so everything is due.
+    let ticks = [
+        (false, no_position(10.0), 0.0, GROUND, None, false),
+        (true, no_position(10.0), 0.0, GROUND, None, false),
+        (true, no_position(14.0), 4.0, AIR, None, false),
+        // The position turns finite: home there, at the arming's altitude.
+        (true, [3.0, 4.0, 15.0], 5.0, AIR, Some(-10.0), true),
+        (true, no_position(16.0), 6.0, AIR, Some(-10.0), false), // and is lost again
+    ];
+
+    for (origin, earth) in [("an origin", Some(earth())), ("no origin", None)] {
+        let t0 = Instant::now();
+        let mut service = service(earth, t0);
+        for (i, (armed, position_m, relative_m, landed, home_z, global)) in
+            ticks.into_iter().enumerate()
+        {
+            let state = VehicleState {
+                position_m: position_m.into(),
+                ..Default::default()
+            };
+            service.on_state(&state, armed, ControlMode::Attitude, None);
+            let mut out = Outbox::default();
+            service.poll(t0 + i as u32 * SLOW, &mut out);
+            let sent = &out.to_gcs;
+            let case = format!("{origin}, tick {i}");
+            check!(relative_altitudes_m(sent) == [relative_m], "{case}");
+            check!(landed_states(sent) == [landed], "{case}");
+            let home_z = home_z.filter(|_| earth.is_some());
+            check!(home_zs(sent) == Vec::from_iter(home_z), "{case}");
+            check!(
+                sent.iter()
+                    .any(|m| matches!(m, MavMessage::GLOBAL_POSITION_INT(_)))
+                    == (global && earth.is_some()),
+                "{case}"
+            );
+        }
+    }
 }
 
 #[test]
