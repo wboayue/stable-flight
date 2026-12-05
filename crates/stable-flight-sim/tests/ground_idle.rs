@@ -1,6 +1,6 @@
 //! Ground idle on the sim's copters: guidance reads the ground in altitude-hold, waypoint, and land
 //! flight, marks the setpoint idle there up to liftoff, and the stabilizer holds its integrals
-//! out of the moments meanwhile (#395, #397, #443, #717).
+//! out of the moments meanwhile (#395, #397, #443, #717, #720).
 
 mod common;
 
@@ -287,6 +287,59 @@ fn a_waypoint_descent_to_the_grounds_height_idles_there() {
             check!(off_m < IDLE_FROM_WAYPOINT_M, "{case}: {off_m} m");
             check!(landed == Some(true), "{case}");
         }
+    }
+}
+
+/// A fast leg from a 3 m hover to a waypoint at the ground's height 100 m away, with no cruise
+/// speed cap, never idles in the air: at full tilt the vehicle can't follow its descending
+/// target, sinking slower than `stopped_mps` with the target well below it, as on the ground,
+/// but it crosses far faster than `max_horizontal_mps`. Without that condition it idled at
+/// 0.66 m crossing at 12.5–15 m/s and hit the ground at 11–14 m/s across (#720). It lands
+/// on the waypoint instead, within [`IDLE_FROM_WAYPOINT_M`], reading landed.
+#[test]
+fn a_fast_leg_to_a_ground_level_waypoint_never_idles_in_the_air() {
+    const LEG_AT_S: f32 = 10.0;
+    const NORTH_M: f32 = 100.0;
+    for (name, airframe) in [
+        ("quad_x", airframes::quad_x()),
+        ("heavy_quad", airframes::heavy_quad()),
+    ] {
+        let script = Script::new(|t| {
+            let (north_m, altitude_m) = if t < LEG_AT_S {
+                (0.0, 3.0)
+            } else {
+                (NORTH_M, 0.0)
+            };
+            ControlInput::Waypoint(WaypointCommand {
+                position_m: Vec2::new(north_m, 0.0),
+                altitude_m,
+                ..Default::default()
+            })
+        });
+        let watch = Watch::default();
+        let mut flight_loop = pipeline(&Plant::clean(airframe), script, watch.clone());
+        let (mut idle_in_air, mut idle) = (None, None);
+        fly(&mut flight_loop, LEG_AT_S + 30.0, |flight_loop, t| {
+            if !flight_loop.setpoint().idle() {
+                return;
+            }
+            let state = flight_loop.state();
+            if state.position_m.z > OFF_THE_GROUND_M && idle_in_air.is_none() {
+                idle_in_air = Some((t, state.position_m.z, state.velocity_mps.xy().norm()));
+            }
+            if idle.is_none() {
+                idle = Some((state.position_m.x - NORTH_M).abs());
+            }
+        });
+        check!(
+            idle_in_air.is_none(),
+            "{name}: (t, z m, across m/s) {idle_in_air:?}"
+        );
+        check!(
+            idle.is_some_and(|off_m| off_m < IDLE_FROM_WAYPOINT_M),
+            "{name}: {idle:?}"
+        );
+        check!(watch.landed.get() == Some(true), "{name}");
     }
 }
 

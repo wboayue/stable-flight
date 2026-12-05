@@ -60,7 +60,10 @@ pub use altitude_hold::{
     DEFAULT_MAX_CLIMB_MPS, DEFAULT_MAX_SINK_MPS,
 };
 use ground::{Climb, Ground, GroundState, WaypointAim};
-pub use ground::{DEFAULT_GROUNDED_TARGET_SHARE, DEFAULT_LANDING_RADIUS_M, GroundConfig};
+pub use ground::{
+    DEFAULT_GROUNDED_TARGET_SHARE, DEFAULT_LANDING_RADIUS_M, DEFAULT_MAX_HORIZONTAL_MPS,
+    GroundConfig,
+};
 use hover_wind::HoverWind;
 use leg_heading::LegHeading;
 

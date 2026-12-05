@@ -101,6 +101,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking (behavior):** `CopterGuidance` reads no touchdown while the vehicle crosses at
+  `GroundConfig::max_horizontal_mps` or faster (param `GUID_GND_XY_SPD`, 1.5 m/s, PX4's
+  `LNDMC_XY_VEL_MAX`) (#720). A fast leg down to a low waypoint, which the vehicle can't follow
+  at full tilt, read as held up by the ground and idled the motors in the air. An unknown
+  horizontal speed doesn't block a touchdown.
 - **Breaking (behavior):** `HoldCommander`, and `AutotuneHold` with it, holds the height of a
   vehicle with no horizontal position, such as one flown on `ComplementaryFilter` (#715). It waited for a full position
   before it held anything, so on a lost link such a vehicle flew hover thrust and climbed or
