@@ -7,7 +7,7 @@
 use crate::VehicleState;
 use crate::commanders::TouchdownConfig;
 use crate::commanders::touchdown::DESCENDING_MPS;
-use crate::controllers::{AltitudeController, InvalidConfig, check_unit_interval};
+use crate::controllers::{AltitudeController, InvalidConfig, check_positive, check_unit_interval};
 
 use super::CopterGuidance;
 
@@ -20,11 +20,16 @@ mod tests;
 pub const DEFAULT_GROUNDED_TARGET_SHARE: f32 = 0.25;
 
 /// How many ground margins below the known ground a waypoint at its height aims
-/// ([`aimed_waypoint_m`](CopterGuidance::aimed_waypoint_m)): 0.5 m at the defaults. From 3 m
-/// down to a waypoint at the ground's height on the sim, it idles 1.40–1.47 s after touching
-/// the ground (quad_x, heavy_quad, alia250_hover), with quad_x touching at 0.83 m/s; at 1.2
-/// margins it took 2.2–2.4 s, and at 4 (the leash) it touched at 1.3–1.9 m/s (#717).
+/// ([`aim_waypoint`](CopterGuidance::aim_waypoint)): 0.5 m at the defaults. From 3 m down to
+/// a waypoint at the ground's height on the sim, with the descent capped at the land speed, it
+/// idles 1.41–1.52 s after touching the ground (quad_x, heavy_quad, alia250_hover); at 1.2
+/// margins it took 2.2–2.4 s (#717).
 const AIM_BELOW_GROUND_MARGINS: f32 = 2.0;
+
+/// Default [`GroundConfig::landing_radius_m`]. On the sim, a waypoint at the ground's height
+/// 20 m or 50 m away touches down 0.3–0.9 m short of it at 0.2–0.65 m/s across; at 3 m the
+/// descent starts 3 m out and touches down 1.4 m short at 1.6 m/s across (#717).
+pub const DEFAULT_LANDING_RADIUS_M: f32 = 1.0;
 
 /// When a vehicle held up by the ground reads as on it.
 ///
@@ -53,28 +58,37 @@ pub struct GroundConfig {
     /// low waypoint stays on the ground, and a liftoff reads airborne higher; lower: a lagging
     /// sink reads as grounded sooner. In `(0, 1]`. Defaults to [`DEFAULT_GROUNDED_TARGET_SHARE`].
     pub grounded_target_share: f32,
+    /// How close across, in meters, the vehicle must be to a waypoint at the known ground's
+    /// height before waypoint flight descends onto the ground; further out it flies the
+    /// ground margin over the ground, so a leg to the waypoint doesn't meet the ground on the
+    /// way. Higher: the descent starts further out, so it touches down short of the waypoint
+    /// and sliding; lower: a waypoint the lateral loop settles wide of hovers over it instead
+    /// of landing. Positive. Defaults to [`DEFAULT_LANDING_RADIUS_M`].
+    pub landing_radius_m: f32,
 }
 
 impl Default for GroundConfig {
-    /// The touchdown detector's defaults and a quarter of the leash.
+    /// The touchdown detector's defaults, a quarter of the leash, and a 1 m landing radius.
     fn default() -> Self {
         Self {
             touchdown: TouchdownConfig::default(),
             grounded_target_share: DEFAULT_GROUNDED_TARGET_SHARE,
+            landing_radius_m: DEFAULT_LANDING_RADIUS_M,
         }
     }
 }
 
 impl GroundConfig {
-    /// Checks that `touchdown` is valid ([`TouchdownConfig::validate`]) and
-    /// `grounded_target_share` is in `(0, 1]`.
+    /// Checks that `touchdown` is valid ([`TouchdownConfig::validate`]),
+    /// `grounded_target_share` is in `(0, 1]`, and `landing_radius_m` is positive and finite.
     ///
     /// # Errors
     ///
     /// [`InvalidConfig`] naming the first field out of range.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         self.touchdown.validate()?;
-        check_unit_interval("grounded_target_share", self.grounded_target_share)
+        check_unit_interval("grounded_target_share", self.grounded_target_share)?;
+        check_positive("landing_radius_m", self.landing_radius_m)
     }
 }
 
@@ -99,6 +113,16 @@ impl Ground {
     pub(super) fn idle(self) -> bool {
         self == Ground::Idle
     }
+}
+
+/// Where waypoint flight's altitude target descends to, and how fast at most
+/// ([`aim_waypoint`](CopterGuidance::aim_waypoint)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct WaypointAim {
+    /// The altitude, in meters, the target descends toward.
+    pub(super) altitude_m: f32,
+    /// The target's fastest descent, in m/s.
+    pub(super) max_descent_mps: f32,
 }
 
 /// Which way a flight asks the vehicle to go, for [`update_ground`].
@@ -139,7 +163,8 @@ pub(super) struct GroundState {
     /// The altitude, in meters, of the ground the vehicle last stood on: where guidance was
     /// primed on it, or where it last read landed. `None` until either. Kept across
     /// [`reset`](Self::reset), so a waypoint flown after any flight aims for it
-    /// ([`aimed_waypoint_m`](CopterGuidance::aimed_waypoint_m)).
+    /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)). Each arming starts it over from where
+    /// guidance was last primed on the ground.
     known_ground_m: Option<f32>,
 }
 
@@ -262,27 +287,51 @@ impl CopterGuidance {
         self.config.altitude_leash_m * self.config.ground.grounded_target_share
     }
 
-    /// The altitude, in meters, a waypoint descent aims for: `waypoint_m`, or for a waypoint
-    /// at most the ground margin above the known ground (where guidance was primed on the
-    /// ground, or last read landed), [`AIM_BELOW_GROUND_MARGINS`] margins below that ground.
+    /// Where a waypoint descent to `waypoint_m` aims, `distance_m` across from the waypoint:
+    /// `waypoint_m` as given, unless the waypoint is at the known ground's height, within the
+    /// ground margin of it either way (the known ground: where guidance was primed on the
+    /// ground, or last read landed). Then:
+    ///
+    /// - Within [`landing_radius_m`](GroundConfig::landing_radius_m), the target aims
+    ///   [`AIM_BELOW_GROUND_MARGINS`] margins below that ground, descending no faster than
+    ///   [`land_speed_mps`](super::CopterGuidanceConfig::land_speed_mps): a landing.
+    /// - Further out, or with the distance unknown, it holds the ground margin over the ground,
+    ///   so the vehicle crosses to the waypoint without meeting the ground on the way.
     ///
     /// A target stopped at the ground's height never reads a touchdown: it isn't descending,
     /// and a vehicle resting under it holds about hover thrust, too much for the low-thrust
     /// checks of ArduPilot's and PX4's land detectors too (#717). Aimed below, the target is
     /// still descending when the ground stops the vehicle, so the touchdown reads and it
-    /// idles, as a landed vehicle already does under a waypoint within the margin. Over
-    /// ground lower than the known one, the vehicle stops that far below the waypoint rather
-    /// than descending until it meets the ground. A NaN waypoint passes through.
-    pub(super) fn aimed_waypoint_m(&self, waypoint_m: f32) -> f32 {
-        let margin_m = self.ground_margin_m();
-        let Some(ground_m) = self.ground.known_ground_m else {
-            return waypoint_m;
+    /// idles, as a landed vehicle already does under a waypoint within the margin. Over ground
+    /// lower than the known one, the vehicle stops that far below the waypoint rather than
+    /// descending until it meets the ground. Aimed below while still crossing, a 50 m leg met
+    /// the ground 28 m short at 11 m/s on the sim. A waypoint further below the known ground
+    /// flies as given: its target is still descending where the ground stops the vehicle,
+    /// and a descent into a valley below the takeoff keeps its full speed. A NaN waypoint
+    /// passes through.
+    pub(super) fn aim_waypoint(&self, waypoint_m: f32, distance_m: f32) -> WaypointAim {
+        let as_given = WaypointAim {
+            altitude_m: waypoint_m,
+            max_descent_mps: self.config.max_descent_mps,
         };
-        // `<=` is false for NaN: an unknown waypoint is flown as given.
-        if waypoint_m <= ground_m + margin_m {
-            waypoint_m.min(ground_m - AIM_BELOW_GROUND_MARGINS * margin_m)
-        } else {
-            waypoint_m
+        let Some(ground_m) = self.ground.known_ground_m else {
+            return as_given;
+        };
+        let margin_m = self.ground_margin_m();
+        // `contains` is false for NaN: an unknown waypoint is flown as given.
+        if !(ground_m - margin_m..=ground_m + margin_m).contains(&waypoint_m) {
+            return as_given;
+        }
+        // `contains` is false for an unknown distance: crossing, not landing.
+        if !(0.0..=self.config.ground.landing_radius_m).contains(&distance_m) {
+            return WaypointAim {
+                altitude_m: ground_m + margin_m,
+                ..as_given
+            };
+        }
+        WaypointAim {
+            altitude_m: ground_m - AIM_BELOW_GROUND_MARGINS * margin_m,
+            max_descent_mps: self.config.land_speed_mps,
         }
     }
 

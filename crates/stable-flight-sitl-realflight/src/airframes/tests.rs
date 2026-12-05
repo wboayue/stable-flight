@@ -87,6 +87,7 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
                 hold_s: 1.0,
             },
             grounded_target_share: 0.25,
+            landing_radius_m: 1.0,
         },
         land_speed_mps: 0.7,
         waypoint_yaw_radps: 60.0_f32.to_radians(),

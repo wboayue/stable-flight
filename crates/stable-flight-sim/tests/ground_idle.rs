@@ -194,69 +194,97 @@ fn a_waypoint_just_above_the_ground_idles_there() {
 }
 
 /// Most a waypoint descent to the ground's height may take from touching the ground to idling,
-/// in s: measured 1.40 s (quad_x), 1.43 s (heavy_quad), and 1.47 s (alia250_hover), the
-/// target aimed half a leash below the ground and the 1 s touchdown hold; 1.6 s leaves 0.13 s.
-const WAYPOINT_TO_IDLE_S: f32 = 1.6;
+/// in s: measured 1.41 s (quad_x), 1.42 s (heavy_quad), and 1.52 s (alia250_hover) straight
+/// down, 1.37–1.60 s at the end of a 20 m or 50 m leg, the target aimed half a leash below the
+/// ground and the 1 s touchdown hold; 1.8 s leaves 0.2 s.
+const WAYPOINT_TO_IDLE_S: f32 = 1.8;
+
+/// Fastest a waypoint descent may touch the ground, in m/s: PX4's `MPC_LAND_SPEED` default
+/// (0.7 m/s), which the target is capped at, plus 0.1 m/s; measured 0.71–0.72 m/s straight
+/// down, 0.43–0.69 m/s at the end of a leg.
+const WAYPOINT_TOUCHDOWN_MPS: f32 = 0.8;
+
+/// Farthest across from the waypoint the vehicle may idle, in m: the 1 m landing radius plus
+/// what it slides; measured 0.3–0.9 m at the end of a 20 m or 50 m leg.
+const IDLE_FROM_WAYPOINT_M: f32 = 1.5;
 
 /// From 3 m, a waypoint at or within a quarter of the leash above the ground it was armed on
-/// idles within [`WAYPOINT_TO_IDLE_S`] of touching it, reading landed, and the next waypoint
-/// lifts it off; one past the margin never idles. The target stopped at the waypoint would
-/// read no touchdown, so it aims below the ground (#717).
+/// idles within [`WAYPOINT_TO_IDLE_S`] of touching it, no faster than
+/// [`WAYPOINT_TOUCHDOWN_MPS`], within [`IDLE_FROM_WAYPOINT_M`] of the waypoint, reading
+/// landed, and the next waypoint lifts it off; one past the margin never idles. The target
+/// stopped at the waypoint would read no touchdown, so it aims below the ground, once over the
+/// waypoint (#717).
 #[test]
 fn a_waypoint_descent_to_the_grounds_height_idles_there() {
     const DESCEND_AT_S: f32 = 10.0;
-    const CLIMB_AT_S: f32 = 25.0;
-    let airframes = [
-        ("quad_x", airframes::quad_x()),
-        ("heavy_quad", airframes::heavy_quad()),
-        ("alia250_hover", airframes::alia250_hover()),
+    const CLIMB_AT_S: f32 = 45.0;
+    // (waypoint altitude m, m north, idles)
+    let straight_down = [(0.0, 0.0, true), (0.25, 0.0, true), (0.26, 0.0, false)];
+    let legs = [(0.0, 20.0, true), (0.25, 20.0, true), (0.0, 50.0, true)];
+    // alia250_hover's sim sinks past a low leg's altitude to the ground on the way, as it does
+    // without this aim, so it flies straight down only.
+    let flights = [
+        ("quad_x", airframes::quad_x(), &[straight_down, legs][..]),
+        (
+            "heavy_quad",
+            airframes::heavy_quad(),
+            &[straight_down, legs][..],
+        ),
+        (
+            "alia250_hover",
+            airframes::alia250_hover(),
+            &[straight_down][..],
+        ),
     ];
-    // (waypoint altitude m, idles)
-    let cases = [(0.0, true), (0.25, true), (0.26, false)];
-    for (name, airframe) in airframes {
-        for (altitude_m, idles) in cases {
+    for (name, airframe, row_sets) in flights {
+        for &(altitude_m, north_m, idles) in row_sets.iter().flatten() {
             let script = Script::new(move |t| {
-                let altitude_m = match t {
-                    t if t < DESCEND_AT_S => 3.0,
-                    t if t < CLIMB_AT_S => altitude_m,
-                    _ => 2.0,
+                let (north_m, altitude_m) = match t {
+                    t if t < DESCEND_AT_S => (0.0, 3.0),
+                    t if t < CLIMB_AT_S => (north_m, altitude_m),
+                    _ => (north_m, 2.0),
                 };
                 ControlInput::Waypoint(WaypointCommand {
+                    position_m: Vec2::new(north_m, 0.0),
                     altitude_m,
                     ..Default::default()
                 })
             });
             let watch = Watch::default();
             let mut flight_loop = pipeline(&Plant::clean(airframe), script, watch.clone());
-            let (mut contact_s, mut idle_s, mut landed) = (None, None, None);
+            let (mut contact, mut idle, mut landed) = (None, None, None);
             let mut lifted_off = false;
             fly(&mut flight_loop, CLIMB_AT_S + 5.0, |flight_loop, t| {
-                let z = flight_loop.state().position_m.z;
+                let state = flight_loop.state();
                 if t > CLIMB_AT_S {
-                    lifted_off |= z > 1.0;
+                    lifted_off |= state.position_m.z > 1.0;
                     return;
                 }
-                if t > DESCEND_AT_S && z < OFF_THE_GROUND_M {
-                    contact_s.get_or_insert(t);
+                if t > DESCEND_AT_S && state.position_m.z < OFF_THE_GROUND_M && contact.is_none() {
+                    contact = Some((t, -state.velocity_mps.z));
                 }
-                if flight_loop.setpoint().idle() && watch.thrust.get() == 0.0 {
-                    idle_s.get_or_insert(t);
+                if flight_loop.setpoint().idle() && watch.thrust.get() == 0.0 && idle.is_none() {
+                    idle = Some((t, (state.position_m.x - north_m).abs()));
                 }
                 landed = watch.landed.get();
             });
-            let case = format!("{name}, {altitude_m} m");
+            let case = format!("{name}, {altitude_m} m, {north_m} m north");
             check!(lifted_off, "{case}");
             if !idles {
-                check!(idle_s.is_none(), "{case}");
+                check!(idle.is_none(), "{case}");
                 continue;
             }
-            let to_idle_s = idle_s
-                .zip(contact_s)
-                .map(|(idle_s, contact_s)| idle_s - contact_s);
+            let (Some((contact_s, sink_mps)), Some((idle_s, off_m))) = (contact, idle) else {
+                check!(false, "{case}: contact {contact:?}, idle {idle:?}");
+                continue;
+            };
             check!(
-                to_idle_s.is_some_and(|s| s < WAYPOINT_TO_IDLE_S),
-                "{case}: {to_idle_s:?} s"
+                idle_s - contact_s < WAYPOINT_TO_IDLE_S,
+                "{case}: {} s",
+                idle_s - contact_s
             );
+            check!(sink_mps < WAYPOINT_TOUCHDOWN_MPS, "{case}: {sink_mps} m/s");
+            check!(off_m < IDLE_FROM_WAYPOINT_M, "{case}: {off_m} m");
             check!(landed == Some(true), "{case}");
         }
     }

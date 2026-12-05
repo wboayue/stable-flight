@@ -26,8 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stops even when it ran ahead of its target. A stick down idles the motors once the vehicle
   has held still for 1 s with its target a quarter of the leash below it: the ground, whether it
   descended there or was resting on it (`CopterGuidanceConfig::ground`: `GroundConfig`'s
-  `touchdown` and `grounded_target_share`; params `GUID_GND_STOP`, `GUID_GND_DOWN_S`,
-  `GUID_GND_SHARE`). On the ground a stick
+  `touchdown`, `grounded_target_share`, and `landing_radius_m`; params `GUID_GND_STOP`,
+  `GUID_GND_DOWN_S`, `GUID_GND_SHARE`, `GUID_GND_RAD`). On the ground a stick
   at or below the deadzone idles; a climb takes off. `PlaneGuidance` flies it as FBWA with the
   climb stick as throttle; `FailsafeCommander` and `AutotuneHold` read it as sticks.
 - `Guidance::landed` and `TelemetryRecord::landed` (#395): whether guidance reads the vehicle
@@ -55,9 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hold does: a descending target the vehicle doesn't follow for 1 s, a quarter of the leash
   below it, lands it, and the setpoint idles at zero thrust until a climb is asked for. Armed
   on the ground under a waypoint at or below it, the motors idle; one more than a quarter of
-  the leash above lifts off at once. From the air, a waypoint within a quarter of the leash
-  of the known ground (where guidance was primed on the ground, or last read landed) aims
-  half a leash below that ground, so the vehicle lands and idles there too (#717). Altitude-hold,
+  the leash above lifts off at once. From the air, a waypoint at the known ground's height
+  (within a quarter of the leash of it either way; the known ground is where guidance was
+  last primed on the ground, at arming, or last read landed) lands the vehicle there too
+  (#717): once within `GroundConfig::landing_radius_m` across (param `GUID_GND_RAD`, 1 m),
+  its target aims half a leash below that ground, descending at the land speed; further out
+  it holds a quarter of the leash over the ground. Altitude-hold,
   waypoint, and land flight share the reading, which a VTOL's guidance pauses outside hover. A
   land its commander disarms (`TouchdownDetector`) still disarms first, 1 s after the descent
   stops; one held armed (a link's) idles 1.4 s after touching the ground on the sim.

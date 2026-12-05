@@ -131,13 +131,16 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   be a quarter of the leash, so a waypoint just over the ground idles there instead of
   flipping between idle and a spool-up on the altitude estimate's noise. From the air, a
   target stopped at the ground's own height would read no touchdown, so a waypoint within
-  that margin of the known ground (where guidance was primed on the ground, or last read
-  landed) aims half a leash below it: the target is still descending when the ground stops
-  the vehicle, and the depth caps how far below the waypoint it flies over lower ground.
-  Rejected: reading the ground from low thrust, as ArduPilot's and PX4's land detectors do
-  (`Copter::update_land_detector`, `MulticopterLandDetector::_get_ground_contact_state`),
-  since a target at or just under the ground holds 78–92% of hover thrust; and aiming
-  deeper, which touched down at 1.3–1.9 m/s with the leash as the depth
+  that margin of the known ground (where guidance was last primed on the ground, or last
+  read landed) lands: once within a landing radius across, its target aims half a leash
+  below the ground at the land speed, still descending when the ground stops the vehicle,
+  and the depth caps how far below the waypoint it flies over lower ground; further out it
+  holds the margin over the ground, so a leg to the waypoint doesn't meet the ground on the
+  way. Rejected: reading the ground from low thrust, as ArduPilot's and PX4's land detectors
+  do (`Copter::update_land_detector`, `MulticopterLandDetector::_get_ground_contact_state`),
+  since a target at or just under the ground holds 78–92% of hover thrust; aiming below
+  from the start of the leg, which met the ground 28 m short of a 50 m leg at 11 m/s; and
+  aiming deeper, which touched down at 1.3–1.9 m/s with the leash as the depth
   ([#717](https://github.com/wboayue/stable-flight/issues/717)). Spooling up for a liftoff
   flies, not idle: the yaw I term builds the trim against the ground still holding the
   heading. Rejected: clearing the integrals at idle restarts QuadCopterX's yaw trim at every

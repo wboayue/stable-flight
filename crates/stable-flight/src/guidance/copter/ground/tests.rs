@@ -4,10 +4,11 @@ use super::*;
 use crate::guidance::copter::CopterGuidanceConfig;
 use crate::{
     AltitudeHoldCommand, AttitudeCommand, ControlInput, FlightRegime, Guidance, LandCommand,
-    Setpoint, Vec3, WaypointCommand,
+    Setpoint, Vec2, Vec3, WaypointCommand,
 };
 
-/// `validate` rejects an invalid touchdown and a grounded target share outside `(0, 1]`.
+/// `validate` rejects an invalid touchdown, a grounded target share outside `(0, 1]`, and a
+/// landing radius that isn't positive and finite.
 #[test]
 fn config_validation() {
     let good = GroundConfig::default();
@@ -34,6 +35,20 @@ fn config_validation() {
             "grounded_target_share",
             GroundConfig {
                 grounded_target_share: 1.5,
+                ..good
+            },
+        ),
+        (
+            "landing_radius_m",
+            GroundConfig {
+                landing_radius_m: 0.0,
+                ..good
+            },
+        ),
+        (
+            "landing_radius_m",
+            GroundConfig {
+                landing_radius_m: f32::NAN,
                 ..good
             },
         ),
@@ -193,53 +208,189 @@ fn a_waypoint_from_the_ground_idles_or_lifts_off() {
     }
 }
 
+/// Where the ground was last known before a waypoint descent.
+#[derive(Clone, Copy, Debug)]
+enum Known {
+    /// Where guidance was primed: 0 m.
+    Primed,
+    /// A roof at this altitude, landed on by a land.
+    LandedRoof(f32),
+    /// A platform at this altitude, within `airborne_height_m` of the primed ground, idled on
+    /// in attitude flight and then entered landed.
+    EnteredLanded(f32),
+}
+
+/// Flies guidance armed on the ground at 0 m to where `known` says, then over the waypoint.
+fn known_ground(known: Known) -> CopterGuidance {
+    let mut guidance = armed_on_ground();
+    match known {
+        Known::Primed => {}
+        Known::LandedRoof(roof_m) => {
+            guide(&mut guidance, &flying(), &at(roof_m, 0.0));
+            seconds_to_idle(&mut guidance, &land(), &at(roof_m, 0.0), 5.0);
+            check!(guidance.landed() == Some(true));
+        }
+        Known::EnteredLanded(platform_m) => {
+            let idle_throttle = ControlInput::Attitude(AttitudeCommand::default());
+            guide(&mut guidance, &idle_throttle, &at(platform_m, 0.0));
+            guide(
+                &mut guidance,
+                &waypoint_at(platform_m),
+                &at(platform_m, 0.0),
+            );
+            check!(guidance.landed() == Some(true));
+        }
+    }
+    guidance
+}
+
 /// A waypoint descent from the air to within a quarter of the leash of the known ground (where
-/// guidance was primed on the ground, or last read landed) aims half a leash below it, so the
-/// ground stops a still-descending target and it idles. A waypoint past the margin, or over
-/// ground lower than the known one, hovers and never idles, its target no deeper than the aim
-/// (#717).
+/// guidance was primed on the ground, or last read landed) lands on it once within the landing
+/// radius across: the target aims half a leash below the ground, so the ground stops a
+/// still-descending target and it idles. Further out it holds the margin over the ground. A
+/// waypoint past the margin, or over ground lower than the known one, hovers and never idles,
+/// its target no deeper than the aim; one further below the ground flies as given (#717).
 #[test]
 fn a_waypoint_at_the_known_grounds_height_lands_from_the_air() {
-    // (case, ground the vehicle last landed on, waypoint, vehicle held at, idles)
+    // (case, known ground, waypoint altitude, m across, vehicle held at, idles, lowest target)
     let cases = [
-        ("at the primed ground", None, 0.0, 0.0, true),
-        ("within the margin", None, 0.25, 0.0, true),
-        ("past the margin", None, 0.26, 0.26, false),
         (
-            "over ground lower than the known one",
+            "at the primed ground",
+            Known::Primed,
+            0.0,
+            0.0,
+            0.0,
+            true,
             None,
+        ),
+        (
+            "within the margin",
+            Known::Primed,
+            0.25,
+            0.0,
+            0.0,
+            true,
+            None,
+        ),
+        (
+            "within the radius",
+            Known::Primed,
+            0.0,
+            0.9,
+            0.0,
+            true,
+            None,
+        ),
+        (
+            "past the margin",
+            Known::Primed,
+            0.26,
+            0.0,
+            0.26,
+            false,
+            Some(0.26),
+        ),
+        (
+            "past the radius",
+            Known::Primed,
+            0.0,
+            1.1,
+            0.25,
+            false,
+            Some(0.25),
+        ),
+        (
+            "unknown distance",
+            Known::Primed,
+            0.0,
+            f32::NAN,
+            0.25,
+            false,
+            Some(0.25),
+        ),
+        (
+            "over lower ground",
+            Known::Primed,
+            0.0,
             0.0,
             -0.5,
             false,
+            Some(-0.5),
         ),
-        ("on a roof it landed on", Some(20.0), 20.0, 20.0, true),
+        (
+            "further below the ground",
+            Known::Primed,
+            -3.0,
+            0.0,
+            -3.0,
+            false,
+            Some(-3.0),
+        ),
+        (
+            "on a roof it landed on",
+            Known::LandedRoof(20.0),
+            20.0,
+            0.0,
+            20.0,
+            true,
+            None,
+        ),
+        (
+            "on a platform it entered landed on",
+            Known::EnteredLanded(0.8),
+            0.8,
+            0.0,
+            0.8,
+            true,
+            None,
+        ),
     ];
-    for (case, roof_m, waypoint_m, held_m, idles) in cases {
-        let mut guidance = armed_on_ground();
-        if let Some(roof_m) = roof_m {
-            guide(&mut guidance, &flying(), &at(roof_m, 0.0));
-            seconds_to_idle(&mut guidance, &land(), &at(roof_m, 0.0), 5.0);
-            check!(guidance.landed() == Some(true), "{case}");
-            // Lifted off and flown on.
-            guide(&mut guidance, &flying(), &at(roof_m + 3.0, 0.0));
-        }
-        // Arriving from 3 m over the waypoint.
+    for (case, known, waypoint_m, across_m, held_m, idles, lowest_m) in cases {
+        let mut guidance = known_ground(known);
+        // Lifted off and flown 3 m over the waypoint.
         guide(&mut guidance, &flying(), &at(held_m + 3.0, 0.0));
-        let input = waypoint_at(waypoint_m);
+        let input = ControlInput::Waypoint(WaypointCommand {
+            position_m: Vec2::new(across_m, 0.0),
+            altitude_m: waypoint_m,
+            ..Default::default()
+        });
         for _ in 0..(3.0 / DT) as usize {
             guide(&mut guidance, &input, &at(held_m + 3.0, -1.0));
         }
         let idle_s = seconds_to_idle(&mut guidance, &input, &at(held_m, 0.0), 10.0);
         check!(idle_s.is_some() == idles, "{case}: {idle_s:?}");
-        if !idles {
-            // Past the margin the target stops at the waypoint; within it, at the aim.
-            let floor_m = if waypoint_m > 0.25 { waypoint_m } else { -0.5 };
+        if let Some(lowest_m) = lowest_m {
             let target_m = guidance.altitude_target_m.unwrap_or(f32::NAN);
-            check!(target_m >= floor_m - 1e-4, "{case}: {target_m}");
+            check!(target_m >= lowest_m - 1e-4, "{case}: {target_m}");
         }
     }
     // A NaN waypoint passes through unaimed.
-    check!(armed_on_ground().aimed_waypoint_m(f32::NAN).is_nan());
+    let aim = armed_on_ground().aim_waypoint(f32::NAN, 0.0);
+    check!(aim.altitude_m.is_nan());
+}
+
+/// Landing on a waypoint at the ground's height, the target descends no faster than the land
+/// speed; crossing to it, or flying to any other waypoint (above or below the ground's
+/// height), at the descent limit (#717).
+#[test]
+fn a_waypoint_landing_descends_at_the_land_speed() {
+    let config = CopterGuidanceConfig::default();
+    // (case, waypoint altitude, m across, fastest descent)
+    let cases = [
+        ("landing", 0.0, 0.0, config.land_speed_mps),
+        ("crossing", 0.0, 5.0, config.max_descent_mps),
+        ("past the margin", 0.26, 0.0, config.max_descent_mps),
+        (
+            "below the ground's height",
+            -0.26,
+            0.0,
+            config.max_descent_mps,
+        ),
+    ];
+    for (case, waypoint_m, across_m, max_mps) in cases {
+        let aim = armed_on_ground().aim_waypoint(waypoint_m, across_m);
+        check!(aim.max_descent_mps == max_mps, "{case}");
+    }
 }
 
 /// The ground reading carries among altitude-hold, waypoint, and land flight, as the altitude
