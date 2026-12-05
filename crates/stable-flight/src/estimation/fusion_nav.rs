@@ -25,9 +25,11 @@ pub const DEFAULT_BARO_NOISE_M: f32 = 3.5;
 pub const DEFAULT_HEADING_NOISE_RAD: f32 = 0.3;
 
 /// Default tilt accuracy, in rad, for the filter's validity (fusion-nav's `Accuracy::tilt`):
-/// 5°. Without GNSS, fusion-nav's position hold keeps the tilt σ of a copter at rest at 3.2°,
-/// over fusion-nav's own 3°, which would call the tilt invalid 10 s after the start (#92).
-/// Higher: tilt health survives a less certain estimate.
+/// 5°. Without GNSS the tilt σ of a copter at rest after a static start peaks at 4.2° 11 s after
+/// alignment and settles at 3.2°, held there by fusion-nav's position hold, so fusion-nav's own
+/// 3° would call the tilt invalid 5 s after alignment for good. After a start that moved it peaks
+/// at 5.0°, so the tilt can go untrusted for a moment (#92). Higher: tilt health survives a less
+/// certain estimate.
 pub const DEFAULT_TILT_ACCURACY_RAD: f32 = 5.0 * core::f32::consts::PI / 180.0;
 
 /// How [`FusionNav`] runs the filter, and how far it trusts each sensor.
