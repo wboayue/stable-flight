@@ -155,9 +155,10 @@ impl<T: RealFlightBridge> RealFlightConfiguration<T> {
 /// sea level; world velocity NED; the quaternion in `(w, y, x, -z)` order relative to NED → FRD;
 /// azimuth and yaw rate counterclockwise-positive (nose left); roll, inclination, and roll and
 /// pitch rates in the contract's sense; angles in degrees. World acceleration is unreliable, so it
-/// is derived from the FRD body specific force, and is 0 while the aircraft touches the ground,
-/// where that force is wrong too (#79): a landing's jolt doesn't show. This type converts all of these to the
-/// `VehicleState` frame contract (north/east/up, radians) at the boundary.
+/// is derived from the FRD body specific force. That force is wrong too while the aircraft touches
+/// the ground (#79), so there the vertical acceleration is the change in climb rate since the last
+/// tick, which holds a landing's jolt, and the horizontal is 0. This type converts all of these to
+/// the `VehicleState` frame contract (north/east/up, radians) at the boundary.
 ///
 /// # Body rotation
 ///
@@ -199,6 +200,10 @@ where
     bridge: Option<T>,
     /// The last state RealFlight reported.
     state: VehicleState,
+    /// The aircraft touched the ground in that report.
+    on_ground: bool,
+    /// Climb rate in the state last returned, in m/s.
+    last_climb_mps: f32,
     /// Configuration mapping actuator commands to simulator channels.
     mapping: ActuatorMapping,
     /// The vehicle's body frame expressed in RealFlight's.
@@ -257,7 +262,8 @@ where
     ///
     /// Does not contact the simulator, except on the priming call (`dt == Duration::ZERO`),
     /// which makes one exchange with neutral inputs (see [Timing](RealFlightVehicle#timing)).
-    /// Otherwise `dt` is ignored: the simulator reports its own truth state.
+    /// Otherwise `dt` only turns the change in climb rate into an acceleration on the ground (see
+    /// [Frames](RealFlightVehicle#frames)): the simulator reports its own truth state.
     fn state(&mut self, dt: Duration) -> VehicleState {
         self.health.advance(dt.as_secs_f32());
         if dt.is_zero() {
@@ -265,7 +271,17 @@ where
             self.exchange(&ControlInputs::default());
         }
 
-        self.state.clone()
+        let mut state = self.state.clone();
+        let climb_mps = state.velocity_mps.z;
+        if self.on_ground && !dt.is_zero() {
+            // Over the tick's own `dt`, so an estimator integrating it gets the whole jolt of a
+            // landing. Without the jolt its climb rate stays at the sink for seconds, and the
+            // altitude loop holds near-hover thrust on the ground (#79). Horizontally the contact
+            // jitters, which an accelerometer reads as up to 10° of tilt.
+            state.acceleration_mps2.z = (climb_mps - self.last_climb_mps) / dt.as_secs_f32();
+        }
+        self.last_climb_mps = climb_mps;
+        state
     }
 }
 
@@ -351,6 +367,8 @@ where
         Ok(RealFlightVehicle {
             bridge: Some(configuration.bridge),
             state: unread_state(),
+            on_ground: false,
+            last_climb_mps: 0.0,
             mapping: configuration.mapping,
             body_rotation: configuration.body_rotation,
             reconnect: None,
@@ -431,6 +449,7 @@ where
             Ok(state) => {
                 self.stale = false;
                 self.state = vehicle_state(&state, &self.body_rotation);
+                self.on_ground = state.is_touching_ground;
                 self.true_wind
                     .set_from_realflight(state.wind_mps.x, state.wind_mps.y);
             }
@@ -529,7 +548,8 @@ pub fn vehicle_state(state: &SimulatorState, body_rotation: &UnitQuaternion<f32>
     let f = state.acceleration_body_mps2;
     let acceleration = if state.is_touching_ground {
         // The body specific force is wrong while the ground holds the aircraft: sitting still it
-        // reads 2.3 to 8.9 m/s² on the models captured, not 1 g, and tips up to 13° (#79).
+        // reads 2.3 to 8.9 m/s² on the models captured, not 1 g, and tips up to 13° (#79). One
+        // report can't show a landing's jolt; `RealFlightVehicle::state` adds it.
         Vec3::zeros()
     } else {
         attitude * Vec3::new(f.x, f.y, f.z) + Vec3::new(0.0, 0.0, GRAVITY)
