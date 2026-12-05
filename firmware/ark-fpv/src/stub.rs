@@ -1,14 +1,15 @@
 //! Placeholder pipeline components until real sensors, ESCs, and a transmitter are wired in.
 //! They let the full `FlightLoop` run on target so its timing and flash cost are real:
-//! the command, estimate, and motor commands pass through [`black_box`], so the optimizer can't
+//! the command, sensor readings, and motor commands pass through [`black_box`], so the optimizer can't
 //! fold the pipeline (or the guidance paths a constant command never takes) away. The core
 //! `testing` doubles aren't reused: that feature is dev-only and carries formatting code.
 
 use core::hint::black_box;
 use core::time::Duration;
 
+use stable_flight::estimation::{BaroSample, ImuSample, MagSample, SensorFrame, Sensors};
 use stable_flight::{
-    Actuator, ActuatorCommand, Command, Commander, ControlInput, StateSource, VehicleState,
+    Actuator, ActuatorCommand, Command, Commander, ControlInput, GRAVITY, Vec3, VehicleState,
 };
 
 /// Whether [`HoldCommander`] arms: only with the `bench-armed` feature.
@@ -26,13 +27,23 @@ impl Commander for HoldCommander {
     }
 }
 
-/// Reports the vehicle level and at rest at the origin. Replaced by the IMU/baro/mag fusion
-/// estimator ported from ark-fpv-discovery.
-pub struct HoldState;
+/// Reads every sensor level, at rest, and pointing north, so the board estimator aligns and
+/// runs its whole update each tick. TODO(#133): replace with the board's IMU, barometer, and
+/// magnetometer drivers.
+pub struct HeldSensors;
 
-impl StateSource for HoldState {
-    fn state(&mut self, _dt: Duration) -> VehicleState {
-        black_box(VehicleState::default())
+impl Sensors for HeldSensors {
+    fn sample(&mut self, _dt: Duration) -> SensorFrame {
+        black_box(SensorFrame {
+            imu: Some(ImuSample {
+                gyro_radps: Vec3::zeros(),
+                specific_force_mps2: Vec3::new(0.0, 0.0, -GRAVITY),
+            }),
+            baro: Some(BaroSample { altitude_m: 0.0 }),
+            mag: Some(MagSample {
+                field_ut: Vec3::new(20.0, 0.0, 45.0),
+            }),
+        })
     }
 }
 

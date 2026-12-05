@@ -61,7 +61,7 @@ README owns its usage.
 ```bash
 just build | just test | just lint            # build; cargo test --workspace --all-features; clippy + rustdoc, -D warnings
 cargo fmt --all
-just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata), link (plain, testing), sim; then fw-build
+just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), sim; then fw-build
 just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash
 just cover                                    # tarpaulin → tarpaulin-report.html (.tarpaulin.toml)
 just bridge                                   # native link ⇄ MAVLink for QGC (--link-bind/--link-peer/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle)

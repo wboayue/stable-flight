@@ -12,11 +12,13 @@ in `src/stub.rs`:
 | Component | Stub | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/stable-flight/milestone/3)) |
 |---|---|---|
 | Commander | `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input |
-| State source | `HoldState`: level, at rest | IMU/baro/mag fusion from ark-fpv-discovery |
+| State source | `Fused<HeldSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on readings held level, at rest | the board's IMU, barometer, and magnetometer ([#133](https://github.com/wboayue/stable-flight/issues/133)) |
 | Actuator | `NullActuator`: discards motor commands | ESC output (PWM/DShot) |
 | Telemetry | `()` | USB telemetry |
 
-No sensors are read and no motors are driven.
+No sensors are read and no motors are driven. The estimator is the one the board will fly on,
+so its flash and timing are real: it adds 62.9 KB of flash (46.6 KB to 109.5 KB) and 6 KB of
+RAM, and fusion-nav measures its worst IMU step on this board at 280 µs, against the 4 ms tick.
 
 ## Build
 

@@ -25,7 +25,8 @@ bench = false
 bench-armed = []
 
 [dependencies]
-stable-flight = { path = "../../crates/stable-flight" }
+# `fusion-nav`: the board estimator (#133 feeds it the board's sensors).
+stable-flight = { path = "../../crates/stable-flight", features = ["fusion-nav"] }
 
 cortex-m = "0.7"
 cortex-m-rt = "0.7"
