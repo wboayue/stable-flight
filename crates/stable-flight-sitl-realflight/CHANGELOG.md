@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RealFlightVehicle` and `vehicle_state` no longer take the acceleration from RealFlight's body
   force while the aircraft touches the ground (#79): at rest it gave a false downward acceleration
   of up to 7.6 m/s². `vehicle_state` reports none there; `RealFlightVehicle` reports the change in
-  climb rate, so a landing's jolt shows.
+  climb rate, there and on the first tick off the ground, so a landing's jolt or a bounce shows.
 
 ## [0.3.0] - 2026-11-12
 

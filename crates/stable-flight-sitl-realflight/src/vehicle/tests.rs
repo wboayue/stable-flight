@@ -489,39 +489,72 @@ fn on_the_ground_the_acceleration_is_zero_whatever_the_force_reads() {
     }
 }
 
-/// A touchdown at 0.7 m/s: the vertical acceleration over the contact tick adds up to the whole
-/// stop, and is 0 again at rest, on a repeated report, and for the slide, which stays out of it.
-#[test]
-fn a_landing_jolt_shows_in_the_vertical_acceleration() {
-    const DT: Duration = Duration::from_millis(4);
-    let report = |climb_mps: f32, north_mps: f32, is_touching_ground| SimulatorState {
+/// A report of a level aircraft at 1 g, climbing and moving north.
+fn level_report(climb_mps: f32, north_mps: f32, is_touching_ground: bool) -> SimulatorState {
+    SimulatorState {
         orientation: realflight_orientation(&UnitQuaternion::identity()),
         velocity_world_mps: [north_mps, 0.0, -climb_mps].into(),
         acceleration_body_mps2: [0.0, 0.0, -GRAVITY].into(),
         is_touching_ground,
         ..Default::default()
-    };
-    let mut vehicle = RealFlightVehicle::new(RealFlightConfiguration {
-        bridge: MockRealFlightBridge::new(false),
-        mapping: ActuatorMapping::default(),
-        body_rotation: UnitQuaternion::identity(),
-    });
-    // (what, report, change in climb rate the acceleration holds in m/s)
-    for (what, report, change_mps) in [
-        ("sinking", report(-0.7, 0.9, false), 0.0),
-        ("contact", report(-0.2, 0.1, true), 0.5),
-        ("stopped", report(0.0, -0.1, true), 0.2),
-        ("repeated", report(0.0, -0.1, true), 0.0),
-        ("lifting off", report(0.3, 0.0, false), 0.0),
+    }
+}
+
+/// At the ground the vertical acceleration over each tick adds up to the change in climb rate,
+/// whatever the tick's length, and the slide stays out of it; in the air it is the reported force's.
+#[test]
+fn a_jolt_from_the_ground_shows_in_the_vertical_acceleration() {
+    let mut vehicle = RealFlightVehicle::new(configuration_for(level_report(-0.7, 0.9, false)));
+    vehicle.state(Duration::ZERO);
+    // (what, tick in ms, report or a failed exchange, change in climb rate the acceleration holds
+    // in m/s)
+    for (what, tick_ms, report, change_mps) in [
+        ("sinking", 4, Some(level_report(-0.7, 0.9, false)), 0.0),
+        ("contact", 4, Some(level_report(-0.2, 0.1, true)), 0.5),
+        (
+            "stopped, a longer tick",
+            10,
+            Some(level_report(0.0, -0.1, true)),
+            0.2,
+        ),
+        ("repeated", 4, Some(level_report(0.0, -0.1, true)), 0.0),
+        ("failed exchange", 4, None, 0.0),
+        ("bounced off", 4, Some(level_report(0.3, 0.0, false)), 0.3),
+        ("in the air", 4, Some(level_report(0.5, 0.0, false)), 0.0),
     ] {
-        vehicle.bridge.as_mut().expect("a bridge").state = report;
+        let bridge = vehicle.bridge.as_mut().expect("a bridge");
+        bridge.should_fail = report.is_none();
+        if let Some(report) = report {
+            bridge.state = report;
+        }
         vehicle.actuate(&ActuatorCommand::default());
-        let acceleration = vehicle.state(DT).acceleration_mps2;
-        let expected = Vec3::new(0.0, 0.0, change_mps / DT.as_secs_f32());
+        let dt = Duration::from_millis(tick_ms);
+        let acceleration = vehicle.state(dt).acceleration_mps2;
+        let expected = Vec3::new(0.0, 0.0, change_mps / dt.as_secs_f32());
         check!(
             (acceleration - expected).norm() < 1e-2,
             "{what}: {acceleration:?}"
         );
+    }
+}
+
+/// Priming has no tick to take a change over, and the first tick takes it from the primed state.
+#[test]
+fn priming_on_the_ground_shows_no_jolt() {
+    let mut vehicle = RealFlightVehicle::new(configuration_for(level_report(-0.3, 0.0, true)));
+    check!(vehicle.state(Duration::ZERO).acceleration_mps2 == Vec3::zeros());
+    vehicle.actuate(&ActuatorCommand::default());
+    check!(vehicle.state(Duration::from_millis(4)).acceleration_mps2 == Vec3::zeros());
+}
+
+/// A configuration whose bridge answers every exchange with `report`.
+fn configuration_for(report: SimulatorState) -> RealFlightConfiguration<MockRealFlightBridge> {
+    let mut bridge = MockRealFlightBridge::new(false);
+    bridge.state = report;
+    RealFlightConfiguration {
+        bridge,
+        mapping: ActuatorMapping::default(),
+        body_rotation: UnitQuaternion::identity(),
     }
 }
 
