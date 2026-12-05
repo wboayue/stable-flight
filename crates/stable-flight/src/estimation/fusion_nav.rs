@@ -67,7 +67,9 @@ pub struct FusionNavConfig {
     pub declination_rad: f32,
     /// How long, in s, the body rates and acceleration hold the last IMU reading while the IMU
     /// reports nothing. Past it they read NaN (which the rate loop gives no moment), and nothing
-    /// is healthy. Must be positive and finite. Defaults to [`DEFAULT_IMU_TIMEOUT_S`].
+    /// is healthy. Must be positive and at most the filter's
+    /// [`max_predict_dt`](Config::max_predict_dt) (0.1 s by default), the longest gap it turns
+    /// through. Defaults to [`DEFAULT_IMU_TIMEOUT_S`].
     pub imu_timeout_s: f32,
     /// How long, in s, the height stays healthy without a barometer reading the filter
     /// accepted. Must be positive and finite. Defaults to [`DEFAULT_AIDING_TIMEOUT_S`].
@@ -114,6 +116,13 @@ impl FusionNavConfig {
             "finite",
         )?;
         check_positive("imu_timeout_s", self.imu_timeout_s)?;
+        // A longer gap than the filter integrates in one step is coasted without its turn; past
+        // the timeout the filter starts over instead, so the turn is never lost unseen.
+        check(
+            "imu_timeout_s",
+            self.imu_timeout_s <= self.filter.max_predict_dt.as_secs(),
+            "at most filter.max_predict_dt",
+        )?;
         check_positive("baro_timeout_s", self.baro_timeout_s)
     }
 }
@@ -277,18 +286,18 @@ impl FusionNav {
     /// reading). Should the reading be refused, it aligns from a new window instead.
     fn restart(&mut self, imu: NavImuSample) {
         match self.filter.initialize_coarse(imu) {
-            Ok(_) => {
-                if self.filter.baro_reference().is_none() {
-                    self.reference_the_barometer();
-                }
-            }
+            // The start zeroes the position but keeps the reference the flight began with, so
+            // the altitude would read the height of that start: name it again from the latest
+            // barometer reading.
+            Ok(_) => self.reference_the_barometer(),
             Err(_) => self.window = Some(StaticWindow::new()),
         }
     }
 
-    /// Names the barometer's reading at the origin from its latest one, for a start that left
-    /// none. A window that moved sets no reference, and without GNSS the filter never reads one
-    /// from its position, so the barometer would go unfused all flight.
+    /// Names the barometer's reading at the origin from its latest one. A window that moved
+    /// sets no reference, and without GNSS the filter never reads one from its position, so the
+    /// barometer would go unfused all flight; a restart keeps the old one, against a position it
+    /// zeroed.
     fn reference_the_barometer(&mut self) {
         let Some(altitude_m) = self.baro_m else {
             return;
