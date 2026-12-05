@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// `validate` rejects an invalid touchdown, a grounded target share outside `(0, 1]`, and a
-/// landing radius that isn't positive and finite.
+/// landing radius or most horizontal speed that isn't positive and finite.
 #[test]
 fn config_validation() {
     let good = GroundConfig::default();
@@ -49,6 +49,20 @@ fn config_validation() {
             "landing_radius_m",
             GroundConfig {
                 landing_radius_m: f32::NAN,
+                ..good
+            },
+        ),
+        (
+            "max_horizontal_mps",
+            GroundConfig {
+                max_horizontal_mps: 0.0,
+                ..good
+            },
+        ),
+        (
+            "max_horizontal_mps",
+            GroundConfig {
+                max_horizontal_mps: f32::INFINITY,
                 ..good
             },
         ),
@@ -146,6 +160,36 @@ fn a_descent_the_ground_stops_lands_it() {
         check!(setpoint.idle() && setpoint.thrust() == 0.0, "{case}");
         check!(guidance.landed() == Some(true), "{case}");
         check!(guidance.altitude == AltitudeController::default(), "{case}");
+    }
+}
+
+/// A vehicle not following a descending target, but crossing at
+/// [`max_horizontal_mps`](GroundConfig::max_horizontal_mps) (1.5 m/s) or faster, is flying,
+/// not held up by the ground: at full tilt on a fast leg down to a low waypoint, it sinks
+/// slower than `stopped_mps` with its target well below. Slower, or with the speed across
+/// unknown (an estimator without GPS), it lands as before (#720).
+#[test]
+fn a_vehicle_crossing_fast_never_lands() {
+    // (speed north m/s, idles)
+    let rows = [
+        (0.0, true),
+        (1.4, true),
+        (f32::NAN, true),
+        (1.5, false),
+        (12.5, false),
+    ];
+    for (north_mps, idles) in rows {
+        let mut guidance = armed_on_ground();
+        let input = waypoint_at(-5.0);
+        let state = VehicleState {
+            velocity_mps: Vec3::new(north_mps, 0.0, 0.0),
+            ..at(0.66, 0.0)
+        };
+        // Flying low: not landed on entry.
+        guide(&mut guidance, &flying(), &state);
+        let idle_s = seconds_to_idle(&mut guidance, &input, &state, 5.0);
+        check!(idle_s.is_some() == idles, "{north_mps} m/s: {idle_s:?}");
+        check!(guidance.landed() == Some(idles), "{north_mps} m/s");
     }
 }
 
