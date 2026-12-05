@@ -76,6 +76,32 @@ pub struct MagSample {
     pub field_ut: Vec3,
 }
 
+/// Most body rate, in rad/s, and specific force, in m/s², a reading may hold and be used: far
+/// past any sensor's range (a 2000°/s gyro reads 35 rad/s, a 32 g accelerometer 314 m/s²), and
+/// small enough that nothing computed from it overflows.
+const MAX_IMU_READING: f32 = 1e4;
+
+impl ImuSample {
+    /// Whether every component is finite and physically possible. NaN fails the comparison.
+    pub(crate) fn is_usable(&self) -> bool {
+        self.gyro_radps
+            .iter()
+            .chain(&self.specific_force_mps2)
+            .all(|reading| reading.abs() <= MAX_IMU_READING)
+    }
+}
+
+/// Furthest from the datum, in m, a barometer reading may be and be used: above any altitude a
+/// barometer works at, and small enough that nothing computed from it overflows.
+const MAX_BARO_ALTITUDE_M: f32 = 1e5;
+
+impl BaroSample {
+    /// Whether the altitude is finite and physically possible. NaN fails the comparison.
+    pub(crate) fn is_usable(&self) -> bool {
+        self.altitude_m.abs() <= MAX_BARO_ALTITUDE_M
+    }
+}
+
 /// Reads the sensors: a board's drivers, or readings synthesized from a simulator's true state.
 ///
 /// # Examples
