@@ -39,7 +39,7 @@ pub struct GroundTracker {
 /// What a [`GroundTracker::update`] changed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GroundChanges {
-    /// Home was latched (set or moved).
+    /// Home's altitude or horizontal position was latched (set or moved).
     pub home: bool,
     /// The landed state differs from the previous update's.
     pub landed: bool,
@@ -69,8 +69,8 @@ impl GroundTracker {
         let home = self.home.update(armed, position_m);
         let height_m = self
             .home
-            .home_m()
-            .map_or(f32::NAN, |home_m| position_m.z - home_m.z);
+            .home_altitude_m()
+            .map_or(f32::NAN, |home_altitude_m| position_m.z - home_altitude_m);
         let landed_state = self.land_detector.update(armed, mode, landed, height_m);
         let changed = landed_state != self.landed_state;
         self.landed_state = landed_state;
@@ -80,9 +80,15 @@ impl GroundTracker {
         }
     }
 
-    /// Home as local north/east/up, once a finite position has been seen.
+    /// Home as local north/east/up, once known ([`HomeTracker::home_m`]).
     pub fn home_m(&self) -> Option<Vec3> {
         self.home.home_m()
+    }
+
+    /// Home's altitude (local up), once known, horizontal position or not
+    /// ([`HomeTracker::home_altitude_m`]).
+    pub fn home_altitude_m(&self) -> Option<f32> {
+        self.home.home_altitude_m()
     }
 
     /// The latest landed state.

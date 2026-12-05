@@ -18,6 +18,7 @@ Each builder returns a payload (`*_DATA`) for the caller to wrap; vehicle identi
 
 - `attitude`, `local_position_ned`: `ATTITUDE` (Euler angles, yaw wrapped to [-π, π]) and `LOCAL_POSITION_NED` (the core's north/east/up as NED).
 - `global_position_int`, `home_position`: `GLOBAL_POSITION_INT` (relative altitude from home; `None` for a non-finite position) and `HOME_POSITION`, projected through a `FlatEarth` around a `GeodeticOrigin` (`DEFAULT_ORIGIN`, or your own; `FlatEarth::new` rejects an out-of-range one with `InvalidOrigin`).
+- `altitude`: `ALTITUDE`, above the local origin, home, and sea level, with no horizontal position needed. Once QGC has seen one it ignores the altitudes in `GLOBAL_POSITION_INT`, so keep sending it.
 - `vfr_hud(state, thrust)`: `VFR_HUD`, throttle from the normalized commanded thrust, airspeed from the state (ground speed without air data).
 - `extended_sys_state(landed_state, vtol_state)`: `EXTENDED_SYS_STATE`; `vtol_state(FlightMode)` maps a VTOL's flown mode to its `MAV_VTOL_STATE` (as PX4 does).
 - `saturation(flags, time_boot_ms)`: one `NAMED_VALUE_INT` (0/1) per core `Saturation` flag (`SAT_TILT`, `SAT_THR`, `SAT_ROLL`/`PITCH`/`YAW`, `SAT_MIXTHR`, `SAT_MIXMOM`; `SATURATION_FLAGS` of them), so QGC's MAVLink Inspector charts each flag on its own.
@@ -34,7 +35,7 @@ let data = heartbeat(MavType::MAV_TYPE_QUADROTOR, true, ControlMode::Attitude);
 
 Telemetry-only estimates, stateful but with no clock or I/O, so every caller derives them the same way:
 
-- `HomeTracker`: home is the position at the latest arming, or before the first arm, the first finite one.
+- `HomeTracker`: home is the position at the latest arming, or before the first arm, the first finite one. Its altitude and horizontal position latch apart, so an estimator that knows only the altitude still has a home altitude (`home_altitude_m`).
 - `LandDetector`: the landed state from the arm state and the flight controller's ground reading (`TelemetryRecord::landed`, at any height, so an armed landing above home reads on the ground), or without one the height above home (in the air above 0.5 m, landed again below 0.2 m); on the ground while disarmed, and landing while in the air in the flight controller's land mode.
 - `GroundTracker`: both, feeding the detector the height above the tracked home, and reporting when either changes so `HOME_POSITION` and `EXTENDED_SYS_STATE` can go out at once.
 

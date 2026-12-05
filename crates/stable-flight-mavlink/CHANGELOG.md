@@ -7,8 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `altitude`: `ALTITUDE`, which carries the altitude of a vehicle with no horizontal position
+  (#715).
+- `HomeTracker::home_altitude_m` and `GroundTracker::home_altitude_m` (#715).
+
 ### Changed
 
+- **Breaking (behavior):** `HomeTracker` and `GroundTracker` latch home's altitude and horizontal
+  position apart (#715): the landed state needs only an altitude, and a horizontal position found
+  in flight sets home at the arming's altitude instead of the current one.
 - **Breaking:** `LandDetector::update` and `GroundTracker::update` take the flight
   controller's ground reading (`landed: Option<bool>`, #395). With one, it decides the landed
   state at any height, so an armed landing above home (a rooftop) reads on the ground; without
