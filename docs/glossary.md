@@ -137,6 +137,13 @@ Code comments and docs link here instead of redefining a term.
 - **Complementary filter:** joins a fast sensor that drifts with a slow one that doesn't: the
   estimate follows the fast one and is pulled gently to the slow one (a gyro to the
   accelerometer's down, `ComplementaryFilter`).
+- **Kalman filter:** an estimator that carries how uncertain each part of its estimate is (its
+  covariance) and weighs each reading by how much it trusts it against the estimate. An
+  error-state Kalman filter (ESKF) tracks the small error of a running estimate rather than the
+  estimate itself (fusion-nav's, `FusionNav`).
+- **Alignment:** an estimator's start: from readings taken at rest it finds which way is down,
+  the gyro bias, and the heading, before its estimate is trusted (`FusionNav`, 2 s). A start
+  in motion is coarse, trusted only once the estimate converges.
 - **Gyro bias:** the rate a gyro reads at rest. Left in, it turns the attitude estimate away
   steadily; an estimator learns it from the corrections it keeps making the same way.
 - **Synthesized sensors:** readings computed from a simulator's true state, with noise and bias

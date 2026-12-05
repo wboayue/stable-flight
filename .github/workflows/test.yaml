@@ -140,6 +140,7 @@ jobs:
         cargo build -p stable-flight --features testing --locked --target thumbv7em-none-eabihf
         cargo build -p stable-flight --features serde --locked --target thumbv7em-none-eabihf
         cargo build -p stable-flight --features param-metadata --locked --target thumbv7em-none-eabihf
+        cargo build -p stable-flight --features fusion-nav --locked --target thumbv7em-none-eabihf
         cargo build -p stable-flight-link --locked --target thumbv7em-none-eabihf
         cargo build -p stable-flight-link --features testing --locked --target thumbv7em-none-eabihf
         cargo build -p stable-flight-sim --locked --target thumbv7em-none-eabihf
@@ -152,9 +153,9 @@ jobs:
       env:
         # The STM32H743 has 2 MB of flash and the linker fails past it; this budget catches
         # unexpected growth (formatting, dynamic math, a stray dependency) long before that.
-        # 64 KiB is about 2x the 30,192 B release build; a PR that grows the firmware on purpose
-        # raises it with the measured size (`just fw-size`).
-        FLASH_BUDGET_BYTES: 65536
+        # 224 KiB is about 2x the 110,212 B release build with the board estimator (fusion-nav);
+        # a PR that grows the firmware on purpose raises it with the measured size (`just fw-size`).
+        FLASH_BUDGET_BYTES: 229376
       run: |
         set -euo pipefail
         cargo fmt --check

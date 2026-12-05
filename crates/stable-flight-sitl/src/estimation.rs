@@ -4,6 +4,9 @@
 //! estimator health with [`EstimationColumns`], which adds them to a recorder's columns
 //! ([`crate::recorder`]). A [`TelemetryRecord`] holds only the state flown on.
 //!
+//! [`EstimatorChoice`] is either core estimator, so one pipeline type runs the one a command
+//! line picks.
+//!
 //! # Examples
 //!
 //! ```
@@ -31,7 +34,9 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use stable_flight::estimation::{Estimator, EstimatorHealth};
+use stable_flight::estimation::complementary::ComplementaryFilter;
+use stable_flight::estimation::fusion_nav::FusionNav;
+use stable_flight::estimation::{Estimator, EstimatorHealth, SensorFrame};
 use stable_flight::{
     Actuator, ActuatorCommand, Sensed, StateSource, TelemetryRecord, Vec3, VehicleState,
     euler_angles,
@@ -88,6 +93,43 @@ impl<V: StateSource, E: Estimator> StateSource for RecordedSensed<V, E> {
 impl<V: Actuator, E> Actuator for RecordedSensed<V, E> {
     fn actuate(&mut self, actuator_command: &ActuatorCommand) {
         self.sensed.actuate(actuator_command);
+    }
+}
+
+/// The reference filter or the board's, picked at run time.
+///
+/// # Examples
+///
+/// ```
+/// use std::time::Duration;
+/// use stable_flight::estimation::{Estimator, SensorFrame};
+/// use stable_flight_sitl::estimation::EstimatorChoice;
+///
+/// let mut estimator = EstimatorChoice::FusionNav(Default::default());
+/// estimator.estimate(Duration::ZERO, &SensorFrame::default());
+/// assert!(!estimator.health().tilt); // aligning
+/// ```
+#[derive(Debug, Clone)]
+pub enum EstimatorChoice {
+    /// [`ComplementaryFilter`], the reference.
+    Complementary(ComplementaryFilter),
+    /// [`FusionNav`], the board's; boxed, since its filter is 6 KB.
+    FusionNav(Box<FusionNav>),
+}
+
+impl Estimator for EstimatorChoice {
+    fn estimate(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
+        match self {
+            EstimatorChoice::Complementary(filter) => filter.estimate(dt, frame),
+            EstimatorChoice::FusionNav(filter) => filter.estimate(dt, frame),
+        }
+    }
+
+    fn health(&self) -> EstimatorHealth {
+        match self {
+            EstimatorChoice::Complementary(filter) => filter.health(),
+            EstimatorChoice::FusionNav(filter) => filter.health(),
+        }
     }
 }
 

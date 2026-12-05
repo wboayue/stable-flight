@@ -20,8 +20,12 @@
 
 pub mod complementary;
 mod fused;
+#[cfg(feature = "fusion-nav")]
+pub mod fusion_nav;
 mod sensors;
 pub mod synthetic;
+#[cfg(test)]
+mod test_support;
 pub mod wind;
 
 pub use fused::{Estimator, EstimatorHealth, Fused};

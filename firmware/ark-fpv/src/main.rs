@@ -29,6 +29,8 @@ use stm32h7xx_hal::{
 
 use rtic_monotonics::systick::prelude::*;
 
+use stable_flight::estimation::Fused;
+use stable_flight::estimation::fusion_nav::FusionNav;
 use stable_flight::{
     ComposedVehicle, FlightLoop,
     guidance::copter::{CopterGuidance, CopterGuidanceConfig},
@@ -36,7 +38,7 @@ use stable_flight::{
     stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig},
 };
 
-use stub::{HoldCommander, HoldState, NullActuator};
+use stub::{HeldSensors, HoldCommander, NullActuator};
 
 systick_monotonic!(Mono, 1_000);
 
@@ -56,7 +58,7 @@ static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 
 type Flight = FlightLoop<
     HoldCommander,
-    ComposedVehicle<HoldState, NullActuator>,
+    ComposedVehicle<Fused<HeldSensors, FusionNav>, NullActuator>,
     CopterGuidance,
     CopterStabilizer,
     TableMixer<4>,
@@ -118,7 +120,7 @@ mod app {
 
         let mut flight = FlightLoop::new(
             HoldCommander,
-            ComposedVehicle::new(HoldState, NullActuator),
+            ComposedVehicle::new(Fused::new(HeldSensors, FusionNav::default()), NullActuator),
             CopterGuidance::new(CopterGuidanceConfig::default()),
             CopterStabilizer::new(CopterStabilizerConfig::default()),
             TableMixer::quad_x(),

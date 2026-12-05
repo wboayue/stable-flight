@@ -550,6 +550,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fusion-nav"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef42bde0515097beebc9723356c421d0603cc9ddde8759bf4406d969d4974919"
+dependencies = [
+ "nalgebra",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1464,6 +1473,7 @@ version = "0.3.0"
 dependencies = [
  "approx",
  "assert2",
+ "fusion-nav",
  "libm",
  "log",
  "nalgebra",

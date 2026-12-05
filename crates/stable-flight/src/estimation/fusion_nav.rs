@@ -1,0 +1,511 @@
+//! The board estimator: [`FusionNav`], an [`Estimator`] over
+//! [fusion-nav](https://docs.rs/fusion-nav)'s error-state Kalman filter.
+
+use core::time::Duration;
+
+use ::fusion_nav::prelude::{
+    Acceleration, Altitude, AltitudeNoise, AngularRate, Config, Eskf, HeadingNoise,
+    ImuSample as NavImuSample, MagField, Radians, Seconds, StaticSample, StaticWindow, Status,
+    Timestamp, Validity,
+};
+use nalgebra::{Quaternion, UnitQuaternion};
+
+use super::complementary::{DEFAULT_AIDING_TIMEOUT_S, DEFAULT_IMU_TIMEOUT_S};
+use super::{BaroSample, Estimator, EstimatorHealth, ImuSample, SensorFrame};
+use crate::controllers::{InvalidConfig, check, check_positive};
+use crate::{GRAVITY, Vec3, VehicleState, euler_angles};
+
+#[cfg(test)]
+mod tests;
+
+/// Default [`FusionNavConfig::baro_noise_m`]: PX4's `EKF2_BARO_NOISE`.
+pub const DEFAULT_BARO_NOISE_M: f32 = 3.5;
+
+/// Default [`FusionNavConfig::heading_noise_rad`]: PX4's `EKF2_HEAD_NOISE`.
+pub const DEFAULT_HEADING_NOISE_RAD: f32 = 0.3;
+
+/// Default tilt accuracy, in rad, for the filter's validity (fusion-nav's `Accuracy::tilt`):
+/// 5°. Without GNSS the tilt σ of a copter at rest after a static start peaks at 4.2° 11 s after
+/// alignment and settles at 3.2°, held there by fusion-nav's position hold, so fusion-nav's own
+/// 3° would call the tilt invalid 5 s after alignment for good. After a start that turned at
+/// 0.35–0.7 rad/s through its window it peaks at 5.0° and stays trusted; at 1.5 rad/s it peaks at
+/// 5.1° and is untrusted for 2.7 s, at 3 rad/s 5.4° and 8.7 s (#92). Higher: tilt health
+/// survives a less certain estimate.
+pub const DEFAULT_TILT_ACCURACY_RAD: f32 = 5.0 * core::f32::consts::PI / 180.0;
+
+/// How [`FusionNav`] runs the filter, and how far it trusts each sensor.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight::estimation::fusion_nav::FusionNavConfig;
+///
+/// // Magnetic north is 13° east of true north here.
+/// let config = FusionNavConfig {
+///     declination_rad: 13_f32.to_radians(),
+///     ..Default::default()
+/// };
+/// assert!(config.validate().is_ok());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FusionNavConfig {
+    /// The filter's own configuration: IMU noise, gates, timeouts, the accuracy each validity
+    /// flag asks for, and the position hold that keeps the tilt bounded without GNSS. Must pass
+    /// [`Config::validate`]. Defaults to [`Config::default`] with its tilt accuracy at
+    /// [`DEFAULT_TILT_ACCURACY_RAD`].
+    pub filter: Config,
+    /// Standard deviation of a barometer altitude, in m. Higher: the height leans on the
+    /// accelerometer, and barometer noise moves it less. Must be positive and finite. Defaults
+    /// to [`DEFAULT_BARO_NOISE_M`].
+    pub baro_noise_m: f32,
+    /// Standard deviation of the heading read from the magnetometer, in rad. Higher: the
+    /// heading leans on the gyro, and the motors' field moves it less. Must be positive and
+    /// finite. Defaults to [`DEFAULT_HEADING_NOISE_RAD`].
+    pub heading_noise_rad: f32,
+    /// Magnetic declination where the vehicle flies, in rad: how far magnetic north is east of
+    /// true north. Must be finite. Defaults to 0 (headings from magnetic north).
+    pub declination_rad: f32,
+    /// How long, in s, the body rates and acceleration hold the last IMU reading while the IMU
+    /// reports nothing. Past it they read NaN (which the rate loop gives no moment), and nothing
+    /// is healthy. Must be positive and finite. Defaults to [`DEFAULT_IMU_TIMEOUT_S`].
+    pub imu_timeout_s: f32,
+    /// How long, in s, the height stays healthy without a barometer reading the filter
+    /// accepted. Must be positive and finite. Defaults to [`DEFAULT_AIDING_TIMEOUT_S`].
+    pub baro_timeout_s: f32,
+}
+
+impl Default for FusionNavConfig {
+    fn default() -> Self {
+        FusionNavConfig {
+            filter: default_filter_config(),
+            baro_noise_m: DEFAULT_BARO_NOISE_M,
+            heading_noise_rad: DEFAULT_HEADING_NOISE_RAD,
+            declination_rad: 0.0,
+            imu_timeout_s: DEFAULT_IMU_TIMEOUT_S,
+            baro_timeout_s: DEFAULT_AIDING_TIMEOUT_S,
+        }
+    }
+}
+
+/// fusion-nav's defaults, with the tilt accuracy a copter without GNSS keeps.
+fn default_filter_config() -> Config {
+    let mut config = Config::default();
+    config.accuracy.tilt = Radians::from_radians(DEFAULT_TILT_ACCURACY_RAD);
+    config
+}
+
+impl FusionNavConfig {
+    /// Checks every field against its documented range.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] naming the first field out of range.
+    pub fn validate(&self) -> Result<(), InvalidConfig> {
+        check(
+            "filter",
+            self.filter.validate().is_ok(),
+            "valid (fusion_nav::Config::validate)",
+        )?;
+        check_positive("baro_noise_m", self.baro_noise_m)?;
+        check_positive("heading_noise_rad", self.heading_noise_rad)?;
+        check(
+            "declination_rad",
+            self.declination_rad.is_finite(),
+            "finite",
+        )?;
+        check_positive("imu_timeout_s", self.imu_timeout_s)?;
+        check_positive("baro_timeout_s", self.baro_timeout_s)
+    }
+}
+
+/// Attitude, height, and climb rate from the IMU, barometer, and magnetometer, through
+/// fusion-nav's 15-state error-state Kalman filter: the estimator the board flies on.
+///
+/// - **Alignment.** The filter starts from a window of IMU readings, with the barometer's and
+///   magnetometer's beside them: [`Initialization::min_duration`] of them (2 s by default). At
+///   rest the window gives the tilt, the gyro bias, the heading, and the altitude zero is
+///   measured from. A window that moved still starts the filter, coarsely: health then waits
+///   for the filter to converge. Until it starts, the estimate is level, with the raw gyro's
+///   rates and the barometer's altitude, and nothing is healthy, so an arming check refuses.
+/// - **Time** is the sum of the `dt`s it is given, in µs. Each IMU reading stands for the `dt`
+///   before it; the barometer and magnetometer are fused at the tick they arrive on.
+/// - **Horizontal position and velocity** read NaN while the filter doesn't hold them as
+///   valid, which without a GNSS receiver is always: the controllers fly level on them. Without
+///   GNSS the filter holds its own position to keep the tilt bounded; that position stays
+///   invalid.
+/// - **Altitude** is the barometer's (the filter's estimate of the barometer's reading at the
+///   start, less the height gained since), so it matches [`ComplementaryFilter`]'s.
+/// - A reading that isn't finite counts as missing. An IMU reading stands for the time since the
+///   last one used, so a dropped reading's turn isn't lost. Past
+///   [`imu_timeout_s`](FusionNavConfig::imu_timeout_s) with no IMU reading, the rates and
+///   acceleration read NaN and nothing is healthy, and the next reading starts the filter over
+///   from the accelerometer: the attitude it held is stale.
+///
+/// [`Initialization::min_duration`]: ::fusion_nav::prelude::Initialization::min_duration
+/// [`ComplementaryFilter`]: super::complementary::ComplementaryFilter
+///
+/// # Examples
+///
+/// ```
+/// use std::time::Duration;
+/// use stable_flight::estimation::fusion_nav::FusionNav;
+/// use stable_flight::estimation::{Estimator, ImuSample, SensorFrame};
+/// use stable_flight::{GRAVITY, Vec3};
+///
+/// // Level and still.
+/// let frame = SensorFrame {
+///     imu: Some(ImuSample {
+///         gyro_radps: Vec3::zeros(),
+///         specific_force_mps2: Vec3::new(0.0, 0.0, -GRAVITY),
+///     }),
+///     ..Default::default()
+/// };
+/// let tick = Duration::from_millis(4);
+/// let mut filter = FusionNav::default();
+/// filter.estimate(Duration::ZERO, &frame);
+/// assert!(!filter.health().tilt); // aligning
+/// for _ in 0..750 {
+///     filter.estimate(tick, &frame); // 3 s at rest
+/// }
+/// assert!(filter.health().tilt && !filter.health().heading); // no magnetometer
+/// ```
+#[derive(Debug, Clone)]
+pub struct FusionNav {
+    config: FusionNavConfig,
+    filter: Eskf,
+    /// The readings the filter starts from; `None` once it has.
+    window: Option<StaticWindow>,
+    /// Sum of the `dt`s so far, in µs: the clock every reading is timed on.
+    time_us: u64,
+    /// The last usable IMU reading; `imu_age_s` says how old.
+    imu: ImuSample,
+    /// Seconds since the last usable IMU reading; infinite before the first.
+    imu_age_s: f32,
+    /// Seconds since the filter last accepted a barometer reading; infinite before the first.
+    baro_age_s: f32,
+    /// The last usable barometer and magnetometer readings, held for the window between theirs.
+    baro_m: Option<f32>,
+    mag_ut: Option<Vec3>,
+    /// The filter's validity after the last tick.
+    validity: Validity,
+}
+
+impl Default for FusionNav {
+    /// With [`FusionNavConfig::default`].
+    fn default() -> Self {
+        Self::new(FusionNavConfig::default())
+    }
+}
+
+impl FusionNav {
+    /// A filter that hasn't had a reading yet.
+    ///
+    /// # Panics
+    ///
+    /// If `config` is invalid ([`FusionNavConfig::validate`]).
+    pub fn new(config: FusionNavConfig) -> Self {
+        if let Err(error) = config.validate() {
+            panic!("invalid FusionNavConfig: {error}");
+        }
+        let Ok(mut filter) = Eskf::new(config.filter) else {
+            unreachable!("validate checked the filter's config");
+        };
+        // Refused only for a value that isn't finite, which validate rules out.
+        let _ = filter.set_magnetic_declination(Radians::from_radians(config.declination_rad));
+        FusionNav {
+            config,
+            filter,
+            window: Some(StaticWindow::new()),
+            time_us: 0,
+            imu: ImuSample::default(),
+            imu_age_s: f32::INFINITY,
+            baro_age_s: f32::INFINITY,
+            baro_m: None,
+            mag_ut: None,
+            validity: Validity::NONE,
+        }
+    }
+
+    /// The configuration it runs on.
+    pub fn config(&self) -> &FusionNavConfig {
+        &self.config
+    }
+
+    /// Whether the filter has started from its window.
+    pub fn is_aligned(&self) -> bool {
+        self.window.is_none()
+    }
+
+    /// The fusion-nav filter, for its diagnostics and covariance.
+    pub fn filter(&self) -> &Eskf {
+        &self.filter
+    }
+
+    /// Adds the tick's readings to the window, and starts the filter once it is long enough.
+    fn align(&mut self, imu: NavImuSample) {
+        let Some(window) = &mut self.window else {
+            return;
+        };
+        let sample = StaticSample {
+            imu,
+            mag: self.mag_ut.map(|f| MagField::body(f.x, f.y, f.z)),
+            baro: self.baro_m.map(Altitude::from_meters),
+            ..Default::default()
+        };
+        // A refused sample (one not after the last) is left out; the window carries on.
+        let _ = window.push(sample);
+        if !window.is_long_enough(self.filter.config()) {
+            return;
+        }
+        // A window that moved starts the filter coarsely, which `validity` reports; only an
+        // unusable window is refused, and then a new one begins.
+        self.window = match self.filter.initialize(window) {
+            Ok(_) => None,
+            Err(_) => Some(StaticWindow::new()),
+        };
+        if self.is_aligned() && self.filter.baro_reference().is_none() {
+            self.reference_the_barometer();
+        }
+    }
+
+    /// Starts the filter over from one IMU reading, after the IMU was silent past
+    /// [`imu_timeout_s`](FusionNavConfig::imu_timeout_s). Without GNSS the filter corrects a
+    /// tilt it missed only slowly, through its position hold, and would call it trusted all the
+    /// while: a 30° roll unseen through a 0.5 s gap was still 25° off 5 s later (#92). Restarted,
+    /// the tilt is the accelerometer's at once, health waits for the filter to converge again,
+    /// and the gyro bias and heading are learned anew (the heading from the next magnetometer
+    /// reading). Should the reading be refused, it aligns from a new window instead.
+    fn restart(&mut self, imu: NavImuSample) {
+        match self.filter.initialize_coarse(imu) {
+            Ok(_) => {
+                if self.filter.baro_reference().is_none() {
+                    self.reference_the_barometer();
+                }
+            }
+            Err(_) => self.window = Some(StaticWindow::new()),
+        }
+    }
+
+    /// Names the barometer's reading at the origin from its latest one, for a start that left
+    /// none. A window that moved sets no reference, and without GNSS the filter never reads one
+    /// from its position, so the barometer would go unfused all flight.
+    fn reference_the_barometer(&mut self) {
+        let Some(altitude_m) = self.baro_m else {
+            return;
+        };
+        // Altitude is the reference less the down position, so the reference is the altitude
+        // plus it.
+        let [_, _, down_m] = self.filter.state().position.to_array();
+        let reference = Altitude::from_meters(altitude_m + down_m);
+        // Refused only for a reading or noise that isn't finite, which neither can be here.
+        let _ = self.filter.set_baro_reference(
+            reference,
+            AltitudeNoise::from_sigma(self.config.baro_noise_m),
+        );
+    }
+
+    /// Fuses the tick's readings into the running filter. Each outcome is in its diagnostics.
+    fn fuse(
+        &mut self,
+        time: Timestamp,
+        imu: Option<NavImuSample>,
+        baro_m: Option<f32>,
+        mag_ut: Option<Vec3>,
+    ) {
+        if let Some(imu) = imu {
+            let _ = self.filter.predict(imu);
+        }
+        if let Some(altitude_m) = baro_m {
+            let noise = AltitudeNoise::from_sigma(self.config.baro_noise_m);
+            let fusion =
+                self.filter
+                    .fuse_baro_altitude(time, Altitude::from_meters(altitude_m), noise);
+            if fusion.is_accepted() || fusion.is_reset() {
+                self.baro_age_s = 0.0;
+            }
+        }
+        if let Some(field) = mag_ut {
+            let noise = HeadingNoise::from_sigma(self.config.heading_noise_rad);
+            let field = MagField::body(field.x, field.y, field.z);
+            let _ = self.filter.fuse_mag_heading(time, field, noise);
+        }
+    }
+
+    /// The filter's validity, narrowed to what the state can carry. A static start establishes
+    /// position (the vehicle is where it started), and the filter holds it valid until its
+    /// covariance grows; but without GNSS the filter is dead reckoning, and a position it
+    /// reckons is no position to fly to. The height is the barometer's, so it is valid while the
+    /// filter accepts barometer readings: after a start that moved, the filter counts its
+    /// position, height included, as unestablished until GNSS, though the barometer measures
+    /// the height all along.
+    fn usable_validity(&self) -> Validity {
+        if !self.is_aligned() {
+            return Validity::NONE;
+        }
+        let state = self.filter.state();
+        let validity = state.validity;
+        let aided = state.status != Status::DeadReckoning;
+        let measured_height = self.baro_age_s <= self.config.baro_timeout_s;
+        Validity {
+            horizontal_position: validity.horizontal_position && aided,
+            horizontal_velocity: validity.horizontal_velocity && aided,
+            vertical_position: measured_height,
+            vertical_velocity: measured_height,
+            ..validity
+        }
+    }
+
+    fn imu_is_fresh(&self) -> bool {
+        self.imu_age_s <= self.config.imu_timeout_s
+    }
+
+    /// The estimate in the state's frames.
+    fn state(&self) -> VehicleState {
+        let unknown = f32::NAN;
+        let fresh = self.imu_is_fresh();
+        if !self.is_aligned() {
+            return VehicleState {
+                position_m: Vec3::new(unknown, unknown, self.baro_m.unwrap_or(unknown)),
+                velocity_mps: Vec3::repeat(unknown),
+                acceleration_mps2: Vec3::repeat(unknown),
+                attitude: UnitQuaternion::identity(),
+                angular_velocity_radps: if fresh {
+                    self.imu.gyro_radps
+                } else {
+                    Vec3::repeat(unknown)
+                },
+                ..Default::default()
+            };
+        }
+
+        let state = self.filter.state();
+        let q = state.attitude.body_to_ned();
+        let body_to_ned = UnitQuaternion::new_unchecked(Quaternion::new(q.w, q.x, q.y, q.z));
+        let (roll_rad, pitch_rad, heading_rad) = euler_angles(&body_to_ned);
+
+        // NED from the filter; the state's z is up.
+        let [north_m, east_m, down_m] = state.position.to_array();
+        let [north_mps, east_mps, down_mps] = state.velocity.to_array();
+        let altitude_m = self
+            .filter
+            .baro_reference()
+            .map_or(unknown, |reference| reference.as_meters() - down_m);
+        let horizontal_m = if self.validity.horizontal_position {
+            (north_m, east_m)
+        } else {
+            (unknown, unknown)
+        };
+        let horizontal_mps = if self.validity.horizontal_velocity {
+            (north_mps, east_mps)
+        } else {
+            (unknown, unknown)
+        };
+
+        let (angular_velocity_radps, acceleration_mps2) = if fresh {
+            let gyro_bias_radps = Vec3::from(state.gyro_bias.to_array());
+            let accel_bias_mps2 = Vec3::from(state.accel_bias.to_array());
+            // Specific force turned to NED, plus gravity (down): the acceleration, then z up.
+            let specific_force_ned = body_to_ned * (self.imu.specific_force_mps2 - accel_bias_mps2);
+            let acceleration_mps2 = Vec3::new(
+                specific_force_ned.x,
+                specific_force_ned.y,
+                -(specific_force_ned.z + GRAVITY),
+            );
+            (self.imu.gyro_radps - gyro_bias_radps, acceleration_mps2)
+        } else {
+            (Vec3::repeat(unknown), Vec3::repeat(unknown))
+        };
+
+        VehicleState {
+            position_m: Vec3::new(horizontal_m.0, horizontal_m.1, altitude_m),
+            velocity_mps: Vec3::new(horizontal_mps.0, horizontal_mps.1, -down_mps),
+            acceleration_mps2,
+            attitude: body_to_ned,
+            angular_velocity_radps,
+            roll_rad,
+            pitch_rad,
+            heading_rad,
+            airspeed_mps: None,
+        }
+    }
+}
+
+impl Estimator for FusionNav {
+    fn estimate(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
+        let dt_s = dt.as_secs_f32();
+        self.time_us = self.time_us.saturating_add(dt.as_micros() as u64);
+        let time = Timestamp::from_micros(self.time_us);
+        self.imu_age_s += dt_s;
+        self.baro_age_s += dt_s;
+
+        let imu = frame.imu.filter(ImuSample::is_usable);
+        // A reading stands for the time since the last one used, so the turn of a dropped one
+        // is in it; the prime's stands for nothing, and has nothing to integrate.
+        let since_last_s = if self.imu_age_s.is_finite() {
+            self.imu_age_s
+        } else {
+            dt_s
+        };
+        let nav_imu = imu
+            .filter(|_| dt_s > 0.0)
+            .map(|imu| nav_imu_sample(time, &imu, since_last_s));
+        let resumed = self.is_aligned() && !self.imu_is_fresh() && nav_imu.is_some();
+        if let Some(imu) = imu {
+            self.imu = imu;
+            self.imu_age_s = 0.0;
+        }
+        let baro_m = frame
+            .baro
+            .filter(BaroSample::is_usable)
+            .map(|baro| baro.altitude_m);
+        let mag_ut = frame
+            .mag
+            .map(|mag| mag.field_ut)
+            .filter(|field| field.iter().all(|c| c.is_finite()));
+        self.baro_m = baro_m.or(self.baro_m);
+        self.mag_ut = mag_ut.or(self.mag_ut);
+
+        if resumed {
+            // Past the timeout the turn that went unseen is unknown: start over from this
+            // reading, then fuse the rest of the tick.
+            self.restart(nav_imu_sample(time, &self.imu, dt_s));
+            self.fuse(time, None, baro_m, mag_ut);
+        } else if self.is_aligned() {
+            self.fuse(time, nav_imu, baro_m, mag_ut);
+        } else if let Some(nav_imu) = nav_imu {
+            self.align(nav_imu);
+        }
+        self.validity = self.usable_validity();
+        self.state()
+    }
+
+    /// While the IMU reports: `tilt` and `heading` from the filter's validity; `vertical` (height
+    /// and climb rate) while the filter accepts barometer readings, within
+    /// [`baro_timeout_s`](FusionNavConfig::baro_timeout_s); `horizontal` (position and velocity)
+    /// from its validity when it isn't dead reckoning, so never without GNSS. Nothing before the
+    /// filter starts.
+    fn health(&self) -> EstimatorHealth {
+        if !self.imu_is_fresh() {
+            return EstimatorHealth::default();
+        }
+        let v = self.validity;
+        EstimatorHealth {
+            tilt: v.tilt,
+            heading: v.heading,
+            vertical: v.vertical_position && v.vertical_velocity,
+            horizontal: v.horizontal_position && v.horizontal_velocity,
+        }
+    }
+}
+
+/// `imu` as fusion-nav takes it: rates and specific force over the `dt_s` ending at `time`.
+fn nav_imu_sample(time: Timestamp, imu: &ImuSample, dt_s: f32) -> NavImuSample {
+    let gyro = imu.gyro_radps;
+    let force = imu.specific_force_mps2;
+    NavImuSample::from_rates(
+        time,
+        AngularRate::body(gyro.x, gyro.y, gyro.z),
+        Acceleration::body(force.x, force.y, force.z),
+        Seconds::from_secs(dt_s),
+    )
+}
