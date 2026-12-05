@@ -425,14 +425,14 @@ impl Estimator for ComplementaryFilter {
         self.mag_age_s += dt;
         self.baro_age_s += dt;
 
-        self.update_attitude(dt, frame.imu.filter(usable_imu));
+        self.update_attitude(dt, frame.imu.filter(ImuSample::is_usable));
         if let Some(mag) = frame.mag {
             self.correct_heading(&mag);
         }
         // With no acceleration to go by, the climb rate holds and the barometer corrects it.
         let climb_accel_mps2 = self.acceleration_mps2().map_or(0.0, |a| a.z);
         self.height.climb(dt, climb_accel_mps2);
-        if let Some(baro) = frame.baro.filter(usable_baro) {
+        if let Some(baro) = frame.baro.filter(BaroSample::is_usable) {
             self.correct_height(&baro);
         }
         self.state()
@@ -473,28 +473,6 @@ impl Configurable for ComplementaryFilter {
         self.config = config;
         Ok(())
     }
-}
-
-/// Most body rate, in rad/s, and specific force, in m/s², a reading may hold and be used: far
-/// past any sensor's range (a 2000°/s gyro reads 35 rad/s, a 32 g accelerometer 314 m/s²), and
-/// small enough that nothing computed from it overflows.
-const MAX_IMU_READING: f32 = 1e4;
-
-/// Whether every component is finite and physically possible. NaN fails the comparison.
-fn usable_imu(imu: &ImuSample) -> bool {
-    imu.gyro_radps
-        .iter()
-        .chain(&imu.specific_force_mps2)
-        .all(|reading| reading.abs() <= MAX_IMU_READING)
-}
-
-/// Furthest from the datum, in m, a barometer reading may be and be used: above any altitude a
-/// barometer works at, and small enough that nothing computed from it overflows.
-const MAX_BARO_ALTITUDE_M: f32 = 1e5;
-
-/// Whether the altitude is finite and physically possible. NaN fails the comparison.
-fn usable_baro(baro: &BaroSample) -> bool {
-    baro.altitude_m.abs() <= MAX_BARO_ALTITUDE_M
 }
 
 /// The direction of down in the body frame, as a unit vector, by the accelerometer: opposite
