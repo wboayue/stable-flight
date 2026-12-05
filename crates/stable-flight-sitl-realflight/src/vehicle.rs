@@ -157,8 +157,11 @@ impl<T: RealFlightBridge> RealFlightConfiguration<T> {
 /// pitch rates in the contract's sense; angles in degrees. World acceleration is unreliable, so it
 /// is derived from the FRD body specific force. That force is wrong too while the aircraft touches
 /// the ground (#79), so there the vertical acceleration is the change in climb rate since the last
-/// tick, which holds a landing's jolt, and the horizontal is 0. This type converts all of these to
-/// the `VehicleState` frame contract (north/east/up, radians) at the boundary.
+/// tick, which holds a landing's jolt, and the horizontal is 0. Body rates are passed on as reported,
+/// and on the ground they can be false: a QuadCopterX at rest for 10 s reported rates adding up to
+/// 8° of pitch while it pitched 0.4°, which put an estimator's tilt 5° off before takeoff (#79). This
+/// type converts all of these to the `VehicleState` frame contract (north/east/up, radians) at the
+/// boundary.
 ///
 /// # Body rotation
 ///
