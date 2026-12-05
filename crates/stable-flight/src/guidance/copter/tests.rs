@@ -2183,6 +2183,15 @@ fn descent_target_stops_at_the_configured_leash() {
     }
 }
 
+/// A waypoint at `altitude_m` aimed as given, descending at most at `guidance`'s
+/// `max_descent_mps`.
+fn to_waypoint(guidance: &CopterGuidance, altitude_m: f32) -> WaypointAim {
+    WaypointAim {
+        altitude_m,
+        max_descent_mps: guidance.config.max_descent_mps,
+    }
+}
+
 /// Where the leash puts the target on the waypoint, the feedforward is the same on both sides:
 /// a target latched on the waypoint with the vehicle pushed just past the leash above it gets
 /// no descent rate stepped in (#445: the lift rotors chattered through a transition).
@@ -2192,7 +2201,7 @@ fn descent_feedforward_is_continuous_at_the_leash() {
     let target = |above_m: f32| {
         let (mut guidance, _) = guidance_at(10.0 + above_m);
         guidance.altitude_target_m = Some(10.0);
-        guidance.descend_toward(DT, 10.0, 10.0 + above_m, 0.0)
+        guidance.descend_toward(DT, to_waypoint(&guidance, 10.0), 10.0 + above_m, 0.0)
     };
     let below = target(DEFAULT_ALTITUDE_LEASH_M - 1e-3);
     let above = target(DEFAULT_ALTITUDE_LEASH_M + 1e-3);
@@ -2222,7 +2231,8 @@ fn descent_feedforward_brakes_to_the_waypoint() {
         let (mut guidance, _) = guidance_at(10.0 + height_m);
         guidance.altitude_target_m = Some(10.0 + height_m);
         guidance.descent_speed_mps = DEFAULT_MAX_DESCENT_MPS;
-        let target = guidance.descend_toward(1e-6, 10.0, 10.0 + height_m, 0.0);
+        let target =
+            guidance.descend_toward(1e-6, to_waypoint(&guidance, 10.0), 10.0 + height_m, 0.0);
         approx::assert_relative_eq!(target.velocity_mps, expected, epsilon = 1e-3);
     }
 }
@@ -2253,7 +2263,7 @@ fn descent_speeds_up_at_descent_accel() {
         for _ in 0..ticks {
             // The vehicle keeps up with the target, so the leash never holds it.
             let altitude_m = guidance.altitude_target_m.unwrap_or(60.0);
-            target = guidance.descend_toward(DT, 10.0, altitude_m, 0.0);
+            target = guidance.descend_toward(DT, to_waypoint(&guidance, 10.0), altitude_m, 0.0);
         }
         approx::assert_relative_eq!(target.velocity_mps, expected, epsilon = 1e-3);
     }
@@ -2337,7 +2347,7 @@ fn a_descent_after_a_land_starts_from_the_land_speed() {
         for _ in 0..100 {
             guidance.guide(DT, FlightRegime::Copter, &land, &state);
         }
-        let target = guidance.descend_toward(DT, 10.0, 60.0, 0.0);
+        let target = guidance.descend_toward(DT, to_waypoint(&guidance, 10.0), 60.0, 0.0);
         approx::assert_relative_eq!(target.velocity_mps, expected, epsilon = 1e-4);
     }
 }

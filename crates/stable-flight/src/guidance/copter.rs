@@ -59,8 +59,8 @@ pub use altitude_hold::{
     AltitudeHoldConfig, DEFAULT_CLIMB_ACCEL_MPS2, DEFAULT_CLIMB_DEADZONE, DEFAULT_LOCK_SPEED_MPS,
     DEFAULT_MAX_CLIMB_MPS, DEFAULT_MAX_SINK_MPS,
 };
-use ground::{Climb, Ground, GroundState};
-pub use ground::{DEFAULT_GROUNDED_TARGET_SHARE, GroundConfig};
+use ground::{Climb, Ground, GroundState, WaypointAim};
+pub use ground::{DEFAULT_GROUNDED_TARGET_SHARE, DEFAULT_LANDING_RADIUS_M, GroundConfig};
 use hover_wind::HoverWind;
 use leg_heading::LegHeading;
 
@@ -937,10 +937,11 @@ impl CopterGuidance {
         waypoint_command: &WaypointCommand,
         estimated_state: &VehicleState,
     ) -> AttitudeSetpoint {
-        let waypoint_m = self.aimed_waypoint_m(waypoint_command.altitude_m);
+        let distance_m = (waypoint_command.position_m - estimated_state.position_m.xy()).norm();
+        let aim = self.aim_waypoint(waypoint_command.altitude_m, distance_m);
         let target = self.descend_toward(
             dt,
-            waypoint_m,
+            aim,
             estimated_state.position_m.z,
             estimated_state.velocity_mps.z,
         );
@@ -1009,10 +1010,10 @@ impl CopterGuidance {
         self.fly_to(dt, &waypoint, target, estimated_state)
     }
 
-    /// The altitude loop's target on the way to `waypoint_m`: the waypoint itself when it is
-    /// above the latched target or the target reaches it, otherwise the latched target moved
-    /// by [`descent_rate_mps`](Self::descent_rate_mps) of its height above the waypoint (and
-    /// leashed), with the new target's rate fed forward. That rate starts at the vehicle's
+    /// The altitude loop's target on the way to the `aim`'s altitude (the waypoint): the
+    /// waypoint itself when it is above the latched target or the target reaches it, otherwise
+    /// the latched target moved by [`descent_rate_mps`](Self::descent_rate_mps) of its height
+    /// above the waypoint, at most the aim's `max_descent_mps` (and leashed), with the new target's rate fed forward. That rate starts at the vehicle's
     /// climb ([`descent_start_m`](Self::descent_start_m)) and rises from the last tick's by at most
     /// [`ramped_descent_mps`](Self::ramped_descent_mps)'s step, so a descent starts without a
     /// thrust step: an instant 1.5 m/s cut the RealFlight eXplora's thrust from 0.85 to its
@@ -1022,10 +1023,12 @@ impl CopterGuidance {
     fn descend_toward(
         &mut self,
         dt: f32,
-        waypoint_m: f32,
+        aim: WaypointAim,
         altitude_m: f32,
         climb_mps: f32,
     ) -> AltitudeTarget {
+        let waypoint_m = aim.altitude_m;
+        let max_mps = aim.max_descent_mps;
         let level = AltitudeTarget {
             altitude_m: waypoint_m,
             velocity_mps: 0.0,
@@ -1034,7 +1037,8 @@ impl CopterGuidance {
             self.descent_speed_mps = 0.0;
             return level;
         };
-        let rate_mps = self.ramped_descent_mps(dt, self.descent_rate_mps(start_m - waypoint_m));
+        let rate_mps =
+            self.ramped_descent_mps(dt, self.descent_rate_mps(start_m - waypoint_m, max_mps));
         let step_m = lowered(
             start_m,
             rate_mps * dt,
@@ -1046,7 +1050,9 @@ impl CopterGuidance {
         let target = if waypoint_m < step_m {
             AltitudeTarget {
                 altitude_m: step_m,
-                velocity_mps: -self.descent_rate_mps(step_m - waypoint_m).min(rate_mps),
+                velocity_mps: -self
+                    .descent_rate_mps(step_m - waypoint_m, max_mps)
+                    .min(rate_mps),
             }
         } else {
             level
@@ -1088,19 +1094,19 @@ impl CopterGuidance {
 
     /// The descent rate toward a waypoint `height_m` below the target, in m/s: what
     /// `descent_accel_mps2` can stop on the waypoint, linear at the altitude loop's P near it
-    /// ([`shaped_closing_speed`]), at most `max_descent_mps`; 0 at or below it and for NaN.
+    /// ([`shaped_closing_speed`]), at most `max_mps`; 0 at or below it and for NaN.
     /// Near the waypoint the target closes the gap with time constant 1/P, so it eases onto
     /// the waypoint rather than reaching it in a step.
-    fn descent_rate_mps(&self, height_m: f32) -> f32 {
+    fn descent_rate_mps(&self, height_m: f32, max_mps: f32) -> f32 {
         let config = &self.config;
         shaped_closing_speed(height_m, config.altitude.gains.p, config.descent_accel_mps2)
-            .min(config.max_descent_mps)
+            .min(max_mps)
     }
 
     /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
     /// target. A descending target that the vehicle doesn't follow reads a touchdown; a target
     /// stopped at a waypoint doesn't, so waypoint flight aims a waypoint at the known ground's
-    /// height below it ([`aimed_waypoint_m`](Self::aimed_waypoint_m)). On the
+    /// height below it ([`aim_waypoint`](Self::aim_waypoint)). On the
     /// ground ([`update_ground`](Self::update_ground)), a target within the ground margin above
     /// the vehicle idles the motors, and one past it lifts the vehicle off.
     fn fly_to(

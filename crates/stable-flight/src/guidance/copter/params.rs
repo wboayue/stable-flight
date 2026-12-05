@@ -63,6 +63,7 @@ impl ParamTable for CopterGuidanceConfig {
         param!("GUID_GND_STOP", ground.touchdown.stopped_mps),
         param!("GUID_GND_DOWN_S", ground.touchdown.hold_s),
         param!("GUID_GND_SHARE", ground.grounded_target_share),
+        param!("GUID_GND_RAD", ground.landing_radius_m),
     ];
 }
 
@@ -401,6 +402,13 @@ mod metadata {
                 )
                 .above(0.0)
                 .at_most(1.0),
+            LANDING
+                .param(
+                    "GUID_GND_RAD",
+                    "Distance across from a ground-level waypoint within which the vehicle lands on it",
+                )
+                .with_units("m")
+                .above(0.0),
         ];
     }
 }
