@@ -22,6 +22,8 @@ pub mod complementary;
 mod fused;
 mod sensors;
 pub mod synthetic;
+#[cfg(test)]
+mod test_support;
 pub mod wind;
 
 pub use fused::{Estimator, EstimatorHealth, Fused};
