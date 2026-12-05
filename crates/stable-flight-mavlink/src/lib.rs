@@ -17,8 +17,7 @@
 //! What the state messages need beyond one `VehicleState` lives here too, so both callers derive
 //! it the same way: a [`GeodeticOrigin`] and its [`FlatEarth`] projection for global position,
 //! [`HomeTracker`] for home, [`LandDetector`] for the landed state, and [`GroundTracker`]
-//! combining the two. They hold state across
-//! updates but, like the builders, no clock or I/O.
+//! combining the two. They hold state across updates but, like the builders, no clock or I/O.
 //!
 //! # Examples
 //!
@@ -54,8 +53,8 @@ pub use home::HomeTracker;
 pub use land_detector::LandDetector;
 pub use saturation::{SATURATION_FLAGS, saturation};
 pub use state::{
-    attitude, extended_sys_state, global_position_int, home_position, local_position_ned, vfr_hud,
-    vtol_state,
+    altitude, attitude, extended_sys_state, global_position_int, home_position, local_position_ned,
+    vfr_hud, vtol_state,
 };
 
 /// `HEARTBEAT` for a `vehicle_type` (e.g. `MAV_TYPE_QUADROTOR`) with a generic autopilot: the arm state

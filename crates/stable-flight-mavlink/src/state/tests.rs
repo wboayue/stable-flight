@@ -52,6 +52,53 @@ fn local_position_is_ned_down_positive() {
 }
 
 #[test]
+fn altitude_needs_no_horizontal_position() {
+    const NAN: f32 = f32::NAN;
+    let earth = FlatEarth::new(GeodeticOrigin {
+        altitude_m: 100.0,
+        ..crate::DEFAULT_ORIGIN
+    })
+    .expect("valid origin");
+    // (position_m, home altitude, origin, expected (local, above home, above sea level))
+    let cases = [
+        (
+            [NAN, NAN, 12.0],
+            Some(2.0),
+            Some(&earth),
+            (12.0, 10.0, 112.0),
+        ),
+        (
+            [3.0, 4.0, 12.0],
+            Some(2.0),
+            Some(&earth),
+            (12.0, 10.0, 112.0),
+        ),
+        ([NAN, NAN, 1.0], Some(2.0), Some(&earth), (1.0, -1.0, 101.0)), // below home
+        ([NAN, NAN, 12.0], Some(2.0), None, (12.0, 10.0, 12.0)),        // no origin
+        ([NAN, NAN, 12.0], None, Some(&earth), (12.0, NAN, 112.0)),     // no home yet
+        ([NAN, NAN, NAN], Some(2.0), Some(&earth), (NAN, NAN, NAN)),    // altitude lost
+    ];
+    for (position_m, home_altitude_m, earth, (local, relative, amsl)) in cases {
+        let state = state_with(position_m, [0.0; 3]);
+        let data = altitude(earth, &state, home_altitude_m, 7);
+        let sent = [
+            data.altitude_local,
+            data.altitude_monotonic,
+            data.altitude_relative,
+            data.altitude_amsl,
+        ];
+        for (sent, expected) in sent.into_iter().zip([local, local, relative, amsl]) {
+            check!(
+                sent == expected || (sent.is_nan() && expected.is_nan()),
+                "{position_m:?}, home {home_altitude_m:?}: {data:?}"
+            );
+        }
+        check!(data.altitude_terrain.is_nan() && data.bottom_clearance.is_nan());
+        check!(data.time_usec == 7);
+    }
+}
+
+#[test]
 fn attitude_reports_euler_angles_with_yaw_in_minus_pi_to_pi() {
     use core::f32::consts::{FRAC_PI_2, FRAC_PI_6, PI};
 

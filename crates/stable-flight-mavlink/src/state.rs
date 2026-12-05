@@ -1,5 +1,5 @@
-//! Builders for the vehicle-state messages: attitude, local and global position, home, VFR_HUD,
-//! and the landed and VTOL states.
+//! Builders for the vehicle-state messages: attitude, local and global position, altitude, home,
+//! VFR_HUD, and the landed and VTOL states.
 
 use mavlink::common::*;
 use stable_flight::{FlightMode, Vec3, VehicleState, wrap_angle};
@@ -108,6 +108,47 @@ pub fn global_position_int(
         vz: cm_per_s(-v.z),
         hdg: heading_cdeg(state.heading_rad),
     })
+}
+
+/// `ALTITUDE`: the state's altitude, above the local origin, above home (`home_altitude_m`, local
+/// up; NaN without one), and above sea level, placed by `earth` (without it the local altitude,
+/// as [`vfr_hud`] reports). It needs no horizontal position. Terrain altitude and bottom
+/// clearance are NaN (unknown), as PX4 sends them without a range finder
+/// (`MavlinkStreamAltitude::send`). A non-finite altitude is sent as it is.
+///
+/// QGC shows relative altitude from this message
+/// (`VehicleFactGroup::_handleAltitude`), and once it has seen one it ignores the altitudes in
+/// `GLOBAL_POSITION_INT` (`Vehicle::_handleGlobalPositionInt`). So a vehicle that sends it must
+/// keep sending it.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight::VehicleState;
+/// use stable_flight_mavlink::altitude;
+///
+/// let state = VehicleState {
+///     position_m: [f32::NAN, f32::NAN, 12.0].into(), // no horizontal position
+///     ..Default::default()
+/// };
+/// assert_eq!(altitude(None, &state, Some(2.0), 0).altitude_relative, 10.0);
+/// ```
+pub fn altitude(
+    earth: Option<&FlatEarth>,
+    state: &VehicleState,
+    home_altitude_m: Option<f32>,
+    time_boot_us: u64,
+) -> ALTITUDE_DATA {
+    let local_m = state.position_m.z;
+    ALTITUDE_DATA {
+        time_usec: time_boot_us,
+        altitude_monotonic: local_m,
+        altitude_amsl: earth.map_or(local_m, |earth| earth.altitude_amsl_m(local_m) as f32),
+        altitude_local: local_m,
+        altitude_relative: home_altitude_m.map_or(f32::NAN, |home_m| local_m - home_m),
+        altitude_terrain: f32::NAN,
+        bottom_clearance: f32::NAN,
+    }
 }
 
 /// `HOME_POSITION` at local `home_m` (north/east/up), as both a global position from `earth`
