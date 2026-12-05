@@ -8,6 +8,7 @@
 
 use crate::commanders::{TouchdownConfig, TouchdownDetector};
 use crate::controllers::{InvalidConfig, check_limit, check_positive};
+use crate::math::all_finite;
 use crate::{
     Command, Commander, ControlInput, ControlMode, FailsafeState, FlightRegime, LandCommand, Vec2,
     VehicleState, WaypointCommand,
@@ -363,9 +364,11 @@ pub const DEFAULT_HOLD_SPEED_MPS: f32 = 2.0;
 /// land](Self::is_landing) at the same position instead, as PX4 does when the link drops
 /// mid-land; the [`FailsafeCommander`] disarms on touchdown.
 ///
-/// It needs a position estimate. While the position isn't finite it retries the latch each
-/// tick, flying a NaN waypoint meanwhile, which guidance treats as level at hover thrust (the
-/// input policy). A vehicle without position needs a landing fallback instead.
+/// The altitude and the horizontal position latch apart, each where the vehicle was when engaged,
+/// or at its first finite value after. Until then the waypoint has NaN there (the input policy):
+/// without a horizontal position guidance holds the altitude, level, and the vehicle drifts with
+/// the wind; without an altitude it flies hover thrust, which climbs or sinks by however far that
+/// is off.
 ///
 /// # Examples
 ///
@@ -392,7 +395,10 @@ pub const DEFAULT_HOLD_SPEED_MPS: f32 = 2.0;
 #[derive(Debug, Clone)]
 pub struct HoldCommander {
     cruise_speed_mps: f32,
-    hold: Option<WaypointCommand>,
+    /// The hold point (north, east); NaN until latched.
+    position_m: Vec2,
+    /// The altitude to hold; NaN until latched.
+    altitude_m: f32,
     /// The land it finishes instead of holding.
     land: Option<LandCommand>,
     armed: bool,
@@ -403,7 +409,8 @@ impl Default for HoldCommander {
     fn default() -> Self {
         Self {
             cruise_speed_mps: DEFAULT_HOLD_SPEED_MPS,
-            hold: None,
+            position_m: Vec2::repeat(f32::NAN),
+            altitude_m: f32::NAN,
             land: None,
             armed: false,
         }
@@ -429,15 +436,15 @@ impl HoldCommander {
         self.land.is_some()
     }
 
-    /// Latches `state`'s position as the hold point, if it is finite.
+    /// Latches whichever of `state`'s horizontal position and altitude isn't yet, if finite.
     fn latch(&mut self, state: &VehicleState) {
-        let p = state.position_m;
-        self.hold = p.iter().all(|c| c.is_finite()).then(|| WaypointCommand {
-            position_m: p.xy(),
-            altitude_m: p.z,
-            cruise_speed_mps: self.cruise_speed_mps,
-            ..Default::default()
-        });
+        let position_m = state.position_m.xy();
+        if !all_finite(&self.position_m) && all_finite(&position_m) {
+            self.position_m = position_m;
+        }
+        if !self.altitude_m.is_finite() {
+            self.altitude_m = state.position_m.z;
+        }
     }
 }
 
@@ -446,15 +453,13 @@ impl Commander for HoldCommander {
         if let Some(land) = self.land {
             return Command::new(self.armed, ControlInput::Land(land));
         }
-        if self.hold.is_none() {
-            self.latch(current_state);
-        }
-        let waypoint = self.hold.unwrap_or(WaypointCommand {
-            position_m: Vec2::repeat(f32::NAN),
-            altitude_m: f32::NAN,
+        self.latch(current_state);
+        let waypoint = WaypointCommand {
+            position_m: self.position_m,
+            altitude_m: self.altitude_m,
             cruise_speed_mps: self.cruise_speed_mps,
             ..Default::default()
-        });
+        };
         Command::new(self.armed, ControlInput::Waypoint(waypoint))
     }
 }
@@ -466,6 +471,8 @@ impl Fallback for HoldCommander {
             ControlInput::Land(land) if last.arm => Some(land),
             _ => None,
         };
+        self.position_m = Vec2::repeat(f32::NAN);
+        self.altitude_m = f32::NAN;
         self.latch(state);
     }
 }
