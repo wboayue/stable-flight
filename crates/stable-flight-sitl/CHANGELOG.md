@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RunStats` implements `Default` (#705).
 - `estimation::{RecordedSensed, EstimationColumns}` (#79): an estimator's estimate and health
   recorded beside the simulator's true state, after any `Columns` set.
+- `estimation::EstimatorChoice` (#92): the reference filter or the board's (`FusionNav`), picked
+  at run time.
 
 ### Changed
 

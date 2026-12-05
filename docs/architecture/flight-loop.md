@@ -25,8 +25,12 @@ supplies pacing.
   `FlightLoop::vehicle()`, and acting on it is
   [#66](https://github.com/wboayue/stable-flight/issues/66)'s. What was never measured reads NaN,
   which the input policy flies level. `ComplementaryFilter` is the reference estimator, for tests
-  and first flights; the board's is fusion-nav
-  ([#92](https://github.com/wboayue/stable-flight/issues/92)). Rejected: 0 for an unknown position
+  and first flights; the board's is `FusionNav` (core's `fusion-nav` feature),
+  fusion-nav's error-state Kalman filter behind the same trait. It reports nothing healthy until
+  it has [aligned](../glossary.md) from 2 s of readings. Its health follows fusion-nav's validity
+  except where this contract differs: horizontal counts only once GNSS aids it (fusion-nav counts
+  a static start's position as known), and height counts while barometer readings are accepted
+  (fusion-nav calls a moving start's height unknown until GNSS). Rejected: 0 for an unknown position
   (on the sim, a waypoint 10 m away flew the copter 489 m off in 30 s, tilted up to 39°, as the 0
   never moved); a single health level (it can't say which fallback still works); `health` with
   a healthy default (an estimator that forgot it would pass an arming check); raw pressure in

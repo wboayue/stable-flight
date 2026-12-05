@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `--estimator fusion-nav` (#92) on `copter-manual-realflight` and `copter-companion-realflight`
+  flies on the board estimator; on `copter-auto-realflight`, `--estimator` picks the estimator
+  recorded beside the truth. The examples log `estimator ready` once the tilt is trusted.
 - `copter-manual-realflight --estimator complementary` (#79) flies on the reference filter's
   estimate, from sensor readings synthesized from RealFlight's true state.
 - `copter-manual-realflight` and `copter-auto-realflight` run that filter beside every flight, and
