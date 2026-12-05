@@ -17,9 +17,11 @@
 //!
 //! An estimator runs beside the flight on sensor readings synthesized from RealFlight's true
 //! state, and the record has both states (`stable_flight_sitl::estimation::EstimationColumns`).
-//! `--estimator` picks the one to fly on: the truth (the default), or the reference filter's
-//! estimate, as a board would. That filter has no horizontal position, which the stick modes
-//! don't need; without one QGC shows the altitude and the landed state but no place on the map.
+//! `--estimator` picks the one to fly on: the truth (the default), the reference filter's
+//! estimate, or the board estimator's (`fusion-nav`), as a board would. Neither has a horizontal
+//! position, which the stick modes don't need; without one QGC shows the altitude and the landed
+//! state but no place on the map. `fusion-nav` aligns from 2 s at rest before it trusts the
+//! tilt: arm after the log says `estimator ready`.
 //!
 //! ```text
 //! cargo run -p stable-flight-bridge   # once, in a second terminal
@@ -29,14 +31,16 @@
 //! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --link-peer 192.168.1.30:14561
 //! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --record flight.csv
 //! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --estimator complementary --record flight.csv
+//! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --estimator fusion-nav --record flight.csv
 //! ```
 
 use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
 use env_logger::Builder;
-use log::{debug, warn};
+use log::{debug, info, warn};
 
+use stable_flight::estimation::Estimator;
 use stable_flight::estimation::complementary::ComplementaryFilter;
 use stable_flight::estimation::synthetic::SensorModel;
 use stable_flight::guidance::copter::CopterGuidance;
@@ -45,7 +49,7 @@ use stable_flight::{Commander, FlightLoop, FlyOn, Sensed};
 use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::commanders::{Extreme3DCommander, SpektrumCommander};
-use stable_flight_sitl::estimation::RecordedSensed;
+use stable_flight_sitl::estimation::{EstimatorChoice, RecordedSensed};
 use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
@@ -95,13 +99,27 @@ enum EstimatorKind {
     Truth,
     /// The reference filter's estimate (`ComplementaryFilter`).
     Complementary,
+    /// The board estimator's (`FusionNav`), which aligns from 2 s at rest first.
+    FusionNav,
+}
+
+impl EstimatorKind {
+    /// The estimator that runs beside the flight, or flies it.
+    fn estimator(self) -> EstimatorChoice {
+        match self {
+            EstimatorKind::Truth | EstimatorKind::Complementary => {
+                EstimatorChoice::Complementary(ComplementaryFilter::default())
+            }
+            EstimatorKind::FusionNav => EstimatorChoice::FusionNav(Box::default()),
+        }
+    }
 }
 
 impl From<EstimatorKind> for FlyOn {
     fn from(estimator: EstimatorKind) -> Self {
         match estimator {
             EstimatorKind::Truth => FlyOn::Truth,
-            EstimatorKind::Complementary => FlyOn::Estimate,
+            EstimatorKind::Complementary | EstimatorKind::FusionNav => FlyOn::Estimate,
         }
     }
 }
@@ -141,12 +159,12 @@ fn fly(commander: impl Commander, args: &Args) {
     ))
     .with_reconnect(connect);
 
-    // Sensor readings synthesized from the true state feed the reference filter; the loop flies
-    // on the state `--estimator` picks.
+    // Sensor readings synthesized from the true state feed an estimator; the loop flies on the
+    // state `--estimator` picks.
     let vehicle = RecordedSensed::new(Sensed::new(
         vehicle,
         SensorModel::default(),
-        ComplementaryFilter::default(),
+        args.estimator.estimator(),
         args.estimator.into(),
     ));
 
@@ -178,7 +196,12 @@ fn fly(commander: impl Commander, args: &Args) {
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
+    let mut estimator_ready = false;
     runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
+        if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
+            estimator_ready = true;
+            info!("estimator ready: tilt trusted");
+        }
         match poller.poll(flight_loop) {
             Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
                 debug!("link: {stats:?}");

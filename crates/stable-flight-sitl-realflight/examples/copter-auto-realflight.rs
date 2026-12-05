@@ -14,16 +14,18 @@
 //! host defaults to `10.211.55.3:8080` via `--host`; the link addresses are `--link-bind` and
 //! `--link-peer`. `--record` writes one row per tick (`CopterColumns`).
 //!
-//! It flies on RealFlight's true state. The reference filter runs beside it on sensor readings
-//! synthesized from that state, and the record has both (`EstimationColumns`), so the filter's
-//! error shows on a route that repeats. A script can't fly on that filter's estimate: it has no
-//! horizontal position to start from. `copter-manual-realflight --estimator` flies on it.
+//! It flies on RealFlight's true state. An estimator runs beside it on sensor readings
+//! synthesized from that state, and the record has both (`EstimationColumns`), so the
+//! estimator's error shows on a route that repeats. `--estimator` picks it: the reference filter
+//! (the default) or the board's (`fusion-nav`). A script can't fly on either's estimate: neither
+//! has a horizontal position to start from. `copter-manual-realflight --estimator` flies on them.
 //!
 //! ```text
 //! cargo run -p stable-flight-bridge   # once, in a second terminal
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --end loop
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --end land --record fig8.csv
+//! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --record fig8.csv
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- flights/wide.csv --host 192.168.1.20:8080
 //! ```
 
@@ -42,7 +44,7 @@ use stable_flight::{FlightLoop, FlyOn, Sensed};
 use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::commanders::ScriptCommander;
-use stable_flight_sitl::estimation::RecordedSensed;
+use stable_flight_sitl::estimation::{EstimatorChoice, RecordedSensed};
 use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
@@ -77,6 +79,27 @@ struct Args {
     /// Write one CSV row per tick to this file.
     #[arg(long)]
     record: Option<String>,
+    /// Estimator recorded beside the truth.
+    #[arg(long, value_enum, default_value_t = Beside::Complementary)]
+    estimator: Beside,
+}
+
+/// `--estimator`: the estimator that runs beside the flight.
+#[derive(Clone, Copy, ValueEnum)]
+enum Beside {
+    /// The reference filter (`ComplementaryFilter`).
+    Complementary,
+    /// The board estimator (`FusionNav`).
+    FusionNav,
+}
+
+impl From<Beside> for EstimatorChoice {
+    fn from(beside: Beside) -> Self {
+        match beside {
+            Beside::Complementary => EstimatorChoice::Complementary(ComplementaryFilter::default()),
+            Beside::FusionNav => EstimatorChoice::FusionNav(Box::default()),
+        }
+    }
 }
 
 /// `--end`: the core [`RouteEnd`], as a CLI value.
@@ -127,12 +150,12 @@ fn main() {
     ))
     .with_reconnect(connect);
 
-    // Sensor readings synthesized from the true state feed the reference filter, whose estimate
-    // is recorded beside the truth the loop flies on.
+    // Sensor readings synthesized from the true state feed the `--estimator`, whose estimate is
+    // recorded beside the truth the loop flies on.
     let vehicle = RecordedSensed::new(Sensed::new(
         vehicle,
         SensorModel::default(),
-        ComplementaryFilter::default(),
+        EstimatorChoice::from(args.estimator),
         FlyOn::Truth,
     ));
 
