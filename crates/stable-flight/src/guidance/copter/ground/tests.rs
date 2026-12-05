@@ -369,6 +369,39 @@ fn a_waypoint_at_the_known_grounds_height_lands_from_the_air() {
     check!(aim.altitude_m.is_nan());
 }
 
+/// A landing on a waypoint at the ground's height, once begun, keeps landing past the landing
+/// radius: a descent that drifts out of it still idles, and a vehicle idling outside it stays
+/// idle with its altitude reading under the ground, rather than reading the crossing height as
+/// a climb (#717).
+#[test]
+fn a_begun_landing_holds_past_the_landing_radius() {
+    let waypoint = waypoint_at(0.0);
+    // Descended over the waypoint until the target is below the crossing height, then drifted
+    // 1.2 m across.
+    let mut guidance = armed_on_ground();
+    guide(&mut guidance, &flying(), &at(3.0, 0.0));
+    for _ in 0..(5.0 / DT) as usize {
+        guide(&mut guidance, &waypoint, &at(0.3, -0.5));
+    }
+    let drifted = VehicleState {
+        position_m: Vec3::new(1.2, 0.0, 0.0),
+        ..at(0.0, 0.0)
+    };
+    let idle_s = seconds_to_idle(&mut guidance, &waypoint, &drifted, 5.0);
+    check!(idle_s.is_some(), "drifted descent: {idle_s:?}");
+
+    // Idling 1.2 m across, the altitude reading noisy under and over the ground.
+    let readings_m = [0.0, -0.005, -0.02, 0.02];
+    for (tick, reading_m) in readings_m.iter().cycle().take(400).enumerate() {
+        let state = VehicleState {
+            position_m: Vec3::new(1.2, 0.0, *reading_m),
+            ..at(0.0, 0.0)
+        };
+        let setpoint = guide(&mut guidance, &waypoint, &state);
+        check!(setpoint.idle(), "tick {tick} at {reading_m} m");
+    }
+}
+
 /// Landing on a waypoint at the ground's height, the target descends no faster than the land
 /// speed; crossing to it, or flying to any other waypoint (above or below the ground's
 /// height), at the descent limit (#717).

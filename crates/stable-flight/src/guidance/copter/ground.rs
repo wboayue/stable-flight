@@ -296,7 +296,8 @@ impl CopterGuidance {
     ///   [`AIM_BELOW_GROUND_MARGINS`] margins below that ground, descending no faster than
     ///   [`land_speed_mps`](super::CopterGuidanceConfig::land_speed_mps): a landing.
     /// - Further out, or with the distance unknown, it holds the ground margin over the ground,
-    ///   so the vehicle crosses to the waypoint without meeting the ground on the way.
+    ///   so the vehicle crosses to the waypoint without meeting the ground on the way, unless
+    ///   the landing has begun: the target already below that height, or the vehicle landed.
     ///
     /// A target stopped at the ground's height never reads a touchdown: it isn't descending,
     /// and a vehicle resting under it holds about hover thrust, too much for the low-thrust
@@ -322,8 +323,16 @@ impl CopterGuidance {
         if !(ground_m - margin_m..=ground_m + margin_m).contains(&waypoint_m) {
             return as_given;
         }
-        // `contains` is false for an unknown distance: crossing, not landing.
-        if !(0.0..=self.config.ground.landing_radius_m).contains(&distance_m) {
+        // `contains` is false for an unknown distance: crossing, not landing. A landing under
+        // way (the target already below the floor) or done keeps landing past the radius, so
+        // a landed vehicle whose altitude reads a few millimeters under the ground doesn't
+        // read the floor as a climb and spool up (verifier's probe: −5 mm, 1.2 m across).
+        let landing_begun = self.ground.landed == Some(true)
+            || self
+                .altitude_target_m
+                .is_some_and(|target_m| target_m < ground_m + margin_m);
+        let within_radius = (0.0..=self.config.ground.landing_radius_m).contains(&distance_m);
+        if !within_radius && !landing_begun {
             return WaypointAim {
                 altitude_m: ground_m + margin_m,
                 ..as_given
