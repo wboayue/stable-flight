@@ -4,6 +4,9 @@
 mod common;
 
 use assert2::check;
+use stable_flight::commanders::{
+    FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
+};
 use stable_flight::estimation::complementary::ComplementaryFilter;
 use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
 use stable_flight::estimation::{Estimator, EstimatorHealth};
@@ -12,8 +15,8 @@ use stable_flight::mixers::TableMixer;
 use stable_flight::nalgebra::UnitQuaternion;
 use stable_flight::stabilizers::copter::CopterStabilizer;
 use stable_flight::{
-    AltitudeHoldCommand, Command, Commander, ControlInput, FlightLoop, FlyOn, Sensed, Vec2, Vec3,
-    VehicleState, WaypointCommand, wrap_angle,
+    AltitudeHoldCommand, Command, Commander, ControlInput, FlightLoop, FlightRegime, FlyOn, Sensed,
+    Vec2, Vec3, VehicleState, WaypointCommand, wrap_angle,
 };
 use stable_flight_sim::{SimCopter, airframes};
 
@@ -23,6 +26,15 @@ use common::{Plant, fly};
 struct ClimbThen<F> {
     elapsed_s: f32,
     then: F,
+}
+
+impl<F> ClimbThen<F> {
+    fn new(then: F) -> Self {
+        Self {
+            elapsed_s: 0.0,
+            then,
+        }
+    }
 }
 
 impl<F: FnMut(f32) -> ControlInput> Commander for ClimbThen<F> {
@@ -39,8 +51,8 @@ impl<F: FnMut(f32) -> ControlInput> Commander for ClimbThen<F> {
     }
 }
 
-type SensedLoop<F> = FlightLoop<
-    ClimbThen<F>,
+type SensedLoop<C> = FlightLoop<
+    C,
     Sensed<SimCopter, ComplementaryFilter>,
     CopterGuidance,
     CopterStabilizer,
@@ -48,17 +60,14 @@ type SensedLoop<F> = FlightLoop<
     (),
 >;
 
-/// `plant` on the ground, flown on the estimate from `sensors`, primed.
-fn sensed_loop<F: FnMut(f32) -> ControlInput>(
+/// `plant` on the ground, flown by `commander` on the estimate from `sensors`, primed.
+fn sensed_loop<C: Commander>(
     plant: &Plant,
     sensors: SensorModelConfig,
-    then: F,
-) -> SensedLoop<F> {
+    commander: C,
+) -> SensedLoop<C> {
     let mut flight_loop = FlightLoop::new(
-        ClimbThen {
-            elapsed_s: 0.0,
-            then,
-        },
+        commander,
         Sensed::new(
             plant.vehicle(),
             SensorModel::new(sensors),
@@ -114,7 +123,7 @@ struct Flown {
 
 /// A minute of [`stick_pushes`] on `plant`, flown on the estimate from `sensors`.
 fn fly_stick_pushes(plant: &Plant, sensors: SensorModelConfig) -> Flown {
-    let mut flight_loop = sensed_loop(plant, sensors, stick_pushes);
+    let mut flight_loop = sensed_loop(plant, sensors, ClimbThen::new(stick_pushes));
     let mut flown = Flown {
         tilt_error_deg: 0.0,
         heading_error_deg: 0.0,
@@ -224,13 +233,17 @@ fn a_waypoint_with_no_position_to_fly_by_is_hovered_level() {
     const OFF_M: f32 = 0.1;
 
     let plant = Plant::clean(airframes::quad_x());
-    let mut flight_loop = sensed_loop(&plant, SensorModelConfig::noise_free(), |_| {
-        ControlInput::Waypoint(WaypointCommand {
-            position_m: Vec2::new(10.0, 0.0),
-            altitude_m: 8.0,
-            ..Default::default()
-        })
-    });
+    let mut flight_loop = sensed_loop(
+        &plant,
+        SensorModelConfig::noise_free(),
+        ClimbThen::new(|_| {
+            ControlInput::Waypoint(WaypointCommand {
+                position_m: Vec2::new(10.0, 0.0),
+                altitude_m: 8.0,
+                ..Default::default()
+            })
+        }),
+    );
     let mut tilt_deg = 0.0_f32;
     fly(&mut flight_loop, 40.0, |flight_loop, _| {
         let truth = flight_loop.vehicle().truth();
@@ -250,4 +263,111 @@ fn a_waypoint_with_no_position_to_fly_by_is_hovered_level() {
         horizontal: false,
     };
     check!(vehicle.estimator().health() == everything_but_horizontal);
+}
+
+/// A link that arms, climbs, and hovers on altitude hold, flies `stick` for its last 2 s, and goes
+/// quiet.
+struct LostLink {
+    elapsed_s: f32,
+    stick: f32,
+    requested_arm: bool,
+    armed: bool,
+}
+
+impl LostLink {
+    /// When it arms, once the failsafe has taken the link up, and how long it climbs, in s.
+    const ARM_S: f32 = 2.0;
+    const CLIMB_S: f32 = 4.0;
+    /// When it was last heard, in s.
+    const LAST_HEARD_S: f32 = 14.0;
+
+    fn new(stick: f32) -> Self {
+        Self {
+            elapsed_s: 0.0,
+            stick,
+            requested_arm: false,
+            armed: false,
+        }
+    }
+}
+
+impl Commander for LostLink {
+    fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        if self.elapsed_s >= Self::ARM_S && !self.requested_arm {
+            self.requested_arm = true;
+            self.armed = true;
+        }
+        let climb = if self.elapsed_s < Self::ARM_S + Self::CLIMB_S {
+            1.0
+        } else if self.elapsed_s > Self::LAST_HEARD_S - 2.0 {
+            self.stick
+        } else {
+            0.0
+        };
+        Command::new(
+            self.armed,
+            ControlInput::AltitudeHold(AltitudeHoldCommand {
+                climb,
+                ..Default::default()
+            }),
+        )
+    }
+}
+
+impl LinkedCommander for LostLink {
+    fn since_update_s(&self) -> Option<f32> {
+        Some((self.elapsed_s - Self::LAST_HEARD_S).max(0.0))
+    }
+
+    fn sync_arm(&mut self, armed: bool) {
+        self.armed = armed;
+    }
+
+    fn sync_regime(&mut self, _regime: FlightRegime) {}
+}
+
+#[test]
+fn a_lost_link_holds_the_height_without_a_position() {
+    /// The furthest the height may go from where the hold took over, in m, over 30 s: a third
+    /// over the worst measured here, 0.071 m from a hover and 1.57 m from a full climb, which is
+    /// the braking (#715).
+    const FROM_HOVER_M: f32 = 0.1;
+    const FROM_CLIMB_M: f32 = 2.1;
+
+    let failsafe = FailsafeConfig::default();
+    let engaged_s = LostLink::LAST_HEARD_S + failsafe.timeout_s;
+    for (stick, band_m) in [(0.0, FROM_HOVER_M), (1.0, FROM_CLIMB_M)] {
+        // Motors 10% weak, as tuned, and 10% strong: hover thrust alone sinks or climbs.
+        for thrust in [0.9, 1.0, 1.1] {
+            for seed in [0, 10] {
+                let mut plant = Plant::clean(airframes::quad_x());
+                plant.perturbations.motor_thrust_scale = [thrust; 8];
+                let sensors = SensorModelConfig {
+                    seed,
+                    ..Default::default()
+                };
+                let commander = FailsafeCommander::new(
+                    LostLink::new(stick),
+                    HoldCommander::default(),
+                    failsafe,
+                )
+                .expect("valid config");
+                let mut flight_loop = sensed_loop(&plant, sensors, commander);
+                let mut held_m = 0.0;
+                let mut off_m = 0.0_f32;
+                fly(&mut flight_loop, engaged_s + 30.0, |flight_loop, t| {
+                    let height_m = flight_loop.vehicle().truth().position_m.z;
+                    if t <= engaged_s {
+                        held_m = height_m;
+                    } else {
+                        off_m = off_m.max((height_m - held_m).abs());
+                    }
+                });
+                let row = format!("stick {stick}, thrust {thrust}, seed {seed}");
+                check!(held_m > 5.0, "{row}: should be flying");
+                check!(off_m < band_m, "{row}: left {held_m:.1} m by {off_m:.3} m");
+            }
+        }
+    }
 }

@@ -412,22 +412,39 @@ fn hold_latches_where_it_was_engaged_and_never_arms() {
 }
 
 #[test]
-fn hold_retries_the_latch_until_the_position_is_finite() {
+fn hold_latches_altitude_and_position_apart_each_once_finite() {
+    const NAN: f32 = f32::NAN;
+    // (state, expected target (x, y, altitude)), the first engaged at, then flown in sequence.
+    let ticks = [
+        (at(NAN, 0.0, NAN), (NAN, NAN, NAN)), // nothing to hold: level, hover thrust
+        (at(0.0, NAN, 5.0), (NAN, NAN, 5.0)), // half a position isn't one
+        (at(NAN, NAN, 6.0), (NAN, NAN, 5.0)), // the altitude stays latched
+        (at(7.0, 8.0, 9.0), (7.0, 8.0, 5.0)),
+        (at(0.0, 0.0, 0.0), (7.0, 8.0, 5.0)),
+        (at(NAN, NAN, NAN), (7.0, 8.0, 5.0)),
+    ];
+    let armed = Command::new(true, hover_at(20.0));
     let mut hold = HoldCommander::default();
-    hold.engage(&at(f32::NAN, 0.0, 5.0), &Command::new(true, hover_at(20.0)));
+    hold.engage(&ticks[0].0, &armed);
+    for (i, (state, (x, y, altitude))) in ticks.iter().enumerate() {
+        let (target, arm) = hold_target(&mut hold, state);
+        check!(arm, "tick {i}");
+        let held = [target.position_m.x, target.position_m.y, target.altitude_m];
+        for (held, expected) in held.into_iter().zip([*x, *y, *altitude]) {
+            check!(
+                held == expected || (held.is_nan() && expected.is_nan()),
+                "tick {i}: {target:?}"
+            );
+        }
+    }
 
-    let (target, arm) = hold_target(&mut hold, &at(0.0, f32::NAN, 5.0));
-    check!(arm);
+    hold.engage(&at(NAN, NAN, 3.0), &armed);
+    let (target, _) = hold_target(&mut hold, &at(NAN, NAN, 4.0));
+    check!(target.altitude_m == 3.0, "re-engaged: latched afresh");
     check!(
         target.position_m.x.is_nan(),
-        "no position: a NaN waypoint (level, hover thrust)"
+        "re-engaged: forgets the old point"
     );
-    check!(target.altitude_m.is_nan());
-
-    let (target, _) = hold_target(&mut hold, &at(7.0, 8.0, 9.0));
-    check!((target.position_m.x, target.position_m.y, target.altitude_m) == (7.0, 8.0, 9.0));
-    let (target, _) = hold_target(&mut hold, &at(0.0, 0.0, 0.0));
-    check!(target.altitude_m == 9.0, "latched once finite");
 }
 
 #[test]

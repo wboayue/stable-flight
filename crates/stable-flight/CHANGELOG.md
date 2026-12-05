@@ -95,6 +95,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Alia 250's three recorded roll windows read feedforward 2.09 to 3.12, 2.80 to 3.17 refined
   (#694).
 
+### Fixed
+
+- `HoldCommander`, and `AutotuneHold` with it, holds the height of a vehicle with no horizontal
+  position, such as one flown on `ComplementaryFilter` (#715). It waited for a full position
+  before it held anything, so on a lost link such a vehicle flew hover thrust and climbed or
+  sank by however far that was off.
+
 ## [0.3.0] - 2026-11-12
 
 ### Added

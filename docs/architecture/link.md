@@ -94,7 +94,10 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
 * **Falls back** when the primary has gone `timeout_s` without a message, or was never heard: it
   starts in the fallback. The `Fallback` is engaged once per switch with the current state and
   the last command flown; `HoldCommander` latches that position and arm state, or, if that
-  command was an armed land, finishes the land at the same position (as PX4 does).
+  command was an armed land, finishes the land at the same position (as PX4 does). It latches the
+  altitude apart from the horizontal position, so a vehicle without one holds its height and
+  drifts with the wind; landing there instead is
+  [#421](https://github.com/wboayue/stable-flight/issues/421).
 * **Returns** only after the primary has been fresh for `recover_after_s` without a break, and
   the fallback allows it (`can_release`: a landing must finish).
 * **Arming:** the fallback may keep the vehicle armed or disarm it but never arms it; a fresh
