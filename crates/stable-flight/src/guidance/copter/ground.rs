@@ -41,9 +41,10 @@ pub struct GroundConfig {
     /// still to read as on the ground: a target that far below and a vehicle not following it
     /// means something holds it up. In the air the vehicle keeps up with a sinking target to
     /// within its tracking error, centimeters on the sim. Waypoint flight's target must be as
-    /// far above a landed vehicle to lift it off. Higher: a slow push on the ground idles
-    /// later, and a low waypoint stays on the ground; lower: a lagging sink reads as grounded
-    /// sooner. In `(0, 1]`. Defaults to [`DEFAULT_GROUNDED_TARGET_SHARE`].
+    /// far above a landed vehicle to lift it off, and a liftoff must rise as far to read as
+    /// airborne: one margin sets all three. Higher: a slow push on the ground idles later, a
+    /// low waypoint stays on the ground, and a liftoff reads airborne higher; lower: a lagging
+    /// sink reads as grounded sooner. In `(0, 1]`. Defaults to [`DEFAULT_GROUNDED_TARGET_SHARE`].
     pub grounded_target_share: f32,
 }
 
@@ -240,6 +241,8 @@ impl CopterGuidance {
         let landed = match self.ground.landed {
             Some(landed) => landed,
             None => {
+                // Entering a flight that reads the ground: landed if the last setpoint idled
+                // and the vehicle is within `airborne_height_m` of the ground.
                 let landed = self.ground.last_idle
                     && self.wind.on_ground(airborne_height_m, estimated_state);
                 self.ground.landed = Some(landed);

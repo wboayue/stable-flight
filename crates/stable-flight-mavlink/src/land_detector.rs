@@ -19,7 +19,8 @@ const LANDED_HEIGHT_M: f32 = 0.2;
 /// Armed, the flight controller's ground reading decides when it has one
 /// ([`TelemetryRecord::landed`](stable_flight::TelemetryRecord::landed): altitude-hold, waypoint,
 /// and land flight), at any height, so a landing armed above home (a rooftop) reads on the
-/// ground. Without one, it reports in the air above 0.5 m over home and landed again below
+/// ground. Without one (a piloted attitude or rate mode, or a reading the flight controller
+/// dropped on a mode change), it reports in the air above 0.5 m over home and landed again below
 /// 0.2 m; between the two the previous state holds, so hovering near one doesn't flicker the
 /// state, and a landing above home reads in the air until disarmed. In the air in
 /// [`ControlMode::Land`] reports landing.

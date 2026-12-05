@@ -46,7 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** waypoint and land flight idle on the ground (#395), as altitude
   hold does: a descending target the vehicle doesn't follow for 1 s, a quarter of the leash
   below it, lands it, and the setpoint idles at zero thrust until a climb is asked for. Armed
-  under a waypoint at or below the ground, the motors idle; one above lifts off at once. Altitude-hold,
+  on the ground under a waypoint at or below it, the motors idle; one more than a quarter of
+  the leash above lifts off at once. A descent from the air to a waypoint at the ground's
+  height reads no touchdown, since its target stops descending (#717). Altitude-hold,
   waypoint, and land flight share the reading, which a VTOL's guidance pauses outside hover. A
   land its commander disarms (`TouchdownDetector`) still disarms first, 1 s after the descent
   stops; one held armed (a link's) idles 1.4 s after touching the ground on the sim.
@@ -57,7 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   liftoff after arming still starts the trim from zero (#712).
 - **Breaking (behavior):** an idle setpoint's heading follows the vehicle's (#443): the
   heading loop asks no yaw moment on the ground, and the next liftoff holds the heading the
-  vehicle landed at. At ground idle the yaw stick no longer slews the heading target.
+  vehicle landed at. At idle, including a piloted throttle chopped in the air, the yaw stick no longer slews the
+  heading target.
 - **Breaking:** `TelemetryRecord` and `testing::RecordedTick` gain `landed` (#395): struct
   literals add it.
 - **Breaking:** `CopterGuidanceConfig::altitude_hold` (#441): struct literals add it (or
