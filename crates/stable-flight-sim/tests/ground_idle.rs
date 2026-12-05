@@ -10,9 +10,9 @@ use std::rc::Rc;
 use assert2::check;
 use stable_flight::{
     AltitudeHoldCommand, Command, Commander, ControlInput, LandCommand, TelemetryPublisher,
-    TelemetryRecord, Vec2, VehicleState, WaypointCommand, wrap_angle,
+    TelemetryRecord, Vec2, Vec3, VehicleState, WaypointCommand, wrap_angle,
 };
-use stable_flight_sim::airframes;
+use stable_flight_sim::{Wind, airframes};
 
 use common::yaw::{QUADCOPTER_X_YAW_RATE, quadcopter_x_yaw, yaw_trimmed};
 use common::{Plant, fly, pipeline};
@@ -341,6 +341,53 @@ fn a_fast_leg_to_a_ground_level_waypoint_never_idles_in_the_air() {
         );
         check!(watch.landed.get() == Some(true), "{name}");
     }
+}
+
+/// Most a descent in a 12 m/s crosswind may take from touching the ground to idling, in s:
+/// measured 1.34 s on quad_x, sliding 1.52 m/s downwind at idle; the 1.8 s of
+/// [`WAYPOINT_TO_IDLE_S`] leaves 0.46 s.
+const CROSSWIND_TO_IDLE_S: f32 = WAYPOINT_TO_IDLE_S;
+
+/// A descent from 3 m to a waypoint at the ground's height in a 12 m/s crosswind idles once
+/// down, though the wind slides the vehicle past `max_horizontal_mps` along the ground within
+/// the touchdown hold: the speed gates only the hold's start. Gated throughout, quad_x never
+/// idled and skated 48 m downwind at hover thrust (#720).
+#[test]
+fn a_descent_in_a_strong_crosswind_idles_while_sliding() {
+    const DESCEND_AT_S: f32 = 10.0;
+    let wind = Wind {
+        steady_mps: Vec3::new(0.0, 12.0, 0.0),
+        ..Default::default()
+    };
+    let script = Script::new(|t| {
+        ControlInput::Waypoint(WaypointCommand {
+            altitude_m: if t < DESCEND_AT_S { 3.0 } else { 0.0 },
+            ..Default::default()
+        })
+    });
+    let watch = Watch::default();
+    let plant = Plant::in_wind(airframes::quad_x(), wind);
+    let mut flight_loop = pipeline(&plant, script, watch.clone());
+    let (mut contact_s, mut idle_s) = (None, None);
+    fly(&mut flight_loop, DESCEND_AT_S + 20.0, |flight_loop, t| {
+        let state = flight_loop.state();
+        if t > DESCEND_AT_S && state.position_m.z < OFF_THE_GROUND_M && contact_s.is_none() {
+            contact_s = Some(t);
+        }
+        if flight_loop.setpoint().idle() && idle_s.is_none() {
+            idle_s = Some(t);
+        }
+    });
+    let (Some(contact_s), Some(idle_s)) = (contact_s, idle_s) else {
+        check!(false, "contact {contact_s:?}, idle {idle_s:?}");
+        return;
+    };
+    check!(
+        idle_s - contact_s < CROSSWIND_TO_IDLE_S,
+        "{} s",
+        idle_s - contact_s
+    );
+    check!(watch.landed.get() == Some(true));
 }
 
 /// Most QuadCopterX's heading may swing in the 8 s after a liftoff from ground idle, armed

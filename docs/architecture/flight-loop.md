@@ -127,13 +127,15 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   because the altitude loop asks for zero thrust in the air (shedding a climb) and a piloted
   idle throttle needn't be exactly zero. Altitude-hold, waypoint, and land flight read the
   ground themselves (`GroundConfig`): a descending target the vehicle doesn't follow for a
-  second means the ground holds it up, unless it crosses faster than 1.5 m/s, as PX4's
-  ground contact requires (`LNDMC_XY_VEL_MAX`): at full tilt, a fast leg down to a low
-  waypoint can't follow its target either, and idled at 0.66 m on the sim
-  ([#720](https://github.com/wboayue/stable-flight/issues/720)). Rejected for that: no large
-  tilt request, as ArduPilot's land detector requires (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°),
-  which kept a landing in an 8 m/s crosswind from ever idling; and low filtered acceleration
-  (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise passes. A climb lifts it off; waypoint flight's climb must
+  second means the ground holds it up, unless that second starts with it crossing faster
+  than 1.5 m/s, as PX4's ground contact requires (`LNDMC_XY_VEL_MAX`): at full tilt, a fast
+  leg down to a low waypoint can't follow its target either, and idled at 0.66 m on the sim
+  ([#720](https://github.com/wboayue/stable-flight/issues/720)). Only the start: gated
+  throughout, a landing in a 12 m/s crosswind slid past the limit and never idled. Rejected
+  for the fast leg: no large tilt request, as ArduPilot's land detector requires
+  (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°), which kept a landing in an 8 m/s crosswind from ever
+  idling; and low filtered acceleration (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise
+  passes. A climb lifts it off; waypoint flight's climb must
   be a quarter of the leash, so a waypoint just over the ground idles there instead of
   flipping between idle and a spool-up on the altitude estimate's noise. From the air, a
   target stopped at the ground's own height would read no touchdown, so a waypoint within

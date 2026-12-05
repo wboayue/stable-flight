@@ -193,6 +193,31 @@ fn a_vehicle_crossing_fast_never_lands() {
     }
 }
 
+/// The horizontal speed gates only the touchdown hold's start: a vehicle that began it slow,
+/// then slides past [`max_horizontal_mps`](GroundConfig::max_horizontal_mps) along the ground
+/// in wind, still idles once the hold runs out (#720).
+#[test]
+fn a_touchdown_begun_slow_idles_while_sliding() {
+    let mut guidance = armed_on_ground();
+    let input = waypoint_at(-5.0);
+    guide(&mut guidance, &flying(), &at(0.0, 0.0));
+    // Until the target runs a quarter of the leash below and the hold starts, at rest.
+    let hold_started_s = (1..=(5.0 / DT) as usize)
+        .find(|_| {
+            guide(&mut guidance, &input, &at(0.0, 0.0));
+            guidance.ground.grounded_s > 0.0
+        })
+        .map(|tick| tick as f32 * DT);
+    check!(hold_started_s.is_some());
+    let sliding = VehicleState {
+        velocity_mps: Vec3::new(0.0, 3.5, 0.0),
+        ..at(0.0, 0.0)
+    };
+    // The rest of the 1 s hold, sliding at 3.5 m/s.
+    let idle_s = seconds_to_idle(&mut guidance, &input, &sliding, 2.0);
+    check!(idle_s.is_some_and(|s| s < 1.1), "{idle_s:?}");
+}
+
 /// A level target below the vehicle (a waypoint it overshot, sinking back slower than
 /// `stopped_mps` while something else holds it up) never reads a touchdown: only a descending
 /// target does. Neither does any target while a VTOL flies outside hover, its wing able to

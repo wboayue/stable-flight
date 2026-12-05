@@ -72,13 +72,15 @@ pub struct GroundConfig {
     /// and sliding; lower: a waypoint the lateral loop settles wide of hovers over it instead
     /// of landing. Positive. Defaults to [`DEFAULT_LANDING_RADIUS_M`].
     pub landing_radius_m: f32,
-    /// Fastest, in m/s, the vehicle may move across and still read as held still by the
-    /// ground: one crossing faster is flying, however little it sinks. At full tilt, a vehicle
-    /// can't follow a target descending toward a low waypoint, so it sinks slower than
-    /// `stopped_mps` with its target well below, as on the ground. An unknown (NaN) speed, as
-    /// from an estimator without GPS, doesn't block a touchdown, as PX4's land detector
-    /// doesn't. Higher: a fast low crossing can idle in the air; lower: a vehicle sliding
-    /// after touchdown idles later. Positive. Defaults to [`DEFAULT_MAX_HORIZONTAL_MPS`].
+    /// Fastest, in m/s, the vehicle may move across and still start to read as held still by
+    /// the ground: one crossing faster is flying, however little it sinks. At full tilt, a
+    /// vehicle can't follow a target descending toward a low waypoint, so it sinks slower than
+    /// `stopped_mps` with its target well below, as on the ground. Once the touchdown hold has
+    /// started, speed no longer ends it, so wind that slides a landed vehicle along the ground
+    /// doesn't keep it from idling. An unknown (NaN) speed, as from an estimator without GPS,
+    /// doesn't block a touchdown, as PX4's land detector doesn't. Higher: a fast low crossing
+    /// can idle in the air; lower: a vehicle sliding after touchdown idles later. Positive.
+    /// Defaults to [`DEFAULT_MAX_HORIZONTAL_MPS`].
     pub max_horizontal_mps: f32,
 }
 
@@ -275,19 +277,22 @@ impl CopterGuidance {
     /// arming) within `airborne_height_m` of the ground it was primed on. A hover that low
     /// isn't landed: its last setpoint flew.
     ///
-    /// The ground holds it up when, for [`touchdown`](GroundConfig::touchdown)'s
-    /// `hold_s`, it stays slower than its `stopped_mps` while its target is at least
-    /// [`grounded_target_share`](GroundConfig::grounded_target_share) of the leash below
-    /// it, and moves across slower than
-    /// [`max_horizontal_mps`](GroundConfig::max_horizontal_mps). It needs no descent first, so a stick pushed down on a vehicle already resting on
-    /// the ground idles it: released less than a second after a touchdown, the RealFlight
-    /// QuadCopterX locked its height there and sat at hover thrust, and a later push couldn't
-    /// idle it (#441). The target condition keeps a slow sink in the air, which the vehicle
-    /// follows, from reading as a touchdown. The horizontal speed condition keeps a fast leg
-    /// down to a low waypoint, which the vehicle can't follow at full tilt, from reading as one:
-    /// on the sim, a 100 m leg to 0 m otherwise idled at 0.66 m crossing at 12.5 m/s (#720).
-    /// PX4's ground contact needs the same (`MulticopterLandDetector`'s horizontal movement,
-    /// `LNDMC_XY_VEL_MAX`).
+    /// The ground holds it up when, for [`touchdown`](GroundConfig::touchdown)'s `hold_s`, it stays
+    /// slower than its `stopped_mps` while its target is at least
+    /// [`grounded_target_share`](GroundConfig::grounded_target_share) of the leash below it, having
+    /// started that hold moving across slower than
+    /// [`max_horizontal_mps`](GroundConfig::max_horizontal_mps). It needs no descent first, so a
+    /// stick pushed down on a vehicle already resting on the ground idles it: released less than a
+    /// second after a touchdown, the RealFlight QuadCopterX locked its height there and sat at
+    /// hover thrust, and a later push couldn't idle it (#441). The target condition keeps a slow
+    /// sink in the air, which the vehicle follows, from reading as a touchdown. The horizontal
+    /// speed condition keeps a fast leg down to a low waypoint, which the vehicle can't follow at
+    /// full tilt, from reading as one: on the sim, a 100 m leg to 0 m otherwise idled at 0.66 m
+    /// crossing at 12.5 m/s (#720). PX4's ground contact needs the same
+    /// (`MulticopterLandDetector`'s horizontal movement, `LNDMC_XY_VEL_MAX`). It gates only the
+    /// start of the hold: in a 12 m/s crosswind on the sim, quad_x slid past it within the hold
+    /// after touching down, and gated throughout, it never idled and skated 48 m downwind at hover
+    /// thrust (#720).
     ///
     /// It also stands in for the low-thrust check of ArduPilot's and PX4's land detectors
     /// (`Copter::update_land_detector`'s motors at their lower limit,
@@ -420,7 +425,10 @@ impl CopterGuidance {
         let still = estimated_state.velocity_mps.z.abs() < config.touchdown.stopped_mps;
         // `>=` is false for a NaN speed: an unknown speed across doesn't keep it flying.
         let moving_across = estimated_state.velocity_mps.xy().norm() >= config.max_horizontal_mps;
-        self.ground.grounded_s = if still && target_below && !moving_across {
+        // Speed gates only the hold's start: a landed vehicle the wind slides along the
+        // ground keeps counting toward idle.
+        let holding = self.ground.grounded_s > 0.0;
+        self.ground.grounded_s = if still && target_below && (holding || !moving_across) {
             self.ground.grounded_s + dt
         } else {
             0.0
