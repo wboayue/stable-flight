@@ -60,8 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hold does: a descending target the vehicle doesn't follow for 1 s, a quarter of the leash
   below it, lands it, and the setpoint idles at zero thrust until a climb is asked for. Armed
   on the ground under a waypoint at or below it, the motors idle; one more than a quarter of
-  the leash above lifts off at once. A descent from the air to a waypoint at the ground's
-  height reads no touchdown, since its target stops descending (#717). Altitude-hold,
+  the leash above lifts off at once. From the air, a waypoint within a quarter of the leash
+  of the known ground (where guidance was primed on the ground, or last read landed) aims
+  half a leash below that ground, so the vehicle lands and idles there too (#717). Altitude-hold,
   waypoint, and land flight share the reading, which a VTOL's guidance pauses outside hover. A
   land its commander disarms (`TouchdownDetector`) still disarms first, 1 s after the descent
   stops; one held armed (a link's) idles 1.4 s after touching the ground on the sim.

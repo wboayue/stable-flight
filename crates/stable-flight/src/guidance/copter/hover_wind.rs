@@ -41,6 +41,11 @@ impl HoverWind {
         }
     }
 
+    /// The altitude, in meters, guidance was last primed on the ground at: `None` before.
+    pub(crate) fn ground_altitude_m(&self) -> Option<f32> {
+        self.ground_altitude_m
+    }
+
     /// Pauses or resumes the updates; the estimate is kept either way.
     pub(crate) fn set_paused(&mut self, paused: bool) {
         self.paused = paused;

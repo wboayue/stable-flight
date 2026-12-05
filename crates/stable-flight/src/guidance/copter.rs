@@ -775,7 +775,7 @@ impl Guidance for CopterGuidance {
         self.requested_accel_mps2 = Vec2::zeros();
         self.saturation = Saturation::default();
         self.hold = HoldState::default();
-        self.ground = GroundState::default();
+        self.ground = GroundState::primed(self.wind.ground_altitude_m());
     }
 
     /// `tilt` when the waypoint tilt request was capped at
@@ -937,9 +937,10 @@ impl CopterGuidance {
         waypoint_command: &WaypointCommand,
         estimated_state: &VehicleState,
     ) -> AttitudeSetpoint {
+        let waypoint_m = self.aimed_waypoint_m(waypoint_command.altitude_m);
         let target = self.descend_toward(
             dt,
-            waypoint_command.altitude_m,
+            waypoint_m,
             estimated_state.position_m.z,
             estimated_state.velocity_mps.z,
         );
@@ -1098,8 +1099,8 @@ impl CopterGuidance {
 
     /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
     /// target. A descending target that the vehicle doesn't follow reads a touchdown; a target
-    /// stopped at a waypoint doesn't, so a descent from the air to a waypoint at the ground's
-    /// height hovers on the ground rather than idling (#717). On the
+    /// stopped at a waypoint doesn't, so waypoint flight aims a waypoint at the known ground's
+    /// height below it ([`aimed_waypoint_m`](Self::aimed_waypoint_m)). On the
     /// ground ([`update_ground`](Self::update_ground)), a target within the ground margin above
     /// the vehicle idles the motors, and one past it lifts the vehicle off.
     fn fly_to(

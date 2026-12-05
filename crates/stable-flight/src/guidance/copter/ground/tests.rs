@@ -193,6 +193,55 @@ fn a_waypoint_from_the_ground_idles_or_lifts_off() {
     }
 }
 
+/// A waypoint descent from the air to within a quarter of the leash of the known ground (where
+/// guidance was primed on the ground, or last read landed) aims half a leash below it, so the
+/// ground stops a still-descending target and it idles. A waypoint past the margin, or over
+/// ground lower than the known one, hovers and never idles, its target no deeper than the aim
+/// (#717).
+#[test]
+fn a_waypoint_at_the_known_grounds_height_lands_from_the_air() {
+    // (case, ground the vehicle last landed on, waypoint, vehicle held at, idles)
+    let cases = [
+        ("at the primed ground", None, 0.0, 0.0, true),
+        ("within the margin", None, 0.25, 0.0, true),
+        ("past the margin", None, 0.26, 0.26, false),
+        (
+            "over ground lower than the known one",
+            None,
+            0.0,
+            -0.5,
+            false,
+        ),
+        ("on a roof it landed on", Some(20.0), 20.0, 20.0, true),
+    ];
+    for (case, roof_m, waypoint_m, held_m, idles) in cases {
+        let mut guidance = armed_on_ground();
+        if let Some(roof_m) = roof_m {
+            guide(&mut guidance, &flying(), &at(roof_m, 0.0));
+            seconds_to_idle(&mut guidance, &land(), &at(roof_m, 0.0), 5.0);
+            check!(guidance.landed() == Some(true), "{case}");
+            // Lifted off and flown on.
+            guide(&mut guidance, &flying(), &at(roof_m + 3.0, 0.0));
+        }
+        // Arriving from 3 m over the waypoint.
+        guide(&mut guidance, &flying(), &at(held_m + 3.0, 0.0));
+        let input = waypoint_at(waypoint_m);
+        for _ in 0..(3.0 / DT) as usize {
+            guide(&mut guidance, &input, &at(held_m + 3.0, -1.0));
+        }
+        let idle_s = seconds_to_idle(&mut guidance, &input, &at(held_m, 0.0), 10.0);
+        check!(idle_s.is_some() == idles, "{case}: {idle_s:?}");
+        if !idles {
+            // Past the margin the target stops at the waypoint; within it, at the aim.
+            let floor_m = if waypoint_m > 0.25 { waypoint_m } else { -0.5 };
+            let target_m = guidance.altitude_target_m.unwrap_or(f32::NAN);
+            check!(target_m >= floor_m - 1e-4, "{case}: {target_m}");
+        }
+    }
+    // A NaN waypoint passes through unaimed.
+    check!(armed_on_ground().aimed_waypoint_m(f32::NAN).is_nan());
+}
+
 /// The ground reading carries among altitude-hold, waypoint, and land flight, as the altitude
 /// target does: landed on the stick, a land idles at once. Attitude flight reads no ground, and
 /// leaving for it forgets the reading.
