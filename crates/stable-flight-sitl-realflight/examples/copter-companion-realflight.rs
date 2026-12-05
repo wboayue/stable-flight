@@ -21,28 +21,40 @@
 //!
 //! `--record <csv>` writes every tick's telemetry (sitl's `CopterColumns`).
 //!
+//! An estimator runs beside the flight on sensor readings synthesized from RealFlight's true
+//! state, and the record has both states (`stable_flight_sitl::estimation::EstimationColumns`).
+//! `--estimator` picks the one to fly on: the truth (the default), or the reference filter's
+//! estimate, as a board would. That filter has no horizontal position: QGC shows the altitude and
+//! the landed state but no place on the map, waypoints hover level, and a hold keeps the height
+//! while the quad drifts with the wind. On the in-repo simulator an autotune on that estimate
+//! fails at the roll angle stage, which ends the run on the gains it last kept (#715).
+//!
 //! ```text
 //! cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight
 //! cargo run --bin link_pilot   # in a second terminal
+//! cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight -- --estimator complementary --record flight.csv
 //! ```
 
 use std::time::Duration;
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use env_logger::Builder;
 use log::{debug, info, warn};
 
 use stable_flight::commanders::{
     AutotuneHold, AutotuneHoldConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
 };
+use stable_flight::estimation::complementary::ComplementaryFilter;
+use stable_flight::estimation::synthetic::SensorModel;
 use stable_flight::guidance::copter::CopterGuidance;
 use stable_flight::stabilizers::copter::CopterStabilizer;
 use stable_flight::tuning::autotune::{Autotune, Envelope, StagePlan};
-use stable_flight::{Commander, Configurable, FailsafeState, FlightLoop};
+use stable_flight::{Commander, Configurable, FailsafeState, FlightLoop, FlyOn, Sensed};
 use stable_flight_link::autotune::{self, AutotuneProgress};
 use stable_flight_link::fc::{FcLink, FcLinkConfig};
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::autotune::{HostTiming, log_event};
+use stable_flight_sitl::estimation::RecordedSensed;
 use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
@@ -72,9 +84,30 @@ struct Args {
     /// The companion's link address.
     #[arg(long, default_value = DEFAULT_BRIDGE_ADDR)]
     link_peer: String,
+    /// State to fly on.
+    #[arg(long, value_enum, default_value_t = EstimatorKind::Truth)]
+    estimator: EstimatorKind,
     /// Write every tick's telemetry to this CSV (sitl's `CopterColumns`).
     #[arg(long)]
     record: Option<String>,
+}
+
+/// `--estimator`: the state the flight loop gets.
+#[derive(Clone, Copy, ValueEnum)]
+enum EstimatorKind {
+    /// RealFlight's true state; the reference filter only runs beside it.
+    Truth,
+    /// The reference filter's estimate (`ComplementaryFilter`).
+    Complementary,
+}
+
+impl From<EstimatorKind> for FlyOn {
+    fn from(estimator: EstimatorKind) -> Self {
+        match estimator {
+            EstimatorKind::Truth => FlyOn::Truth,
+            EstimatorKind::Complementary => FlyOn::Estimate,
+        }
+    }
 }
 
 fn main() {
@@ -95,6 +128,15 @@ fn main() {
         connect().expect("Failed to create bridge"),
     ))
     .with_reconnect(connect);
+
+    // Sensor readings synthesized from the true state feed the reference filter; the loop flies
+    // on the state `--estimator` picks.
+    let vehicle = RecordedSensed::new(Sensed::new(
+        vehicle,
+        SensorModel::default(),
+        ComplementaryFilter::default(),
+        args.estimator.into(),
+    ));
 
     // Waypoint commands from the link become attitude setpoints here.
     let guidance = CopterGuidance::new(airframe.guidance);
@@ -122,7 +164,7 @@ fn main() {
     let commander =
         AutotuneHold::new(failsafe, AutotuneHoldConfig::default()).expect("valid hold config");
 
-    let recorder = CsvRecorder::create(args.record.as_deref(), CopterColumns)
+    let recorder = CsvRecorder::create(args.record.as_deref(), vehicle.columns(CopterColumns))
         .expect("failed to create the record CSV");
     let telemetry = (link, recorder);
     let mut flight_loop =
@@ -149,7 +191,7 @@ fn main() {
         // The autotune: the host's timing in, the link's requests, the pilot's override, then
         // a step of the run, each reported down the link.
         timing.update(stats, &mut tune);
-        tune.set_state_stale(flight_loop.vehicle().state_is_stale());
+        tune.set_state_stale(flight_loop.vehicle().sensed().vehicle().state_is_stale());
         let served = autotune::serve(&mut poller, &mut tune, flight_loop, LOOP_DT_S);
         match served.answer {
             Some(AutotuneProgress::Started) => info!("autotune: started from the link"),

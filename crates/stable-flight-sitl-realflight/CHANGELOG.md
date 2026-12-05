@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   estimate, from sensor readings synthesized from RealFlight's true state.
 - `copter-manual-realflight` and `copter-auto-realflight` run that filter beside every flight, and
   `--record` adds both states (sitl's `EstimationColumns`) (#79).
+- `copter-companion-realflight --estimator complementary` (#715) does the same from the link, and
+  it runs and records the filter beside every flight too.
 - `copter-companion-realflight --record <csv>` (#441): every tick's telemetry, sitl's
   `CopterColumns`.
 - `copter-companion-realflight` autotunes from the link (#307): the copter design search

@@ -79,7 +79,7 @@ cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight --
 # Spektrum transmitter through the WS3000T dongle instead
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --commander spektrum
 # Flies on the reference estimator, from synthesized sensors; the record has the true state too.
-# QGC then shows no position, altitude, or home (https://github.com/wboayue/stable-flight/issues/715)
+# That has no horizontal position: QGC shows the altitude and landed state, but no place on the map
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --estimator complementary --record flight.csv
 
 # eXplora VTOL tailsitter on TailsitterGuidance/TailsitterStabilizer: D-pad Right asks for plane
@@ -128,6 +128,9 @@ cargo run -p stable-flight-sitl-realflight --example surface-probe-realflight --
 # (in place of the bridge). Stop the pilot mid-flight and the quad holds. Or: just fly-companion, just link-pilot
 cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight
 cargo run --bin link_pilot
+# The same on the reference estimator, flown from QGC's virtual joystick through the bridge; a hold
+# keeps the height but drifts with the wind
+cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight -- --estimator complementary --record flight.csv
 # The same, autotuned from the link: link_pilot starts the copter design search after its hover
 # and lands when it ends (or QGC through the bridge's MAVLink Actions, its README)
 cargo run --bin link_pilot -- --autotune

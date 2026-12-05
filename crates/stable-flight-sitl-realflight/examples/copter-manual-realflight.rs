@@ -19,8 +19,7 @@
 //! state, and the record has both states (`stable_flight_sitl::estimation::EstimationColumns`).
 //! `--estimator` picks the one to fly on: the truth (the default), or the reference filter's
 //! estimate, as a board would. That filter has no horizontal position, which the stick modes
-//! don't need; without one the bridge sends QGC no global position, altitude, home, or landed
-//! state (#715).
+//! don't need; without one QGC shows the altitude and the landed state but no place on the map.
 //!
 //! ```text
 //! cargo run -p stable-flight-bridge   # once, in a second terminal
