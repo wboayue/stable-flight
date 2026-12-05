@@ -1,6 +1,6 @@
-//! Ground idle on `quad_x`: guidance reads the ground in altitude-hold, waypoint, and land
+//! Ground idle on the sim's copters: guidance reads the ground in altitude-hold, waypoint, and land
 //! flight, marks the setpoint idle there up to liftoff, and the stabilizer holds its integrals
-//! out of the moments meanwhile (#395, #397, #443).
+//! out of the moments meanwhile (#395, #397, #443, #717).
 
 mod common;
 
@@ -190,6 +190,75 @@ fn a_waypoint_just_above_the_ground_idles_there() {
             "{altitude_m} m: {idle_ticks} of {ticks} idle"
         );
         check!(watch.landed.get() == Some(stays), "{altitude_m} m");
+    }
+}
+
+/// Most a waypoint descent to the ground's height may take from touching the ground to idling,
+/// in s: measured 1.40 s (quad_x), 1.43 s (heavy_quad), and 1.47 s (alia250_hover), the
+/// target aimed half a leash below the ground and the 1 s touchdown hold; 1.6 s leaves 0.13 s.
+const WAYPOINT_TO_IDLE_S: f32 = 1.6;
+
+/// From 3 m, a waypoint at or within a quarter of the leash above the ground it was armed on
+/// idles within [`WAYPOINT_TO_IDLE_S`] of touching it, reading landed, and the next waypoint
+/// lifts it off; one past the margin never idles. The target stopped at the waypoint would
+/// read no touchdown, so it aims below the ground (#717).
+#[test]
+fn a_waypoint_descent_to_the_grounds_height_idles_there() {
+    const DESCEND_AT_S: f32 = 10.0;
+    const CLIMB_AT_S: f32 = 25.0;
+    let airframes = [
+        ("quad_x", airframes::quad_x()),
+        ("heavy_quad", airframes::heavy_quad()),
+        ("alia250_hover", airframes::alia250_hover()),
+    ];
+    // (waypoint altitude m, idles)
+    let cases = [(0.0, true), (0.25, true), (0.26, false)];
+    for (name, airframe) in airframes {
+        for (altitude_m, idles) in cases {
+            let script = Script::new(move |t| {
+                let altitude_m = match t {
+                    t if t < DESCEND_AT_S => 3.0,
+                    t if t < CLIMB_AT_S => altitude_m,
+                    _ => 2.0,
+                };
+                ControlInput::Waypoint(WaypointCommand {
+                    altitude_m,
+                    ..Default::default()
+                })
+            });
+            let watch = Watch::default();
+            let mut flight_loop = pipeline(&Plant::clean(airframe), script, watch.clone());
+            let (mut contact_s, mut idle_s, mut landed) = (None, None, None);
+            let mut lifted_off = false;
+            fly(&mut flight_loop, CLIMB_AT_S + 5.0, |flight_loop, t| {
+                let z = flight_loop.state().position_m.z;
+                if t > CLIMB_AT_S {
+                    lifted_off |= z > 1.0;
+                    return;
+                }
+                if t > DESCEND_AT_S && z < OFF_THE_GROUND_M {
+                    contact_s.get_or_insert(t);
+                }
+                if flight_loop.setpoint().idle() && watch.thrust.get() == 0.0 {
+                    idle_s.get_or_insert(t);
+                }
+                landed = watch.landed.get();
+            });
+            let case = format!("{name}, {altitude_m} m");
+            check!(lifted_off, "{case}");
+            if !idles {
+                check!(idle_s.is_none(), "{case}");
+                continue;
+            }
+            let to_idle_s = idle_s
+                .zip(contact_s)
+                .map(|(idle_s, contact_s)| idle_s - contact_s);
+            check!(
+                to_idle_s.is_some_and(|s| s < WAYPOINT_TO_IDLE_S),
+                "{case}: {to_idle_s:?} s"
+            );
+            check!(landed == Some(true), "{case}");
+        }
     }
 }
 

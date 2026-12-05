@@ -19,6 +19,13 @@ mod tests;
 /// RealFlight QuadCopterX's pilot let go after about 1.4 s (#441).
 pub const DEFAULT_GROUNDED_TARGET_SHARE: f32 = 0.25;
 
+/// How many ground margins below the known ground a waypoint at its height aims
+/// ([`aimed_waypoint_m`](CopterGuidance::aimed_waypoint_m)): 0.5 m at the defaults. From 3 m
+/// down to a waypoint at the ground's height on the sim, it idles 1.40–1.47 s after touching
+/// the ground (quad_x, heavy_quad, alia250_hover), with quad_x touching at 0.83 m/s; at 1.2
+/// margins it took 2.2–2.4 s, and at 4 (the leash) it touched at 1.3–1.9 m/s (#717).
+const AIM_BELOW_GROUND_MARGINS: f32 = 2.0;
+
 /// When a vehicle held up by the ground reads as on it.
 ///
 /// # Examples
@@ -129,6 +136,11 @@ pub(super) struct GroundState {
     /// A VTOL flies outside hover: a wing may be holding it up, so nothing reads as a
     /// touchdown. Kept across [`reset`](Self::reset).
     outside_hover: bool,
+    /// The altitude, in meters, of the ground the vehicle last stood on: where guidance was
+    /// primed on it, or where it last read landed. `None` until either. Kept across
+    /// [`reset`](Self::reset), so a waypoint flown after any flight aims for it
+    /// ([`aimed_waypoint_m`](CopterGuidance::aimed_waypoint_m)).
+    known_ground_m: Option<f32>,
 }
 
 impl Default for GroundState {
@@ -141,17 +153,27 @@ impl Default for GroundState {
             lifting_off: false,
             grounded_s: 0.0,
             outside_hover: false,
+            known_ground_m: None,
         }
     }
 }
 
 impl GroundState {
+    /// Primed: on the ground, which is at `ground_m` when known.
+    pub(super) fn primed(ground_m: Option<f32>) -> Self {
+        Self {
+            known_ground_m: ground_m.filter(|g| g.is_finite()),
+            ..Self::default()
+        }
+    }
+
     /// Forgets whether the vehicle is landed, for when flight that reads the ground ends; the
     /// last setpoint's idle stays.
     pub(super) fn reset(&mut self) {
         *self = Self {
             last_idle: self.last_idle,
             outside_hover: self.outside_hover,
+            known_ground_m: self.known_ground_m,
             ..Self::default()
         };
     }
@@ -164,6 +186,13 @@ impl GroundState {
     /// Notes whether this tick's setpoint, of any flight, idled.
     pub(super) fn note_idle(&mut self, idle: bool) {
         self.last_idle = idle;
+    }
+
+    /// Notes the ground the vehicle stands on, at `altitude_m` when finite.
+    fn note_ground(&mut self, altitude_m: f32) {
+        if altitude_m.is_finite() {
+            self.known_ground_m = Some(altitude_m);
+        }
     }
 
     /// Whether the last tick was lifting off: a climb already under way.
@@ -233,6 +262,30 @@ impl CopterGuidance {
         self.config.altitude_leash_m * self.config.ground.grounded_target_share
     }
 
+    /// The altitude, in meters, a waypoint descent aims for: `waypoint_m`, or for a waypoint
+    /// at most the ground margin above the known ground (where guidance was primed on the
+    /// ground, or last read landed), [`AIM_BELOW_GROUND_MARGINS`] margins below that ground.
+    ///
+    /// A target stopped at the ground's height never reads a touchdown: it isn't descending,
+    /// and a vehicle resting under it holds about hover thrust, too much for the low-thrust
+    /// checks of ArduPilot's and PX4's land detectors too (#717). Aimed below, the target is
+    /// still descending when the ground stops the vehicle, so the touchdown reads and it
+    /// idles, as a landed vehicle already does under a waypoint within the margin. Over
+    /// ground lower than the known one, the vehicle stops that far below the waypoint rather
+    /// than descending until it meets the ground. A NaN waypoint passes through.
+    pub(super) fn aimed_waypoint_m(&self, waypoint_m: f32) -> f32 {
+        let margin_m = self.ground_margin_m();
+        let Some(ground_m) = self.ground.known_ground_m else {
+            return waypoint_m;
+        };
+        // `<=` is false for NaN: an unknown waypoint is flown as given.
+        if waypoint_m <= ground_m + margin_m {
+            waypoint_m.min(ground_m - AIM_BELOW_GROUND_MARGINS * margin_m)
+        } else {
+            waypoint_m
+        }
+    }
+
     /// [`update_ground`](Self::update_ground)'s reading, before it notes whether the vehicle
     /// is lifting off.
     fn read_ground(&mut self, dt: f32, climb: Climb, estimated_state: &VehicleState) -> Ground {
@@ -247,6 +300,9 @@ impl CopterGuidance {
                     && self.wind.on_ground(airborne_height_m, estimated_state);
                 self.ground.landed = Some(landed);
                 self.ground.ground_altitude_m = altitude_m;
+                if landed {
+                    self.ground.note_ground(altitude_m);
+                }
                 landed
             }
         };
@@ -274,6 +330,7 @@ impl CopterGuidance {
         }
         self.ground.landed = Some(true);
         self.ground.ground_altitude_m = altitude_m;
+        self.ground.note_ground(altitude_m);
         self.ground.grounded_s = 0.0;
         self.on_the_ground(climb, estimated_state)
     }
