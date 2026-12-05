@@ -489,6 +489,42 @@ fn on_the_ground_the_acceleration_is_zero_whatever_the_force_reads() {
     }
 }
 
+/// A touchdown at 0.7 m/s: the vertical acceleration over the contact tick adds up to the whole
+/// stop, and is 0 again at rest, on a repeated report, and for the slide, which stays out of it.
+#[test]
+fn a_landing_jolt_shows_in_the_vertical_acceleration() {
+    const DT: Duration = Duration::from_millis(4);
+    let report = |climb_mps: f32, north_mps: f32, is_touching_ground| SimulatorState {
+        orientation: realflight_orientation(&UnitQuaternion::identity()),
+        velocity_world_mps: [north_mps, 0.0, -climb_mps].into(),
+        acceleration_body_mps2: [0.0, 0.0, -GRAVITY].into(),
+        is_touching_ground,
+        ..Default::default()
+    };
+    let mut vehicle = RealFlightVehicle::new(RealFlightConfiguration {
+        bridge: MockRealFlightBridge::new(false),
+        mapping: ActuatorMapping::default(),
+        body_rotation: UnitQuaternion::identity(),
+    });
+    // (what, report, change in climb rate the acceleration holds in m/s)
+    for (what, report, change_mps) in [
+        ("sinking", report(-0.7, 0.9, false), 0.0),
+        ("contact", report(-0.2, 0.1, true), 0.5),
+        ("stopped", report(0.0, -0.1, true), 0.2),
+        ("repeated", report(0.0, -0.1, true), 0.0),
+        ("lifting off", report(0.3, 0.0, false), 0.0),
+    ] {
+        vehicle.bridge.as_mut().expect("a bridge").state = report;
+        vehicle.actuate(&ActuatorCommand::default());
+        let acceleration = vehicle.state(DT).acceleration_mps2;
+        let expected = Vec3::new(0.0, 0.0, change_mps / DT.as_secs_f32());
+        check!(
+            (acceleration - expected).norm() < 1e-2,
+            "{what}: {acceleration:?}"
+        );
+    }
+}
+
 /// The eXplora sitting on its tail reads RealFlight-level: with its rotation, that is nose up,
 /// gravity along −x, at rest; RealFlight's body axes (x, y, z) become the vehicle's (z, y, −x),
 /// for rates and specific force alike.
