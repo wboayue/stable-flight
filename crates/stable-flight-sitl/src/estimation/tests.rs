@@ -150,3 +150,18 @@ fn commands_reach_the_vehicle() {
     let simulator = vehicle.sensed().vehicle();
     check!(simulator.last_actuation().map(|c| c.motors[0]) == Some(0.75));
 }
+
+#[test]
+fn each_choice_runs_its_own_estimator() {
+    // Level, still, and pointing north, every sensor reading: one tick.
+    let frame = stable_flight::testing::ideal_sensors(&VehicleState::default());
+    for (mut choice, tilt_at_once) in [
+        (EstimatorChoice::Complementary(Default::default()), true),
+        // Aligns from 2 s of readings first.
+        (EstimatorChoice::FusionNav(Default::default()), false),
+    ] {
+        let state = choice.estimate(Duration::ZERO, &frame);
+        check!(state.attitude == UnitQuaternion::identity(), "{choice:?}");
+        check!(choice.health().tilt == tilt_at_once, "{choice:?}");
+    }
+}

@@ -23,11 +23,13 @@
 //!
 //! An estimator runs beside the flight on sensor readings synthesized from RealFlight's true
 //! state, and the record has both states (`stable_flight_sitl::estimation::EstimationColumns`).
-//! `--estimator` picks the one to fly on: the truth (the default), or the reference filter's
-//! estimate, as a board would. That filter has no horizontal position: QGC shows the altitude and
-//! the landed state but no place on the map, waypoints hover level, and a hold keeps the height
-//! while the quad drifts with the wind. On the in-repo simulator an autotune on that estimate
-//! fails at the roll angle stage, which ends the run on the gains it last kept (#715).
+//! `--estimator` picks the one to fly on: the truth (the default), the reference filter's
+//! estimate, or the board estimator's (`fusion-nav`), as a board would. `fusion-nav` trusts the
+//! tilt once it has aligned from 2 s at rest: the log says `estimator ready`. Neither has a
+//! horizontal position: QGC shows the altitude and the landed state but no place on the map,
+//! waypoints hover level, and a hold keeps the height while the quad drifts with the wind. On
+//! the in-repo simulator an autotune on the reference filter's estimate fails at the roll angle
+//! stage, which ends the run on the gains it last kept (#715).
 //!
 //! ```text
 //! cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight
@@ -44,6 +46,7 @@ use log::{debug, info, warn};
 use stable_flight::commanders::{
     AutotuneHold, AutotuneHoldConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
 };
+use stable_flight::estimation::Estimator;
 use stable_flight::estimation::complementary::ComplementaryFilter;
 use stable_flight::estimation::synthetic::SensorModel;
 use stable_flight::guidance::copter::CopterGuidance;
@@ -54,7 +57,7 @@ use stable_flight_link::autotune::{self, AutotuneProgress};
 use stable_flight_link::fc::{FcLink, FcLinkConfig};
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::autotune::{HostTiming, log_event};
-use stable_flight_sitl::estimation::RecordedSensed;
+use stable_flight_sitl::estimation::{EstimatorChoice, RecordedSensed};
 use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
@@ -99,13 +102,27 @@ enum EstimatorKind {
     Truth,
     /// The reference filter's estimate (`ComplementaryFilter`).
     Complementary,
+    /// The board estimator's (`FusionNav`), which aligns from 2 s at rest first.
+    FusionNav,
+}
+
+impl EstimatorKind {
+    /// The estimator that runs beside the flight, or flies it.
+    fn estimator(self) -> EstimatorChoice {
+        match self {
+            EstimatorKind::Truth | EstimatorKind::Complementary => {
+                EstimatorChoice::Complementary(ComplementaryFilter::default())
+            }
+            EstimatorKind::FusionNav => EstimatorChoice::FusionNav(Box::default()),
+        }
+    }
 }
 
 impl From<EstimatorKind> for FlyOn {
     fn from(estimator: EstimatorKind) -> Self {
         match estimator {
             EstimatorKind::Truth => FlyOn::Truth,
-            EstimatorKind::Complementary => FlyOn::Estimate,
+            EstimatorKind::Complementary | EstimatorKind::FusionNav => FlyOn::Estimate,
         }
     }
 }
@@ -129,12 +146,12 @@ fn main() {
     ))
     .with_reconnect(connect);
 
-    // Sensor readings synthesized from the true state feed the reference filter; the loop flies
-    // on the state `--estimator` picks.
+    // Sensor readings synthesized from the true state feed an estimator; the loop flies on the
+    // state `--estimator` picks.
     let vehicle = RecordedSensed::new(Sensed::new(
         vehicle,
         SensorModel::default(),
-        ComplementaryFilter::default(),
+        args.estimator.estimator(),
         args.estimator.into(),
     ));
 
@@ -179,7 +196,12 @@ fn main() {
     let mut failsafe = None;
     let mut timing = HostTiming::default();
     let runner = RealTimeRunner::new(LOOP_HZ).expect("valid loop frequency");
+    let mut estimator_ready = false;
     runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
+        if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
+            estimator_ready = true;
+            info!("estimator ready: tilt trusted");
+        }
         match poller.poll(flight_loop) {
             Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
                 debug!("link: {stats:?}");
