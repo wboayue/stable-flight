@@ -27,7 +27,10 @@ supplies pacing.
   reference estimator, for tests and first flights; the board's is `FusionNav` (core's
   `fusion-nav` feature), fusion-nav's error-state Kalman filter behind the same trait. Both
   report nothing healthy until they have [aligned](../glossary.md) from 2 s of readings at
-  rest. `ComplementaryFilter` starts its tilt, heading, and gyro bias from the averages: on the
+  rest. `ComplementaryFilter` starts its tilt, heading, and gyro bias from the averages,
+  leaving accelerometer readings outside its gate out of the tilt rather than starting over: on
+  RealFlight's ground about one in five ticks leaves it, so a restart never aligned
+  (`docs/findings/realflight-ground-acceleration.md`). On the
   sim, armed once aligned, a climb read the tilt at most 0.65° off and the heading 1.3°, against
   2.4° and 5.8° armed 5 s after a start from the first reading, and 16° and 44° on 8 times the
   gyro bias (#728). Rejected for its start: high gains for the first seconds, as ArduPilot's DCM
