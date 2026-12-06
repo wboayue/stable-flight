@@ -4,7 +4,9 @@
 //! back for a second.
 //!
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`: the link arms and
-//! disarms (`Control::Arm`) and says what to fly (`Control::Command`); a hold never arms. Params
+//! disarms (`Control::Arm`) and says what to fly (`Control::Command`); a hold never arms. An
+//! `EstimatorFailsafe` around it arms only once the state flown on is trusted, and lands a
+//! waypoint that loses its position. Params
 //! and telemetry go over the same link. The link binds `--link-bind` and talks to the companion
 //! at `--link-peer` (the bridge's localhost ports by default). Drive it with
 //! `stable-flight-tools`' `link_pilot`, which plays the companion: stop the pilot mid-flight
@@ -24,10 +26,11 @@
 //! An estimator runs beside the flight on sensor readings synthesized from RealFlight's true
 //! state, and the record has both states (`stable_flight_sitl::estimation::EstimationColumns`).
 //! `--estimator` picks the one to fly on: the truth (the default), the reference filter's
-//! estimate, or the board estimator's (`fusion-nav`), as a board would. `fusion-nav` trusts the
-//! tilt once it has aligned from 2 s at rest: the log says `estimator ready`. Neither has a
-//! horizontal position: QGC shows the altitude and the landed state but no place on the map,
-//! waypoints hover level, and a hold keeps the height while the quad drifts with the wind. On
+//! estimate, or the board estimator's (`fusion-nav`), as a board would. Each trusts the tilt
+//! once it has aligned from 2 s at rest: the log says `estimator ready`, and an arm waits for
+//! it. Neither has a horizontal position: QGC shows the altitude and the landed state but no
+//! place on the map, a waypoint to a position lands, and a hold keeps the height while the quad
+//! drifts with the wind. On
 //! the in-repo simulator an autotune on the reference filter's estimate fails at the roll angle
 //! stage, which ends the run on the gains it last kept (#715).
 //!
@@ -44,7 +47,8 @@ use env_logger::Builder;
 use log::{debug, info, warn};
 
 use stable_flight::commanders::{
-    AutotuneHold, AutotuneHoldConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
+    AutotuneHold, AutotuneHoldConfig, EstimatorFailsafe, EstimatorFailsafeConfig,
+    FailsafeCommander, FailsafeConfig, HoldCommander,
 };
 use stable_flight::estimation::Estimator;
 use stable_flight::estimation::complementary::ComplementaryFilter;
@@ -179,8 +183,11 @@ fn main() {
         FailsafeConfig::default(),
     )
     .expect("valid failsafe config");
+    // Arms only on a trusted estimate, and lands a waypoint that loses its position.
+    let guarded = EstimatorFailsafe::new(failsafe, EstimatorFailsafeConfig::default())
+        .expect("valid estimator failsafe config");
     let commander =
-        AutotuneHold::new(failsafe, AutotuneHoldConfig::default()).expect("valid hold config");
+        AutotuneHold::new(guarded, AutotuneHoldConfig::default()).expect("valid hold config");
 
     let recorder = CsvRecorder::create(args.record.as_deref(), vehicle.columns(CopterColumns))
         .expect("failed to create the record CSV");
@@ -198,10 +205,20 @@ fn main() {
     let mut timing = HostTiming::default();
     let runner = RealTimeRunner::new(LOOP_HZ).expect("valid loop frequency");
     let mut estimator_ready = false;
+    let mut estimate_lost = false;
     runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
+        let health = flight_loop.vehicle().sensed().health();
+        flight_loop.commander_mut().inner_mut().set_health(health);
         if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
             estimator_ready = true;
             info!("estimator ready: tilt trusted");
+        }
+        let landing = flight_loop.commander().inner().is_landing();
+        if landing != estimate_lost {
+            estimate_lost = landing;
+            if landing {
+                warn!("position lost on a waypoint: landing");
+            }
         }
         match poller.poll(flight_loop) {
             Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
@@ -234,7 +251,12 @@ fn main() {
         if state != failsafe {
             match state {
                 Some(FailsafeState::Fallback)
-                    if flight_loop.commander().inner().fallback().is_landing() =>
+                    if flight_loop
+                        .commander()
+                        .inner()
+                        .inner()
+                        .fallback()
+                        .is_landing() =>
                 {
                     info!("link quiet: landing");
                 }
