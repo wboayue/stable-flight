@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking (behavior):** `MAV_CMD_NAV_LAND` from a flight controller with no horizontal
-  position lands it level where it is (#421), instead of `TEMPORARILY_REJECTED`; that answer is left for before its first state.
+  position lands it level where it is (#421), instead of `TEMPORARILY_REJECTED`; that answer is
+  left for before its first state.
 - **Breaking (behavior):** `MANUAL_CONTROL`'s throttle is a climb rate by default
   (`--throttle climb`, #441): forwarded as `ControlInput::AltitudeHold`, centered (z 500, QGC's
   virtual joystick released) holding the height. `--throttle thrust` keeps the throttle as
