@@ -547,6 +547,54 @@ fn priming_on_the_ground_shows_no_jolt() {
     check!(vehicle.state(Duration::from_millis(4)).acceleration_mps2 == Vec3::zeros());
 }
 
+/// On the ground the body rates are the turn between the attitudes the last two ticks returned,
+/// whatever RealFlight reports; in the air they are the reported ones.
+#[test]
+fn ground_rates_come_from_the_attitude() {
+    let report = |pitch_deg: f32, pitch_rate_dps: f32, is_touching_ground: bool| SimulatorState {
+        orientation: realflight_orientation(&UnitQuaternion::from_euler_angles(
+            0.0,
+            pitch_deg.to_radians(),
+            0.0,
+        )),
+        pitch_rate_dps,
+        acceleration_body_mps2: [0.0, 0.0, -GRAVITY].into(),
+        is_touching_ground,
+        ..Default::default()
+    };
+    let mut vehicle = RealFlightVehicle::new(configuration_for(report(0.0, 2.0, true)));
+    check!(vehicle.state(Duration::ZERO).angular_velocity_radps.y == 2.0_f32.to_radians());
+    // (what, report, failed exchange, expected pitch rate in °/s)
+    for (what, report, fails, expected_dps) in [
+        (
+            "at rest, a false rate reported",
+            report(0.0, 2.0, true),
+            false,
+            0.0_f32,
+        ),
+        (
+            "pitching 0.01° in 4 ms",
+            report(0.01, 2.0, true),
+            false,
+            2.5,
+        ),
+        ("failed exchange", report(0.5, 2.0, true), true, 0.0),
+        ("in the air", report(0.01, 2.0, false), false, 2.0),
+    ] {
+        let bridge = vehicle.bridge.as_mut().expect("a bridge");
+        bridge.should_fail = fails;
+        bridge.state = report;
+        vehicle.actuate(&ActuatorCommand::default());
+        let rates = vehicle
+            .state(Duration::from_millis(4))
+            .angular_velocity_radps;
+        check!(
+            (rates - Vec3::new(0.0, expected_dps.to_radians(), 0.0)).norm() < 1e-3,
+            "{what}: {rates:?}"
+        );
+    }
+}
+
 /// A configuration whose bridge answers every exchange with `report`.
 fn configuration_for(report: SimulatorState) -> RealFlightConfiguration<MockRealFlightBridge> {
     let mut bridge = MockRealFlightBridge::new(false);

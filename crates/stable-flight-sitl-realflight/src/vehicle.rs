@@ -158,11 +158,10 @@ impl<T: RealFlightBridge> RealFlightConfiguration<T> {
 /// is derived from the FRD body specific force. That force is wrong too while the aircraft touches
 /// the ground (#79), so there the vertical acceleration is the change in climb rate since the last
 /// tick, which holds a landing's jolt, and the horizontal is 0. The first tick off the ground takes
-/// its vertical acceleration the same way, for a bounce's. Body rates are passed on as reported,
-/// and on the ground they can be false: a QuadCopterX at rest for 10 s reported rates adding up to
-/// 8° of pitch while it pitched 0.4°, which put an estimator's tilt 5° off before takeoff (#79). This
-/// type converts all of these to the `VehicleState` frame contract (north/east/up, radians) at the
-/// boundary.
+/// its vertical acceleration the same way, for a bounce's. Body rates are passed on as reported in
+/// the air. On the ground the reported ones are false (`docs/findings/realflight-ground-rates.md`),
+/// so there they are the turn between this tick's attitude and the last one's. This type converts
+/// all of these to the `VehicleState` frame contract (north/east/up, radians) at the boundary.
 ///
 /// # Body rotation
 ///
@@ -210,6 +209,8 @@ where
     last_climb_mps: f32,
     /// The aircraft touched the ground in the state last returned.
     last_on_ground: bool,
+    /// Attitude in the state last returned.
+    last_attitude: UnitQuaternion<f32>,
     /// Configuration mapping actuator commands to simulator channels.
     mapping: ActuatorMapping,
     /// The vehicle's body frame expressed in RealFlight's.
@@ -288,8 +289,15 @@ where
             // jitters, which an accelerometer reads as up to 10° of tilt.
             state.acceleration_mps2.z = (climb_mps - self.last_climb_mps) / dt.as_secs_f32();
         }
+        if self.on_ground && !dt.is_zero() {
+            // The reported rates are false at rest, and an estimator integrates them into tilt
+            // (`docs/findings/realflight-ground-rates.md`).
+            state.angular_velocity_radps =
+                body_rates_between(&self.last_attitude, &state.attitude, dt);
+        }
         self.last_climb_mps = climb_mps;
         self.last_on_ground = self.on_ground;
+        self.last_attitude = state.attitude;
         state
     }
 }
@@ -379,6 +387,7 @@ where
             on_ground: false,
             last_climb_mps: 0.0,
             last_on_ground: false,
+            last_attitude: UnitQuaternion::identity(),
             mapping: configuration.mapping,
             body_rotation: configuration.body_rotation,
             reconnect: None,
@@ -590,6 +599,12 @@ pub fn vehicle_state(state: &SimulatorState, body_rotation: &UnitQuaternion<f32>
 /// already unit.
 fn realflight_attitude(q: &RealFlightQuaternion) -> UnitQuaternion<f32> {
     UnitQuaternion::new_unchecked(Quaternion::new(q.w, q.y, q.x, -q.z))
+}
+
+/// The body rates, in rad/s about forward, right, and down, that turn `from` into `to` in `dt`:
+/// the rotation between them, taken in the body frame (`to = from · turn`).
+fn body_rates_between(from: &UnitQuaternion<f32>, to: &UnitQuaternion<f32>, dt: Duration) -> Vec3 {
+    (from.inverse() * to).scaled_axis() / dt.as_secs_f32()
 }
 
 /// RealFlight's body rates in its FRD body frame, rad/s, before any body rotation. Yaw rate is
