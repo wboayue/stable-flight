@@ -372,8 +372,9 @@ fn a_lost_link_holds_the_height_without_a_position() {
     }
 }
 
-/// A link that arms, climbs on altitude hold, hovers, then lands with no position to hold.
+/// A link that arms, climbs on altitude hold, hovers, then lands at `position_m`.
 struct LandsWithNoPosition {
+    position_m: Vec2,
     elapsed_s: f32,
     requested_arm: bool,
     armed: bool,
@@ -405,7 +406,7 @@ impl Commander for LandsWithNoPosition {
             })
         } else {
             ControlInput::Land(LandCommand {
-                position_m: Vec2::repeat(f32::NAN),
+                position_m: self.position_m,
             })
         };
         Command::new(self.armed, input)
@@ -444,85 +445,91 @@ fn a_land_with_no_position_descends_level_and_disarms() {
         ("quad_x", airframes::quad_x()),
         ("heavy_quad", airframes::heavy_quad()),
     ] {
-        // Motors 10% weak, as tuned, and 10% strong: hover thrust alone sinks or climbs.
-        for thrust in [0.9, 1.0, 1.1] {
-            for seed in [0, 10] {
-                let mut plant = Plant::clean(airframe.clone());
-                plant.perturbations.motor_thrust_scale = [thrust; 8];
-                let sensors = SensorModelConfig {
-                    seed,
-                    ..Default::default()
-                };
-                let commander = FailsafeCommander::new(
-                    LandsWithNoPosition {
-                        elapsed_s: 0.0,
-                        requested_arm: false,
-                        armed: false,
-                    },
-                    HoldCommander::default(),
-                    FailsafeConfig::default(),
-                )
-                .expect("valid config");
-                let mut flight_loop = sensed_loop(&plant, sensors, commander);
-                let mut below_4_m_s = None;
-                let mut below_1_m_s = None;
-                let mut touchdown_s = None;
-                let mut disarm = None;
-                let mut land_heading_rad = f32::NAN;
-                let mut setpoint_tilt_rad = 0.0_f32;
-                fly(&mut flight_loop, 60.0, |flight_loop, t| {
-                    let truth = flight_loop.vehicle().truth();
-                    let height_m = truth.position_m.z;
-                    if t < LandsWithNoPosition::LAND_S {
-                        land_heading_rad = flight_loop.state().heading_rad;
-                        return;
-                    }
-                    if let (None, Setpoint::Attitude(setpoint)) = (disarm, flight_loop.setpoint()) {
-                        let tilt_rad = setpoint.roll_rad.abs().max(setpoint.pitch_rad.abs());
-                        setpoint_tilt_rad = setpoint_tilt_rad.max(tilt_rad);
-                    }
-                    if height_m < 4.0 {
-                        below_4_m_s.get_or_insert(t);
-                    }
-                    if height_m < 1.0 {
-                        below_1_m_s.get_or_insert(t);
-                    }
-                    if height_m < ON_GROUND_M {
-                        touchdown_s.get_or_insert(t);
-                    }
-                    if disarm.is_none() && !flight_loop.armed() {
-                        disarm = Some((t, height_m, flight_loop.state().heading_rad));
-                    }
-                });
-                let row = format!("{name}, thrust {thrust}, seed {seed}");
-                let (
-                    Some(from_s),
-                    Some(to_s),
-                    Some(touchdown_s),
-                    Some((disarm_s, disarm_m, heading_rad)),
-                ) = (below_4_m_s, below_1_m_s, touchdown_s, disarm)
-                else {
-                    panic!("{row}: should descend through 4 and 1 m, touch down, and disarm");
-                };
-                let sink_mps = 3.0 / (to_s - from_s);
-                let turned_deg = wrap_angle(heading_rad - land_heading_rad)
-                    .abs()
-                    .to_degrees();
-                check!(
-                    (sink_mps - LAND_SPEED_MPS).abs() < SINK_BAND_MPS,
-                    "{row}: sank at {sink_mps:.2} m/s"
-                );
-                check!(
-                    setpoint_tilt_rad == 0.0,
-                    "{row}: asked for {setpoint_tilt_rad} rad of tilt"
-                );
-                check!(disarm_m < ON_GROUND_M, "{row}: disarmed {disarm_m:.2} m up");
-                check!(
-                    disarm_s - touchdown_s < DISARM_WITHIN_S,
-                    "{row}: disarmed {:.2} s after touchdown",
-                    disarm_s - touchdown_s
-                );
-                check!(turned_deg < HEADING_DEG, "{row}: turned {turned_deg:.1}°");
+        // NaN: no position to hold. 10 m north: one the estimate can't fly to, ignored.
+        for land_m in [Vec2::repeat(f32::NAN), Vec2::new(10.0, 0.0)] {
+            // Motors 10% weak, as tuned, and 10% strong: hover thrust alone sinks or climbs.
+            for thrust in [0.9, 1.0, 1.1] {
+                for seed in [0, 10] {
+                    let mut plant = Plant::clean(airframe);
+                    plant.perturbations.motor_thrust_scale = [thrust; 8];
+                    let sensors = SensorModelConfig {
+                        seed,
+                        ..Default::default()
+                    };
+                    let commander = FailsafeCommander::new(
+                        LandsWithNoPosition {
+                            position_m: land_m,
+                            elapsed_s: 0.0,
+                            requested_arm: false,
+                            armed: false,
+                        },
+                        HoldCommander::default(),
+                        FailsafeConfig::default(),
+                    )
+                    .expect("valid config");
+                    let mut flight_loop = sensed_loop(&plant, sensors, commander);
+                    let mut below_4_m_s = None;
+                    let mut below_1_m_s = None;
+                    let mut touchdown_s = None;
+                    let mut disarm = None;
+                    let mut land_heading_rad = f32::NAN;
+                    let mut level = true;
+                    fly(&mut flight_loop, 60.0, |flight_loop, t| {
+                        let truth = flight_loop.vehicle().truth();
+                        let height_m = truth.position_m.z;
+                        if t < LandsWithNoPosition::LAND_S {
+                            land_heading_rad = flight_loop.state().heading_rad;
+                            return;
+                        }
+                        if let (None, Setpoint::Attitude(setpoint)) =
+                            (disarm, flight_loop.setpoint())
+                        {
+                            // `==` is false for NaN: a NaN tilt isn't level.
+                            level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
+                        }
+                        if height_m < 4.0 {
+                            below_4_m_s.get_or_insert(t);
+                        }
+                        if height_m < 1.0 {
+                            below_1_m_s.get_or_insert(t);
+                        }
+                        if height_m < ON_GROUND_M {
+                            touchdown_s.get_or_insert(t);
+                        }
+                        if disarm.is_none() && !flight_loop.armed() {
+                            disarm = Some((t, height_m, flight_loop.state().heading_rad));
+                        }
+                    });
+                    let row = format!(
+                        "{name}, land at ({}, {}), thrust {thrust}, seed {seed}",
+                        land_m.x, land_m.y
+                    );
+                    let (
+                        Some(from_s),
+                        Some(to_s),
+                        Some(touchdown_s),
+                        Some((disarm_s, disarm_m, heading_rad)),
+                    ) = (below_4_m_s, below_1_m_s, touchdown_s, disarm)
+                    else {
+                        panic!("{row}: should descend through 4 and 1 m, touch down, and disarm");
+                    };
+                    let sink_mps = 3.0 / (to_s - from_s);
+                    let turned_deg = wrap_angle(heading_rad - land_heading_rad)
+                        .abs()
+                        .to_degrees();
+                    check!(
+                        (sink_mps - LAND_SPEED_MPS).abs() < SINK_BAND_MPS,
+                        "{row}: sank at {sink_mps:.2} m/s"
+                    );
+                    check!(level, "{row}: asked for a tilt");
+                    check!(disarm_m < ON_GROUND_M, "{row}: disarmed {disarm_m:.2} m up");
+                    check!(
+                        disarm_s - touchdown_s < DISARM_WITHIN_S,
+                        "{row}: disarmed {:.2} s after touchdown",
+                        disarm_s - touchdown_s
+                    );
+                    check!(turned_deg < HEADING_DEG, "{row}: turned {turned_deg:.1}°");
+                }
             }
         }
     }
