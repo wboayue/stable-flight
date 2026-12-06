@@ -4,7 +4,7 @@
 use core::time::Duration;
 
 use ::fusion_nav::prelude::{
-    Acceleration, Altitude, AltitudeNoise, AngularRate, Config, Eskf, HeadingNoise,
+    Acceleration, Altitude, AltitudeNoise, AngularRate, Config, Covariance, Eskf, HeadingNoise,
     ImuSample as NavImuSample, MagField, Radians, Seconds, StaticSample, StaticWindow, Status,
     Timestamp, Validity,
 };
@@ -32,6 +32,15 @@ pub const DEFAULT_HEADING_NOISE_RAD: f32 = 0.3;
 /// 5.1° and is untrusted for 2.7 s, at 3 rad/s 5.4° and 8.7 s (#92). Higher: tilt health
 /// survives a less certain estimate.
 pub const DEFAULT_TILT_ACCURACY_RAD: f32 = 5.0 * core::f32::consts::PI / 180.0;
+
+/// Default [`FusionNavConfig::restart_tilt_sigma_rad`]: 20°, about the tilt error of an
+/// accelerometer reading taken under 3 m/s² (atan(3 / 9.81) = 17°). After a restart under that
+/// push, the filter calls the tilt valid from 19.6 s on, 2.0° off; seeded at fusion-nav's own
+/// coarse σ (2.9°) it calls a 17° error valid at once and is still 10° off at 18 s (#92).
+pub const DEFAULT_RESTART_TILT_SIGMA_RAD: f32 = 20.0 * core::f32::consts::PI / 180.0;
+
+/// Heading σ a restart seeds without a magnetometer reading, in rad: any heading at all.
+const UNKNOWN_HEADING_SIGMA_RAD: f32 = core::f32::consts::PI;
 
 /// How [`FusionNav`] runs the filter, and how far it trusts each sensor.
 ///
@@ -74,6 +83,13 @@ pub struct FusionNavConfig {
     /// How long, in s, the height stays healthy without a barometer reading the filter
     /// accepted. Must be positive and finite. Defaults to [`DEFAULT_AIDING_TIMEOUT_S`].
     pub baro_timeout_s: f32,
+    /// Tilt standard deviation, in rad, the filter restarts with after an IMU timeout. The
+    /// restart takes its tilt from one accelerometer reading, which reads any push as tilt, so
+    /// the tilt counts as untrusted until the filter has shrunk this below
+    /// [`Accuracy::tilt`](::fusion_nav::prelude::Accuracy::tilt). Higher: a longer wait after
+    /// a restart (about 20 s at the default), and a larger push it can be wrong by without
+    /// being trusted. Must be positive and finite. Defaults to [`DEFAULT_RESTART_TILT_SIGMA_RAD`].
+    pub restart_tilt_sigma_rad: f32,
 }
 
 impl Default for FusionNavConfig {
@@ -85,6 +101,7 @@ impl Default for FusionNavConfig {
             declination_rad: 0.0,
             imu_timeout_s: DEFAULT_IMU_TIMEOUT_S,
             baro_timeout_s: DEFAULT_AIDING_TIMEOUT_S,
+            restart_tilt_sigma_rad: DEFAULT_RESTART_TILT_SIGMA_RAD,
         }
     }
 }
@@ -123,7 +140,8 @@ impl FusionNavConfig {
             self.imu_timeout_s <= self.filter.max_predict_dt.as_secs(),
             "at most filter.max_predict_dt",
         )?;
-        check_positive("baro_timeout_s", self.baro_timeout_s)
+        check_positive("baro_timeout_s", self.baro_timeout_s)?;
+        check_positive("restart_tilt_sigma_rad", self.restart_tilt_sigma_rad)
     }
 }
 
@@ -148,7 +166,8 @@ impl FusionNavConfig {
 ///   last one used, so a dropped reading's turn isn't lost. Past
 ///   [`imu_timeout_s`](FusionNavConfig::imu_timeout_s) with no IMU reading, the rates and
 ///   acceleration read NaN and nothing is healthy, and the next reading starts the filter over
-///   from the accelerometer: the attitude it held is stale.
+///   from the accelerometer: the attitude it held is stale. The tilt is then untrusted until the
+///   filter converges again, about 20 s without GNSS.
 ///
 /// [`Initialization::min_duration`]: ::fusion_nav::prelude::Initialization::min_duration
 /// [`ComplementaryFilter`]: super::complementary::ComplementaryFilter
@@ -280,18 +299,59 @@ impl FusionNav {
     /// Starts the filter over from one IMU reading, after the IMU was silent past
     /// [`imu_timeout_s`](FusionNavConfig::imu_timeout_s). Without GNSS the filter corrects a
     /// tilt it missed only slowly, through its position hold, and would call it trusted all the
-    /// while: a 30° roll unseen through a 0.5 s gap was still 25° off 5 s later (#92). Restarted,
-    /// the tilt is the accelerometer's at once, health waits for the filter to converge again,
-    /// and the gyro bias and heading are learned anew (the heading from the next magnetometer
-    /// reading). Should the reading be refused, it aligns from a new window instead.
+    /// while: a 30° roll unseen through a 0.5 s gap was still 25° off 5 s later (#92).
+    ///
+    /// The tilt comes from the accelerometer, which reads a push as tilt, so it is seeded as
+    /// [`restart_tilt_sigma_rad`](FusionNavConfig::restart_tilt_sigma_rad) uncertain and stays
+    /// untrusted until the filter shrinks that. The heading comes from the latest magnetometer
+    /// reading, or is seeded as unknown without one; the gyro bias is learned anew. Should the
+    /// reading be refused, it aligns from a new window instead.
     fn restart(&mut self, imu: NavImuSample) {
-        match self.filter.initialize_coarse(imu) {
-            // The start zeroes the position but keeps the reference the flight began with, so
-            // the altitude would read the height of that start: name it again from the latest
-            // barometer reading.
-            Ok(_) => self.reference_the_barometer(),
-            Err(_) => self.window = Some(StaticWindow::new()),
+        if self.filter.initialize_coarse(imu).is_err() {
+            self.window = Some(StaticWindow::new());
+            return;
         }
+        // The coarse start leaves the heading unestablished, so one magnetometer reading sets it.
+        let heading_sigma_rad = match self.mag_ut {
+            Some(field) => {
+                let noise = HeadingNoise::from_sigma(self.config.heading_noise_rad);
+                let field = MagField::body(field.x, field.y, field.z);
+                let _ = self.filter.fuse_mag_heading(imu.time, field, noise);
+                self.config.heading_noise_rad
+            }
+            None => UNKNOWN_HEADING_SIGMA_RAD,
+        };
+        // Its tilt σ is that of a reading at rest; seed the same state as uncertain as a push
+        // makes it. Refused only for a σ that isn't finite or positive, which validate rules out.
+        let init = &self.config.filter.init;
+        let position_m = init.sigma_position.as_meters();
+        let velocity_mps = init.sigma_velocity.as_m_per_s();
+        let tilt_rad = self.config.restart_tilt_sigma_rad;
+        let accel_bias_mps2 = init.sigma_accel_bias.as_m_per_s2();
+        let gyro_bias_radps = init.sigma_gyro_bias.as_rad_per_s();
+        let covariance = Covariance::from_sigmas([
+            position_m,
+            position_m,
+            position_m,
+            velocity_mps,
+            velocity_mps,
+            velocity_mps,
+            tilt_rad,
+            tilt_rad,
+            heading_sigma_rad,
+            accel_bias_mps2,
+            accel_bias_mps2,
+            accel_bias_mps2,
+            gyro_bias_radps,
+            gyro_bias_radps,
+            gyro_bias_radps,
+        ]);
+        let state = self.filter.state();
+        let _ = self.filter.initialize_from(state, covariance, imu.time);
+        // The start zeroes the position but keeps the reference the flight began with, so the
+        // altitude would read the height of that start: name it again from the latest
+        // barometer reading.
+        self.reference_the_barometer();
     }
 
     /// Names the barometer's reading at the origin from its latest one. A window that moved

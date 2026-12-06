@@ -262,7 +262,12 @@ fn keeps_the_turn_of_a_dropped_imu_reading() {
 
 #[test]
 fn starts_over_on_an_imu_back_from_a_timeout() {
-    let rolled = ROLL_RIGHT_30.expected_state();
+    // Rolled 30° and turned 90° east.
+    let rolled = VehicleState {
+        attitude: UnitQuaternion::from_euler_angles(30_f32.to_radians(), 0.0, 90_f32.to_radians()),
+        heading_rad: 90_f32.to_radians(),
+        ..ROLL_RIGHT_30.expected_state()
+    };
     for gap_s in [2.0 * DEFAULT_IMU_TIMEOUT_S, 5.0 * DEFAULT_IMU_TIMEOUT_S] {
         let mut filter = FusionNav::default();
         hold(
@@ -270,7 +275,7 @@ fn starts_over_on_an_imu_back_from_a_timeout() {
             &ideal_sensors(&VehicleState::default()),
             ALIGN_S,
         );
-        // Rolled 30° while the IMU was silent; the barometer and magnetometer read on.
+        // Turned while the IMU was silent; the barometer and magnetometer read on.
         let unseen = SensorFrame {
             imu: None,
             ..ideal_sensors(&rolled)
@@ -281,11 +286,43 @@ fn starts_over_on_an_imu_back_from_a_timeout() {
         let state = hold_on(&mut filter, &ideal_sensors(&rolled), 0.1);
         let tilt_deg = tilt_error_deg(&state, &rolled);
         check!(tilt_deg < 1.0, "{gap_s} s: {tilt_deg}° off");
+        let heading_deg = heading_error_deg(&state, &rolled);
+        check!(heading_deg < 1.0, "{gap_s} s: heading {heading_deg}° off");
         let state = hold_on(&mut filter, &ideal_sensors(&rolled), 30.0);
         check!(filter.health() == NO_HORIZONTAL, "{gap_s} s");
         check!(tilt_error_deg(&state, &rolled) < 1.0, "{gap_s} s");
         check!(heading_error_deg(&state, &rolled) < 1.0, "{gap_s} s");
     }
+}
+
+#[test]
+fn distrusts_a_tilt_restarted_under_a_push() {
+    let still = VehicleState::default();
+    // 3 m/s² north, which the accelerometer alone reads as 17° of tilt.
+    let pushed = VehicleState {
+        acceleration_mps2: Vec3::new(3.0, 0.0, 0.0),
+        ..Default::default()
+    };
+    let mut filter = FusionNav::default();
+    hold(&mut filter, &ideal_sensors(&still), ALIGN_S);
+    let silent = SensorFrame {
+        imu: None,
+        ..ideal_sensors(&pushed)
+    };
+    hold_on(&mut filter, &silent, 2.0 * DEFAULT_IMU_TIMEOUT_S);
+    // Back while still pushed for 0.5 s, then still.
+    let mut worst_trusted_deg: f32 = 0.0;
+    for i in 0..ticks(40.0) {
+        let truth = if i < ticks(0.5) { &pushed } else { &still };
+        let state = filter.estimate(TICK, &ideal_sensors(truth));
+        if filter.health().tilt {
+            worst_trusted_deg = worst_trusted_deg.max(tilt_error_deg(&state, truth));
+        }
+    }
+    // Measured 2.0° at the first trusted tick, against 17° trusted at once with fusion-nav's
+    // own coarse σ; the margin keeps it under the 5° tilt bar.
+    check!(worst_trusted_deg < 3.0, "trusted {worst_trusted_deg}° off");
+    check!(filter.health().tilt);
 }
 
 #[test]
@@ -424,6 +461,13 @@ fn rejects_an_invalid_config() {
                 ..default
             },
             "baro_timeout_s",
+        ),
+        (
+            FusionNavConfig {
+                restart_tilt_sigma_rad: 0.0,
+                ..default
+            },
+            "restart_tilt_sigma_rad",
         ),
     ] {
         check!(config.validate().map_err(|e| e.field) == Err(field));
