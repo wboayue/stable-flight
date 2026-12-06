@@ -940,12 +940,20 @@ pub struct AbsoluteRateCommand {
 
 /// Where to land, for [`ControlInput::Land`]: guidance holds `position_m` while it descends.
 ///
+/// A NaN `position_m` lands where the vehicle is, with no position to hold: copter guidance
+/// flies level, holds its heading, and descends at its land speed, as PX4's Descend
+/// (`FlightTaskDescend`) and ArduPilot's land without GPS (`ModeLand::nogps_run`) do. So does
+/// any land flown on an estimate with no horizontal position, whatever `position_m` says. Wind
+/// and the estimate's tilt error drift it: nothing pulls it back.
+///
 /// # Examples
 ///
 /// ```
 /// use stable_flight::{ControlInput, LandCommand, Vec2};
 ///
 /// let input = ControlInput::Land(LandCommand { position_m: Vec2::new(10.0, -5.0) });
+/// // Land where it is, with no horizontal position to hold.
+/// let level = ControlInput::Land(LandCommand { position_m: Vec2::repeat(f32::NAN) });
 /// ```
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

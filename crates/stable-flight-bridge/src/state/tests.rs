@@ -414,7 +414,7 @@ fn starts_over_when_the_flight_controller_comes_back() {
 }
 
 #[test]
-fn position_is_the_latest_finite_one_since_the_flight_controller_appeared() {
+fn position_is_the_latest_one_since_the_flight_controller_appeared() {
     let t0 = Instant::now();
     let mut service = service(None, t0);
     let at = |x: f32| VehicleState {
@@ -425,7 +425,8 @@ fn position_is_the_latest_finite_one_since_the_flight_controller_appeared() {
     service.on_state(&at(3.0), true, ControlMode::Attitude, None);
     check!(service.position_m() == Some(Vec2::new(3.0, 4.0)));
     service.on_state(&at(f32::NAN), true, ControlMode::Attitude, None);
-    check!(service.position_m() == None, "not finite");
+    let unknown = service.position_m().expect("a state");
+    check!(unknown.x.is_nan(), "no position reads NaN");
     service.on_state(&at(3.0), true, ControlMode::Attitude, None);
     service.fc_appeared(t0, &mut Outbox::default());
     check!(service.position_m() == None, "starts over");

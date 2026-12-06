@@ -15,8 +15,8 @@ use stable_flight::mixers::TableMixer;
 use stable_flight::nalgebra::UnitQuaternion;
 use stable_flight::stabilizers::copter::CopterStabilizer;
 use stable_flight::{
-    AltitudeHoldCommand, Command, Commander, ControlInput, FlightLoop, FlightRegime, FlyOn, Sensed,
-    Vec2, Vec3, VehicleState, WaypointCommand, wrap_angle,
+    AltitudeHoldCommand, Command, Commander, ControlInput, FlightLoop, FlightRegime, FlyOn,
+    LandCommand, Sensed, Setpoint, Vec2, Vec3, VehicleState, WaypointCommand, wrap_angle,
 };
 use stable_flight_sim::{SimCopter, airframes};
 
@@ -367,6 +367,162 @@ fn a_lost_link_holds_the_height_without_a_position() {
                 let row = format!("stick {stick}, thrust {thrust}, seed {seed}");
                 check!(held_m > 5.0, "{row}: should be flying");
                 check!(off_m < band_m, "{row}: left {held_m:.1} m by {off_m:.3} m");
+            }
+        }
+    }
+}
+
+/// A link that arms, climbs on altitude hold, hovers, then lands with no position to hold.
+struct LandsWithNoPosition {
+    elapsed_s: f32,
+    requested_arm: bool,
+    armed: bool,
+}
+
+impl LandsWithNoPosition {
+    /// When it arms, once the failsafe has taken the link up, stops climbing, and lands, in s.
+    const ARM_S: f32 = 2.0;
+    const CLIMB_END_S: f32 = 6.0;
+    const LAND_S: f32 = 10.0;
+}
+
+impl Commander for LandsWithNoPosition {
+    fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        if self.elapsed_s >= Self::ARM_S && !self.requested_arm {
+            self.requested_arm = true;
+            self.armed = true;
+        }
+        let input = if self.elapsed_s < Self::LAND_S {
+            let climb = if self.elapsed_s < Self::CLIMB_END_S {
+                1.0
+            } else {
+                0.0
+            };
+            ControlInput::AltitudeHold(AltitudeHoldCommand {
+                climb,
+                ..Default::default()
+            })
+        } else {
+            ControlInput::Land(LandCommand {
+                position_m: Vec2::repeat(f32::NAN),
+            })
+        };
+        Command::new(self.armed, input)
+    }
+}
+
+impl LinkedCommander for LandsWithNoPosition {
+    fn since_update_s(&self) -> Option<f32> {
+        Some(0.0)
+    }
+
+    fn sync_arm(&mut self, armed: bool) {
+        self.armed = armed;
+    }
+
+    fn sync_regime(&mut self, _regime: FlightRegime) {}
+}
+
+#[test]
+fn a_land_with_no_position_descends_level_and_disarms() {
+    /// Mean sink from 4 m to 1 m, in m/s: PX4's `MPC_LAND_SPEED` (0.7), the land speed copter
+    /// guidance defaults to, ± 0.1. Measured 0.70–0.71 (#421).
+    const LAND_SPEED_MPS: f32 = 0.7;
+    const SINK_BAND_MPS: f32 = 0.1;
+    /// Longest from touchdown to disarm, in s: PX4's land detector and ArduPilot's
+    /// `LAND_DETECTOR_TRIGGER_SEC` wait 1 s; measured 1.04 s here (#421).
+    const DISARM_WITHIN_S: f32 = 1.5;
+    /// Change in the estimated heading from the land's start to the disarm, in degrees: guidance
+    /// holds it, as PX4's `FlightTaskDescend` keeps its heading. Measured at most 0.54°; the
+    /// true heading turns 1.7–3.4° more with the estimate's heading drift (#421).
+    const HEADING_DEG: f32 = 1.0;
+    /// True height under which the vehicle is on the ground, in m.
+    const ON_GROUND_M: f32 = 0.03;
+
+    for (name, airframe) in [
+        ("quad_x", airframes::quad_x()),
+        ("heavy_quad", airframes::heavy_quad()),
+    ] {
+        // Motors 10% weak, as tuned, and 10% strong: hover thrust alone sinks or climbs.
+        for thrust in [0.9, 1.0, 1.1] {
+            for seed in [0, 10] {
+                let mut plant = Plant::clean(airframe.clone());
+                plant.perturbations.motor_thrust_scale = [thrust; 8];
+                let sensors = SensorModelConfig {
+                    seed,
+                    ..Default::default()
+                };
+                let commander = FailsafeCommander::new(
+                    LandsWithNoPosition {
+                        elapsed_s: 0.0,
+                        requested_arm: false,
+                        armed: false,
+                    },
+                    HoldCommander::default(),
+                    FailsafeConfig::default(),
+                )
+                .expect("valid config");
+                let mut flight_loop = sensed_loop(&plant, sensors, commander);
+                let mut below_4_m_s = None;
+                let mut below_1_m_s = None;
+                let mut touchdown_s = None;
+                let mut disarm = None;
+                let mut land_heading_rad = f32::NAN;
+                let mut setpoint_tilt_rad = 0.0_f32;
+                fly(&mut flight_loop, 60.0, |flight_loop, t| {
+                    let truth = flight_loop.vehicle().truth();
+                    let height_m = truth.position_m.z;
+                    if t < LandsWithNoPosition::LAND_S {
+                        land_heading_rad = flight_loop.state().heading_rad;
+                        return;
+                    }
+                    if let (None, Setpoint::Attitude(setpoint)) = (disarm, flight_loop.setpoint()) {
+                        let tilt_rad = setpoint.roll_rad.abs().max(setpoint.pitch_rad.abs());
+                        setpoint_tilt_rad = setpoint_tilt_rad.max(tilt_rad);
+                    }
+                    if height_m < 4.0 {
+                        below_4_m_s.get_or_insert(t);
+                    }
+                    if height_m < 1.0 {
+                        below_1_m_s.get_or_insert(t);
+                    }
+                    if height_m < ON_GROUND_M {
+                        touchdown_s.get_or_insert(t);
+                    }
+                    if disarm.is_none() && !flight_loop.armed() {
+                        disarm = Some((t, height_m, flight_loop.state().heading_rad));
+                    }
+                });
+                let row = format!("{name}, thrust {thrust}, seed {seed}");
+                let (
+                    Some(from_s),
+                    Some(to_s),
+                    Some(touchdown_s),
+                    Some((disarm_s, disarm_m, heading_rad)),
+                ) = (below_4_m_s, below_1_m_s, touchdown_s, disarm)
+                else {
+                    panic!("{row}: should descend through 4 and 1 m, touch down, and disarm");
+                };
+                let sink_mps = 3.0 / (to_s - from_s);
+                let turned_deg = wrap_angle(heading_rad - land_heading_rad)
+                    .abs()
+                    .to_degrees();
+                check!(
+                    (sink_mps - LAND_SPEED_MPS).abs() < SINK_BAND_MPS,
+                    "{row}: sank at {sink_mps:.2} m/s"
+                );
+                check!(
+                    setpoint_tilt_rad == 0.0,
+                    "{row}: asked for {setpoint_tilt_rad} rad of tilt"
+                );
+                check!(disarm_m < ON_GROUND_M, "{row}: disarmed {disarm_m:.2} m up");
+                check!(
+                    disarm_s - touchdown_s < DISARM_WITHIN_S,
+                    "{row}: disarmed {:.2} s after touchdown",
+                    disarm_s - touchdown_s
+                );
+                check!(turned_deg < HEADING_DEG, "{row}: turned {turned_deg:.1}°");
             }
         }
     }

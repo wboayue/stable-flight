@@ -28,7 +28,8 @@ pub(crate) struct FcView {
     pub(crate) mode: ControlMode,
     /// What it flies, per its latest heartbeat.
     pub(crate) flight_mode: FlightModeReport,
-    /// Its latest horizontal position (north, east), if known and finite.
+    /// Its latest horizontal position (north, east), NaN when it has none; `None` before its
+    /// first state.
     pub(crate) position_m: Option<Vec2>,
 }
 
@@ -113,9 +114,10 @@ struct Pending {
 ///   the state the vehicle is already in is `ACCEPTED` at once.
 /// - `MAV_CMD_NAV_LAND` (from offboard apps: QGC offers no Land for a generic autopilot) goes
 ///   out as a land at the vehicle's latest position; the latitude and longitude in param5/6
-///   are ignored. The flight controller disarms on touchdown. A land while disarmed is
-///   `DENIED`, one before any position has arrived is `TEMPORARILY_REJECTED`, and one while
-///   already landing is `ACCEPTED` at once.
+///   are ignored. A flight controller with no horizontal position reports NaN, which goes out
+///   as is: it lands level where it is (#421). The flight controller disarms on touchdown. A
+///   land while disarmed is `DENIED`, one before the flight controller's first state is
+///   `TEMPORARILY_REJECTED`, and one while already landing is `ACCEPTED` at once.
 /// - `MAV_CMD_DO_VTOL_TRANSITION` (QGC's transition button, `Vehicle::setVtolInFwdFlight`; param1
 ///   `MAV_VTOL_STATE_MC` or `_FW`) goes out as `Control::Regime` (`Copter` or `Plane`), for a
 ///   VTOL only (`UNSUPPORTED` otherwise). Any other param1, or one while disarmed, is `DENIED`;
@@ -266,7 +268,7 @@ fn arm_disarm(arm: bool, fc: Option<FcView>) -> Request {
     }
 }
 
-/// A land at the vehicle's latest position.
+/// A land at the vehicle's latest position, NaN (land level where it is) when it has none.
 fn land(fc: Option<FcView>) -> Request {
     let Some(fc) = fc else {
         return Err(MavResult::MAV_RESULT_TEMPORARILY_REJECTED);

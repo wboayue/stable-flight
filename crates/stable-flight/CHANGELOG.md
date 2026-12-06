@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A land with no horizontal position (#421): a `LandCommand` whose `position_m` is NaN, or any
+  land flown on an estimate with no horizontal position, flies level where it is, holds its
+  heading, descends at `land_speed_mps`, and disarms on touchdown, as PX4's Descend does.
 - `estimation::{Sensors, Estimator, Fused}` (#241): a `StateSource` split into reading the sensors
   (`SensorFrame`: `ImuSample`, `BaroSample`, `MagSample`, in the body frame) and fusing the
   readings into a `VehicleState`. `Estimator::health` says which of tilt, heading, vertical, and
