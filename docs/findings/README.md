@@ -23,6 +23,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [The eXplora's wash pitches it nose down, harder past the stall nose first](explora-wash-pitch.md) | 2026-11-05 | #399, #661 |
 | [A host stall skews an estimator flown on synthesized sensors](stalls-skew-synthesized-imu.md) | 2026-12-05 | #729, #725 |
 | [RealFlight reports false body rates on the ground](realflight-ground-rates.md) | 2026-12-05 | #728, #79 |
+| [RealFlight's vertical acceleration on the ground jumps past 10% of 1 g](realflight-ground-acceleration.md) | 2026-12-06 | #728 |
 
 ## Format
 

@@ -241,8 +241,9 @@ impl ComplementaryConfig {
 ///   [`align_s`](ComplementaryConfig::align_s) (2 s by default), roll and pitch start from the
 ///   average accelerometer reading, the heading from the average magnetometer reading, and the
 ///   gyro bias from the average gyro reading. A turn past
-///   [`bias_max_rate_radps`](ComplementaryConfig::bias_max_rate_radps), an accelerometer outside
-///   [`accel_gate`](ComplementaryConfig::accel_gate), or an IMU dropout starts the wait over.
+///   [`bias_max_rate_radps`](ComplementaryConfig::bias_max_rate_radps), or an IMU dropout,
+///   starts the wait over; an accelerometer reading outside
+///   [`accel_gate`](ComplementaryConfig::accel_gate) is left out of the tilt.
 ///   Until it starts nothing is healthy, and the body rates read NaN. Without a magnetometer
 ///   the heading counts from wherever the nose pointed. A turn slower than that limit while
 ///   aligning is taken for gyro bias, which the corrections then take out.
@@ -369,9 +370,12 @@ impl ComplementaryFilter {
     }
 
     /// Adds the tick's IMU reading to the alignment, and starts the attitude once the vehicle
-    /// has sat still long enough. A reading that turns, or pushes (no measured `down`: the
-    /// accelerometer away from 1 g), or a dropout, starts the wait over. Without an alignment
-    /// time, the first `down` starts the tilt, with no gyro bias.
+    /// has sat still long enough. A reading that turns, or a dropout, starts the wait over. A
+    /// reading that pushes (no measured `down`: the accelerometer away from 1 g) is left out of
+    /// the tilt but not the wait: a lone jolt isn't motion, and RealFlight's accelerometer on
+    /// the ground leaves the gate on about one tick in five
+    /// (`docs/findings/realflight-ground-acceleration.md`). Without an alignment time,
+    /// the first `down` starts the tilt, with no gyro bias.
     fn align(&mut self, elapsed_s: f32, imu: Option<ImuSample>, down: Option<Vec3>) {
         if self.config.align_s <= 0.0 {
             self.attitude = down.map(Attitude::from_down);
@@ -383,14 +387,14 @@ impl ComplementaryFilter {
             }
             return;
         };
-        if down.is_none() || imu.gyro_radps.norm() >= self.config.bias_max_rate_radps {
+        if imu.gyro_radps.norm() >= self.config.bias_max_rate_radps {
             self.alignment = Alignment::EMPTY;
             return;
         }
-        self.alignment.add_imu(elapsed_s, &imu);
+        self.alignment.add_imu(elapsed_s, &imu, down.is_some());
         if self.alignment.still_s >= self.config.align_s {
             self.attitude = self.alignment.attitude(&self.config);
-            if self.alignment.mag_count == 0 {
+            if self.attitude.is_some() && self.alignment.mag_count == 0 {
                 // The heading came from the nose: the first reading is adopted outright.
                 self.mag_age_s = f32::INFINITY;
             }
@@ -556,6 +560,8 @@ struct Alignment {
     still_s: f32,
     imu_count: u32,
     gyro_sum_radps: Vec3,
+    /// Readings within the accelerometer gate, which the tilt averages.
+    down_count: u32,
     specific_force_sum_mps2: Vec3,
     mag_count: u32,
     field_sum_ut: Vec3,
@@ -566,20 +572,25 @@ impl Alignment {
         still_s: 0.0,
         imu_count: 0,
         gyro_sum_radps: Vec3::new(0.0, 0.0, 0.0),
+        down_count: 0,
         specific_force_sum_mps2: Vec3::new(0.0, 0.0, 0.0),
         mag_count: 0,
         field_sum_ut: Vec3::new(0.0, 0.0, 0.0),
     };
 
-    /// Adds a still IMU reading, `elapsed_s` after the last.
-    fn add_imu(&mut self, elapsed_s: f32, imu: &ImuSample) {
+    /// Adds a still IMU reading, `elapsed_s` after the last; its accelerometer reading only if
+    /// it `shows_down` (within the gate).
+    fn add_imu(&mut self, elapsed_s: f32, imu: &ImuSample, shows_down: bool) {
         // The first reading speaks for no time before it.
         if self.imu_count > 0 {
             self.still_s += elapsed_s;
         }
         self.imu_count += 1;
         self.gyro_sum_radps += imu.gyro_radps;
-        self.specific_force_sum_mps2 += imu.specific_force_mps2;
+        if shows_down {
+            self.down_count += 1;
+            self.specific_force_sum_mps2 += imu.specific_force_mps2;
+        }
     }
 
     /// Adds a magnetometer reading while IMU readings are being averaged; returns whether it
@@ -596,17 +607,17 @@ impl Alignment {
     /// The attitude the averages give: tilt from the accelerometer, heading from the
     /// magnetometer (the nose's direction without one), and the gyro bias, cut to
     /// [`max_gyro_bias_radps`](ComplementaryConfig::max_gyro_bias_radps). `None` before an IMU
-    /// reading.
+    /// reading within the gate.
     fn attitude(&self, config: &ComplementaryConfig) -> Option<Attitude> {
-        if self.imu_count == 0 {
+        if self.down_count == 0 {
             return None;
         }
-        let imu_count = self.imu_count as f32;
         let mean = ImuSample {
-            gyro_radps: self.gyro_sum_radps / imu_count,
-            specific_force_mps2: self.specific_force_sum_mps2 / imu_count,
+            gyro_radps: self.gyro_sum_radps / self.imu_count as f32,
+            specific_force_mps2: self.specific_force_sum_mps2 / self.down_count as f32,
         };
-        // Every reading was within the gate, so their average is too, short of rounding.
+        // Every reading averaged was within the gate, so their average is too, short of
+        // rounding.
         let down = measured_down(&mean, 1.0)?;
         let mut attitude = Attitude::from_down(down);
         attitude.gyro_bias_radps =

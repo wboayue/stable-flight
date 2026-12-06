@@ -119,7 +119,6 @@ fn motion_while_aligning_starts_the_wait_over() {
             "a turn",
             with_imu(Vec3::new(DEFAULT_BIAS_MAX_RATE_RADPS, 0.0, 0.0), at_rest),
         ),
-        ("a push", with_imu(Vec3::zeros(), at_rest * 1.2)),
         ("a dropout", SensorFrame { imu: None, ..still }),
     ];
     for (what, motion) in rows {
@@ -137,6 +136,43 @@ fn motion_while_aligning_starts_the_wait_over() {
         }
         check!(filter.health().tilt, "{what}");
     }
+}
+
+#[test]
+fn a_jolt_while_aligning_is_left_out_of_the_tilt() {
+    let truth = ROLL_RIGHT_30.expected_state();
+    let still = ideal_sensors(&truth);
+    let still_imu = still.imu.expect("ideal sensors read the IMU");
+    // Twice the specific force straight down the body: well outside the gate.
+    let jolt = SensorFrame {
+        imu: Some(ImuSample {
+            specific_force_mps2: still_imu.specific_force_mps2 * 2.0,
+            ..still_imu
+        }),
+        ..still
+    };
+    // (what, which ticks jolt)
+    let rows: [(&str, fn(usize) -> bool); 2] = [
+        // RealFlight on the ground: one tick in five.
+        ("every fifth tick", |tick| tick % 5 == 4),
+        ("every tick but the last", |tick| {
+            tick + 1 < ticks(ALIGNED_S)
+        }),
+    ];
+    for (what, jolts) in rows {
+        let mut filter = ComplementaryFilter::default();
+        let mut state = VehicleState::default();
+        for tick in 0..ticks(ALIGNED_S) {
+            state = filter.estimate(TICK, if jolts(tick) { &jolt } else { &still });
+        }
+        check!(filter.health().tilt, "{what}");
+        let tilt_deg = tilt_error_deg(&state, &truth);
+        check!(tilt_deg < 0.01, "{what}: {tilt_deg}°");
+    }
+    // Nothing but jolts: no tilt to start from.
+    let mut filter = ComplementaryFilter::default();
+    hold(&mut filter, &jolt, ALIGNED_S);
+    check!(!filter.health().tilt);
 }
 
 #[test]
