@@ -41,11 +41,12 @@ supplies pacing.
   them at 0.7° of tilt and 4.5° of heading, settled or not). FusionNav's health follows
   fusion-nav's validity except where this contract differs: horizontal counts only once GNSS
   aids it (fusion-nav counts a static start's position as known), and height counts while
-  barometer readings are accepted (fusion-nav calls a moving start's height unknown until GNSS). Rejected: 0 for an unknown position
-  (on the sim, a waypoint 10 m away flew the copter 489 m off in 30 s, tilted up to 39°, as the 0
-  never moved); a single health level (it can't say which fallback still works); `health` with
-  a healthy default (an estimator that forgot it would pass an arming check); raw pressure in
-  `BaroSample` (every estimator would repeat the conversion and need a ground reference).
+  barometer readings are accepted (fusion-nav calls a moving start's height unknown until GNSS).
+  Rejected: 0 for an unknown position (on the sim, a waypoint 10 m away flew the copter 489 m off in
+  30 s, tilted up to 39°, as the 0 never moved); a single health level (it can't say which fallback
+  still works); `health` with a healthy default (an estimator that forgot it would pass an arming
+  check); raw pressure in `BaroSample` (every estimator would repeat the conversion and need a
+  ground reference).
 * <a id="estimator-failsafe"></a>**Estimator failsafe**: `commanders::EstimatorFailsafe` wraps any
   commander, and the application hands it the health between ticks (`Sensed::health` in
   simulation), as it does the autotune's stale state. It refuses an arm request until the tilt,
