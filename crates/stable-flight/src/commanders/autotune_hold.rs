@@ -151,6 +151,11 @@ impl<C: Commander> AutotuneHold<C> {
         &self.inner
     }
 
+    /// The wrapped commander, to change between ticks.
+    pub fn inner_mut(&mut self) -> &mut C {
+        &mut self.inner
+    }
+
     /// Whether `command` takes the vehicle back from the hold.
     fn overrides(&self, command: &Command) -> bool {
         let past = |stick: f32| stick.abs() > self.config.override_stick;

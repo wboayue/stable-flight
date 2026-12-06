@@ -36,8 +36,8 @@
 
 use core::time::Duration;
 
-use crate::estimation::Estimator;
 use crate::estimation::synthetic::SensorModel;
+use crate::estimation::{Estimator, EstimatorHealth};
 use crate::{
     Actuator, ActuatorCommand, StateSource, TelemetryPublisher, TelemetryRecord, VehicleState,
 };
@@ -212,6 +212,39 @@ impl<V, E> Sensed<V, E> {
     /// [`state`](StateSource::state).
     pub fn estimate(&self) -> &VehicleState {
         &self.estimate
+    }
+}
+
+impl<V, E: Estimator> Sensed<V, E> {
+    /// What the state the loop flies on can be trusted for: everything on the truth, the
+    /// estimator's [`health`](Estimator::health) on the estimate. What an
+    /// [`EstimatorFailsafe`](crate::commanders::EstimatorFailsafe) is handed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use stable_flight::estimation::complementary::ComplementaryFilter;
+    /// use stable_flight::estimation::synthetic::SensorModel;
+    /// use stable_flight::testing::NullVehicle;
+    /// use stable_flight::{FlyOn, Sensed};
+    ///
+    /// let sensed = |fly_on| {
+    ///     let filter = ComplementaryFilter::default();
+    ///     Sensed::new(NullVehicle::new(), SensorModel::default(), filter, fly_on)
+    /// };
+    /// assert!(sensed(FlyOn::Truth).health().horizontal);
+    /// assert!(!sensed(FlyOn::Estimate).health().tilt); // nothing read yet
+    /// ```
+    pub fn health(&self) -> EstimatorHealth {
+        match self.fly_on {
+            FlyOn::Truth => EstimatorHealth {
+                tilt: true,
+                heading: true,
+                vertical: true,
+                horizontal: true,
+            },
+            FlyOn::Estimate => self.estimator.health(),
+        }
     }
 }
 
