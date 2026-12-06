@@ -126,7 +126,8 @@ impl RealTimeRunner {
         self.period
     }
 
-    /// Primes `flight_loop`, then ticks it every period until `shutdown` is set.
+    /// Logs the build ([`BUILD`](crate::BUILD)), primes `flight_loop`, then ticks it every period
+    /// until `shutdown` is set.
     ///
     /// `shutdown` is checked before each tick, so an already-set signal runs no ticks.
     pub fn run<C, V, G, S, M, T>(
@@ -180,6 +181,7 @@ impl RealTimeRunner {
         let max_lag = MAX_LAG.max(self.period);
         let mut tick_rate = TickRate::standard(self.period.as_secs_f64().recip()).ok();
 
+        info!("build {}", crate::BUILD);
         flight_loop.prime();
 
         while !shutdown.is_set() {

@@ -275,3 +275,17 @@ fn reports_the_host_slow_while_ticks_run_long() {
     );
     check!(!stats.host_slow, "keeping time after 200 ticks at 250 Hz");
 }
+
+/// The build stamp is a commit, maybe with a hash of uncommitted changes, or `unknown`.
+#[test]
+fn names_the_build() {
+    let hex =
+        |text: &str, len: usize| text.len() == len && text.chars().all(|c| c.is_ascii_hexdigit());
+    let build = crate::BUILD;
+    let well_formed = match build.split_once("-dirty.") {
+        _ if build == "unknown" => true,
+        Some((commit, diff)) => hex(commit, 10) && hex(diff, 8),
+        None => hex(build, 10),
+    };
+    check!(well_formed, "{build}");
+}
