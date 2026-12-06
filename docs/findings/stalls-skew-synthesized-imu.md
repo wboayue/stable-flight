@@ -11,11 +11,12 @@ turn cost fusion-nav 9–15° of heading each (27.8° worst). That stall also le
 wrong: the yaw-rate error went from +0.27°/s before it to −0.43°/s after, and the heading
 drifted 12–14° off by the end of the run.
 
-Two later runs flew the route on the same code and config. One had 416 ticks skipped in short
-stalls, its worst seconds at 198–212 ticks in a 53°/s turn: tilt error was 3.80° RMS (8.56°
-worst) and heading 5.30° RMS (17.71° worst), though its gyro bias recovered. The other, its
-worst airborne second at 242 ticks, gave 2.86° (4.91°) and 3.67° (5.75°). A baseline whose
-worst second was 235 ticks showed no skew.
+Two later runs flew the route on fusion-nav with the same code and config. One had 416 ticks
+skipped in short stalls. Its worst second, 198 ticks entering a 38–53°/s turn, cost about 6° of
+heading; the 206–212-tick seconds around it, near level, cost about 2° in all. Over the run, tilt
+error was 3.80° RMS (8.56° worst) and heading 5.30° RMS (17.71° worst), though its gyro bias
+recovered. The other, its worst airborne second at 242 ticks, gave 2.86° (4.91°) and 3.67°
+(5.75°).
 
 **So:** an estimator's figures from a run with stalls aren't comparable, even when the flight
 is ([flight-check](../../.claude/skills/flight-check/comparable-runs.md#tick-rate)).
