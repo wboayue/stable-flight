@@ -582,7 +582,9 @@ fn a_crossing_descends_along_its_leg() {
     let aim = guidance.aim_waypoint(0.0, far, Vec3::new(10.0, 0.0, 1.0));
     check!((aim.altitude_m - (crossing_m + (2.0 - crossing_m) * 0.5)).abs() < 1e-4);
 
-    // A new waypoint starts a new leg from the vehicle, as does flying another flight between.
+    // A new waypoint starts a new leg from the vehicle, as does flying another flight between:
+    // attitude flight, which reads no ground, or a land or altitude hold, which carry the ground
+    // reading over.
     let state = |north_m: f32, up_m: f32| VehicleState {
         position_m: Vec3::new(north_m, 0.0, up_m),
         ..at(0.0, 0.0)
@@ -599,10 +601,23 @@ fn a_crossing_descends_along_its_leg() {
     guide(&mut guidance, &to(40.0), &state(10.0, 2.0));
     let aim = guidance.aim_waypoint(0.0, Vec2::new(40.0, 0.0), Vec3::new(25.0, 0.0, 1.0));
     check!((aim.altitude_m - (crossing_m + (2.0 - crossing_m) * 0.5)).abs() < 1e-4);
-    guide(&mut guidance, &flying(), &state(25.0, 1.0));
-    guide(&mut guidance, &to(40.0), &state(30.0, 1.5));
-    let aim = guidance.aim_waypoint(0.0, Vec2::new(40.0, 0.0), Vec3::new(30.0, 0.0, 1.0));
-    check!((aim.altitude_m - 1.5).abs() < 1e-4, "{aim:?}");
+    let land_there = ControlInput::Land(LandCommand {
+        position_m: Vec2::new(40.0, 0.0),
+    });
+    let hold = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+    for (case, between) in [
+        ("attitude", flying()),
+        ("land", land_there),
+        ("altitude hold", hold),
+    ] {
+        let mut guidance = armed_on_ground();
+        guide(&mut guidance, &flying(), &state(0.0, 3.0));
+        guide(&mut guidance, &to(40.0), &state(10.0, 2.0));
+        guide(&mut guidance, &between, &state(25.0, 1.0));
+        guide(&mut guidance, &to(40.0), &state(30.0, 1.5));
+        let aim = guidance.aim_waypoint(0.0, Vec2::new(40.0, 0.0), Vec3::new(30.0, 0.0, 1.0));
+        check!((aim.altitude_m - 1.5).abs() < 1e-4, "{case}: {aim:?}");
+    }
 }
 
 /// The ground reading carries among altitude-hold, waypoint, and land flight, as the altitude
