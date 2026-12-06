@@ -138,6 +138,9 @@ fn motion_while_aligning_starts_the_wait_over() {
     }
 }
 
+/// Which ticks, counted from 0, read a jolt.
+type Jolts = fn(usize) -> bool;
+
 #[test]
 fn a_jolt_while_aligning_is_left_out_of_the_tilt() {
     let truth = ROLL_RIGHT_30.expected_state();
@@ -152,7 +155,7 @@ fn a_jolt_while_aligning_is_left_out_of_the_tilt() {
         ..still
     };
     // (what, which ticks jolt)
-    let rows: [(&str, fn(usize) -> bool); 2] = [
+    let rows: [(&str, Jolts); 2] = [
         // RealFlight on the ground: one tick in five.
         ("every fifth tick", |tick| tick % 5 == 4),
         ("every tick but the last", |tick| {

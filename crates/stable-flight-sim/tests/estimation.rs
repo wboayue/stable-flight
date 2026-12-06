@@ -504,7 +504,7 @@ impl LinkedCommander for LandsAt {
 #[test]
 fn a_land_with_no_position_descends_level_and_disarms() {
     /// Mean sink from 4 m to 1 m, in m/s: PX4's `MPC_LAND_SPEED` (0.7), the land speed copter
-    /// guidance defaults to, ± 0.1. Measured 0.699–0.710 (#421, #728).
+    /// guidance defaults to, ± 0.1. Measured 0.698–0.709 (#421, #728).
     const LAND_SPEED_MPS: f32 = 0.7;
     const SINK_BAND_MPS: f32 = 0.1;
     /// Longest from touchdown to disarm, in s: PX4's land detector waits 1 s
@@ -512,8 +512,8 @@ fn a_land_with_no_position_descends_level_and_disarms() {
     /// `LAND_DETECTOR_TRIGGER_SEC` 1 s; measured 1.04 s here, so 0.46 s of margin (#421).
     const DISARM_WITHIN_S: f32 = 1.5;
     /// Change in the estimated heading from the land's start to the disarm, in degrees: guidance
-    /// holds it, as PX4's `FlightTaskDescend` keeps its heading. Two and a half times the most
-    /// measured, 0.40° (#728); the true heading turns more with the estimate's heading drift
+    /// holds it, as PX4's `FlightTaskDescend` keeps its heading. Twice the most measured, 0.49°
+    /// (#728); the true heading turns more with the estimate's heading drift
     /// (#421).
     const HEADING_DEG: f32 = 1.0;
     /// True height under which the vehicle is on the ground, in m: it rests at 0.00 on the sim's
