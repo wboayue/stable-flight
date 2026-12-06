@@ -4,9 +4,9 @@
 use core::time::Duration;
 
 use ::fusion_nav::prelude::{
-    Acceleration, Altitude, AltitudeNoise, AngularRate, Config, Covariance, Eskf, HeadingNoise,
-    ImuSample as NavImuSample, MagField, Radians, Seconds, StaticSample, StaticWindow, Status,
-    Timestamp, Validity,
+    Acceleration, Altitude, AltitudeNoise, AngularRate, Config, Covariance, Eskf, Fusion,
+    HeadingNoise, ImuSample as NavImuSample, MagField, Radians, Seconds, StaticSample,
+    StaticWindow, Status, Timestamp, Validity,
 };
 use nalgebra::{Quaternion, UnitQuaternion};
 
@@ -50,6 +50,19 @@ pub const DEFAULT_RESTART_VELOCITY_SIGMA_MPS: f32 = 1.0;
 /// a start that moved or a restart, fusion-nav's tilt validity switches up to 19 times, each
 /// valid stretch at most 0.18 s long; held 0.25–1 s, each crossing switches it once (#92).
 pub const DEFAULT_TILT_HOLD_S: f32 = 0.5;
+
+/// Default [`FusionNavConfig::window_baro_spread_m`]: 1.5 m. At rest, with the barometer noise
+/// of PX4's `SensorBaroSim`, the widest spread of 2000 two-second windows was 0.68 m; a 1 m/s
+/// climb spreads that far in 1.5 s. A steady 9 m/s climb through the window starts the filter at
+/// rest, and it then rejects every barometer reading for 20 s while the height runs 115 m off
+/// (#92).
+pub const DEFAULT_WINDOW_BARO_SPREAD_M: f32 = 1.5;
+
+/// Default [`FusionNavConfig::baro_rejection_timeout_s`]: 0.5 s. Replaying two RealFlight
+/// figure-eights through the sensor model, the filter rejected none of 11,319 barometer readings;
+/// after a start that took a climb for rest, it rejected them from 4.2 s on, the height already
+/// 12 m off (#92).
+pub const DEFAULT_BARO_REJECTION_TIMEOUT_S: f32 = 0.5;
 
 /// Heading σ a restart seeds without a magnetometer reading, in rad: any heading at all.
 const UNKNOWN_HEADING_SIGMA_RAD: f32 = core::f32::consts::PI;
@@ -114,6 +127,16 @@ pub struct FusionNavConfig {
     /// health, later trust after a start. Must be positive and finite. Defaults to
     /// [`DEFAULT_TILT_HOLD_S`].
     pub tilt_hold_s: f32,
+    /// Most the barometer may spread, in m, across the readings the filter starts from. The IMU
+    /// can't tell a steady climb from rest, and a start at rest takes the climb rate as zero;
+    /// a wider spread starts the window over. Higher: starts in a slower climb. Must be positive
+    /// and finite. Defaults to [`DEFAULT_WINDOW_BARO_SPREAD_M`].
+    pub window_baro_spread_m: f32,
+    /// How long, in s, the height stays healthy while the filter rejects every barometer
+    /// reading: its height and the barometer's disagree. Shorter than
+    /// [`baro_timeout_s`](Self::baro_timeout_s), which covers a barometer that stopped
+    /// reporting. Must be positive and finite. Defaults to [`DEFAULT_BARO_REJECTION_TIMEOUT_S`].
+    pub baro_rejection_timeout_s: f32,
 }
 
 impl Default for FusionNavConfig {
@@ -128,6 +151,8 @@ impl Default for FusionNavConfig {
             restart_tilt_sigma_rad: DEFAULT_RESTART_TILT_SIGMA_RAD,
             restart_velocity_sigma_mps: DEFAULT_RESTART_VELOCITY_SIGMA_MPS,
             tilt_hold_s: DEFAULT_TILT_HOLD_S,
+            window_baro_spread_m: DEFAULT_WINDOW_BARO_SPREAD_M,
+            baro_rejection_timeout_s: DEFAULT_BARO_REJECTION_TIMEOUT_S,
         }
     }
 }
@@ -172,7 +197,9 @@ impl FusionNavConfig {
             "restart_velocity_sigma_mps",
             self.restart_velocity_sigma_mps,
         )?;
-        check_positive("tilt_hold_s", self.tilt_hold_s)
+        check_positive("tilt_hold_s", self.tilt_hold_s)?;
+        check_positive("window_baro_spread_m", self.window_baro_spread_m)?;
+        check_positive("baro_rejection_timeout_s", self.baro_rejection_timeout_s)
     }
 }
 
@@ -182,8 +209,10 @@ impl FusionNavConfig {
 /// - **Alignment.** The filter starts from a window of IMU readings, with the barometer's and
 ///   magnetometer's beside them: [`Initialization::min_duration`] of them (2 s by default). At
 ///   rest the window gives the tilt, the gyro bias, the heading, and the altitude zero is
-///   measured from. A window that moved still starts the filter, coarsely: health then waits
-///   for the filter to converge. Until it starts, the estimate is level, with the raw gyro's
+///   measured from. A window that turned or accelerated still starts the filter, coarsely:
+///   health then waits for the filter to converge. One the barometer spread across by more
+///   than [`window_baro_spread_m`](FusionNavConfig::window_baro_spread_m) starts over: the IMU
+///   reads a steady climb as rest. Until it starts, the estimate is level, with the raw gyro's
 ///   rates and the barometer's altitude, and nothing is healthy, so an arming check refuses.
 /// - **Time** is the sum of the `dt`s it is given, in µs. Each IMU reading stands for the `dt`
 ///   before it; the barometer and magnetometer are fused at the tick they arrive on.
@@ -249,6 +278,10 @@ pub struct FusionNav {
     validity: Validity,
     /// Seconds the filter has held the tilt valid without a break.
     tilt_valid_s: f32,
+    /// Lowest and highest barometer readings in the window, in m.
+    window_baro_m: Option<(f32, f32)>,
+    /// Whether the filter rejected the last barometer reading.
+    baro_rejected: bool,
 }
 
 impl Default for FusionNav {
@@ -285,6 +318,8 @@ impl FusionNav {
             mag_ut: None,
             validity: Validity::NONE,
             tilt_valid_s: 0.0,
+            window_baro_m: None,
+            baro_rejected: false,
         }
     }
 
@@ -316,18 +351,38 @@ impl FusionNav {
         };
         // A refused sample (one not after the last) is left out; the window carries on.
         let _ = window.push(sample);
+        // The IMU reads a steady climb as rest: the barometer's spread is what shows it.
+        if let Some(altitude_m) = self.baro_m {
+            let (low_m, high_m) = self
+                .window_baro_m
+                .map_or((altitude_m, altitude_m), |(low_m, high_m)| {
+                    (low_m.min(altitude_m), high_m.max(altitude_m))
+                });
+            if high_m - low_m > self.config.window_baro_spread_m {
+                self.start_a_window();
+                self.window_baro_m = Some((altitude_m, altitude_m));
+                return;
+            }
+            self.window_baro_m = Some((low_m, high_m));
+        }
         if !window.is_long_enough(self.filter.config()) {
             return;
         }
         // A window that moved starts the filter coarsely, which `validity` reports; only an
         // unusable window is refused, and then a new one begins.
-        self.window = match self.filter.initialize(window) {
-            Ok(_) => None,
-            Err(_) => Some(StaticWindow::new()),
-        };
+        match self.filter.initialize(window) {
+            Ok(_) => self.window = None,
+            Err(_) => self.start_a_window(),
+        }
         if self.is_aligned() && self.filter.baro_reference().is_none() {
             self.reference_the_barometer();
         }
+    }
+
+    /// Begins a new window, with no barometer readings in it.
+    fn start_a_window(&mut self) {
+        self.window = Some(StaticWindow::new());
+        self.window_baro_m = None;
     }
 
     /// Starts the filter over from one IMU reading, after the IMU was silent past
@@ -342,7 +397,7 @@ impl FusionNav {
     /// reading be refused, it aligns from a new window instead.
     fn restart(&mut self, imu: NavImuSample) {
         if self.filter.initialize_coarse(imu).is_err() {
-            self.window = Some(StaticWindow::new());
+            self.start_a_window();
             return;
         }
         // The coarse start leaves the heading unestablished, so one magnetometer reading sets it.
@@ -426,6 +481,7 @@ impl FusionNav {
             if fusion.is_accepted() || fusion.is_reset() {
                 self.baro_age_s = 0.0;
             }
+            self.baro_rejected = matches!(fusion, Fusion::Rejected { .. });
         }
         if let Some(field) = mag_ut {
             let noise = HeadingNoise::from_sigma(self.config.heading_noise_rad);
@@ -438,7 +494,7 @@ impl FusionNav {
     /// position (the vehicle is where it started), and the filter holds it valid until its
     /// covariance grows; but without GNSS the filter is dead reckoning, and a position it
     /// reckons is no position to fly to. The height is the barometer's, so it is valid while the
-    /// filter accepts barometer readings: after a start that moved, the filter counts its
+    /// filter accepts barometer readings, and briefly while it rejects them: after a start that moved, the filter counts its
     /// position, height included, as unestablished until GNSS, though the barometer measures
     /// the height all along.
     fn usable_validity(&self) -> Validity {
@@ -448,7 +504,13 @@ impl FusionNav {
         let state = self.filter.state();
         let validity = state.validity;
         let aided = state.status != Status::DeadReckoning;
-        let measured_height = self.baro_age_s <= self.config.baro_timeout_s;
+        // Rejected readings say the height is off; missing ones only that it is unmeasured.
+        let timeout_s = if self.baro_rejected {
+            self.config.baro_rejection_timeout_s
+        } else {
+            self.config.baro_timeout_s
+        };
+        let measured_height = self.baro_age_s <= timeout_s;
         Validity {
             horizontal_position: validity.horizontal_position && aided,
             horizontal_velocity: validity.horizontal_velocity && aided,
@@ -588,9 +650,11 @@ impl Estimator for FusionNav {
     }
 
     /// While the IMU reports: `tilt` once the filter has held it valid for
-    /// [`tilt_hold_s`](FusionNavConfig::tilt_hold_s), and `heading` from the filter's validity; `vertical` (height
-    /// and climb rate) while the filter accepts barometer readings, within
-    /// [`baro_timeout_s`](FusionNavConfig::baro_timeout_s); `horizontal` (position and velocity)
+    /// [`tilt_hold_s`](FusionNavConfig::tilt_hold_s), and `heading` from the filter's validity;
+    /// `vertical` (height and climb rate) while the filter accepts barometer readings, within
+    /// [`baro_timeout_s`](FusionNavConfig::baro_timeout_s) of the last when they stop and
+    /// [`baro_rejection_timeout_s`](FusionNavConfig::baro_rejection_timeout_s) when it rejects
+    /// them; `horizontal` (position and velocity)
     /// from its validity when it isn't dead reckoning, so never without GNSS. Nothing before the
     /// filter starts.
     fn health(&self) -> EstimatorHealth {

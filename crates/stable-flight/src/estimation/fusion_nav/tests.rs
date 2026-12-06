@@ -154,6 +154,103 @@ fn starts_from_a_window_that_moved_and_converges() {
     check!(heading_error_deg(&state, &still) < 2.0);
 }
 
+/// A takeoff, true state at `t_s`: up at 7 m/s² for 1.3 s, 9.1 m/s to 4 s, then slowing to a
+/// stop at 44 m by 7 s; what RealFlight's QuadCopterX flies at the start of a figure-eight.
+fn takeoff(t_s: f32) -> VehicleState {
+    let (altitude_m, climb_mps, up_mps2) = if t_s < 1.3 {
+        (0.5 * 7.0 * t_s * t_s, 7.0 * t_s, 7.0)
+    } else if t_s < 4.0 {
+        (5.9 + 9.1 * (t_s - 1.3), 9.1, 0.0)
+    } else if t_s < 7.0 {
+        let u_s = t_s - 4.0;
+        (
+            30.5 + 9.1 * u_s - 0.5 * 3.03 * u_s * u_s,
+            9.1 - 3.03 * u_s,
+            -3.03,
+        )
+    } else {
+        (44.1, 0.0, 0.0)
+    };
+    VehicleState {
+        position_m: Vec3::new(0.0, 0.0, altitude_m),
+        velocity_mps: Vec3::new(0.0, 0.0, climb_mps),
+        acceleration_mps2: Vec3::new(0.0, 0.0, up_mps2),
+        ..Default::default()
+    }
+}
+
+/// Flies `filter` through [`takeoff`] for `seconds`, calling `each` with the time, the
+/// filter, the estimate, and the truth every tick.
+fn fly_takeoff(
+    filter: &mut FusionNav,
+    seconds: f32,
+    mut each: impl FnMut(f32, &FusionNav, &VehicleState, &VehicleState),
+) {
+    let mut sensors = SensorModel::new(SensorModelConfig::noise_free());
+    filter.estimate(
+        Duration::ZERO,
+        &sensors.sample(Duration::ZERO, &takeoff(0.0)),
+    );
+    for i in 1..ticks(seconds) {
+        let t_s = i as f32 * TICK.as_secs_f32();
+        let truth = takeoff(t_s);
+        let state = filter.estimate(TICK, &sensors.sample(TICK, &truth));
+        each(t_s, filter, &state, &truth);
+    }
+}
+
+#[test]
+fn waits_out_a_steady_climb_before_starting() {
+    // The IMU reads a steady 9.1 m/s climb as rest. Started from it, the filter took the climb
+    // as zero, rejected the barometer for 20 s, and called the height healthy 16.8 m off (#92).
+    let mut filter = FusionNav::default();
+    let mut worst_healthy_m: f32 = 0.0;
+    let mut aligned_in_climb = false;
+    fly_takeoff(&mut filter, 30.0, |t_s, filter, state, truth| {
+        aligned_in_climb |= filter.is_aligned() && t_s < 4.0;
+        if filter.health().vertical {
+            let error_m = (state.position_m.z - truth.position_m.z).abs();
+            worst_healthy_m = worst_healthy_m.max(error_m);
+        }
+    });
+    check!(!aligned_in_climb);
+    check!(filter.is_aligned());
+    check!(filter.health().vertical);
+    // Measured 0.00 m.
+    check!(worst_healthy_m < 0.5, "healthy {worst_healthy_m} m off");
+}
+
+#[test]
+fn distrusts_the_height_once_the_barometer_is_rejected() {
+    // Started in the climb, which no spread limit stops here.
+    let mut filter = FusionNav::new(FusionNavConfig {
+        window_baro_spread_m: 1e3,
+        ..Default::default()
+    });
+    let mut first_rejected_s = None;
+    let mut healthy_until_s: f32 = 0.0;
+    fly_takeoff(&mut filter, 10.0, |t_s, filter, _, _| {
+        if filter
+            .filter()
+            .diagnostics()
+            .baro_altitude
+            .consecutive_rejections
+            > 0
+        {
+            first_rejected_s.get_or_insert(t_s);
+        }
+        if filter.health().vertical {
+            healthy_until_s = t_s;
+        }
+    });
+    let first_rejected_s = first_rejected_s.unwrap_or(f32::INFINITY);
+    // Measured: rejected from 4.2 s on; healthy to 4.7 s, where the 5 s timeout alone kept it
+    // healthy to 9.2 s.
+    check!(first_rejected_s < 5.0);
+    let limit_s = first_rejected_s + DEFAULT_BARO_REJECTION_TIMEOUT_S + 0.1;
+    check!(healthy_until_s < limit_s, "healthy to {healthy_until_s} s");
+}
+
 #[test]
 fn measures_the_gyro_bias_at_rest() {
     let mut filter = FusionNav::default();
@@ -535,6 +632,20 @@ fn rejects_an_invalid_config() {
                 ..default
             },
             "tilt_hold_s",
+        ),
+        (
+            FusionNavConfig {
+                window_baro_spread_m: 0.0,
+                ..default
+            },
+            "window_baro_spread_m",
+        ),
+        (
+            FusionNavConfig {
+                baro_rejection_timeout_s: -1.0,
+                ..default
+            },
+            "baro_rejection_timeout_s",
         ),
     ] {
         check!(config.validate().map_err(|e| e.field) == Err(field));
