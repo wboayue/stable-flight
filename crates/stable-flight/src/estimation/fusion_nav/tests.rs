@@ -303,26 +303,54 @@ fn distrusts_a_tilt_restarted_under_a_push() {
         acceleration_mps2: Vec3::new(3.0, 0.0, 0.0),
         ..Default::default()
     };
-    let mut filter = FusionNav::default();
-    hold(&mut filter, &ideal_sensors(&still), ALIGN_S);
-    let silent = SensorFrame {
-        imu: None,
-        ..ideal_sensors(&pushed)
-    };
-    hold_on(&mut filter, &silent, 2.0 * DEFAULT_IMU_TIMEOUT_S);
-    // Back while still pushed for 0.5 s, then still.
-    let mut worst_trusted_deg: f32 = 0.0;
-    for i in 0..ticks(40.0) {
-        let truth = if i < ticks(0.5) { &pushed } else { &still };
-        let state = filter.estimate(TICK, &ideal_sensors(truth));
-        if filter.health().tilt {
-            worst_trusted_deg = worst_trusted_deg.max(tilt_error_deg(&state, truth));
+    // (push after the restart in s, most the tilt may be off while trusted in °). Measured
+    // 2.1° and 5.7°, first trusted at 19.6 s and 19.8 s; with fusion-nav's own coarse σ a 17°
+    // error was trusted from the first tick, and with a 0.1 m/s velocity σ a 2 s push 9.2° off
+    // from 8 s (#92). The bands leave 25% over the measured, and 4 s under the first trusted tick.
+    for (push_s, band_deg) in [(0.5, 2.6), (2.0, 7.2)] {
+        let mut filter = FusionNav::default();
+        hold(&mut filter, &ideal_sensors(&still), ALIGN_S);
+        let silent = SensorFrame {
+            imu: None,
+            ..ideal_sensors(&pushed)
+        };
+        hold_on(&mut filter, &silent, 2.0 * DEFAULT_IMU_TIMEOUT_S);
+        let mut worst_trusted_deg: f32 = 0.0;
+        let mut first_trusted_s = None;
+        for i in 0..ticks(40.0) {
+            let truth = if i < ticks(push_s) { &pushed } else { &still };
+            let state = filter.estimate(TICK, &ideal_sensors(truth));
+            if filter.health().tilt {
+                worst_trusted_deg = worst_trusted_deg.max(tilt_error_deg(&state, truth));
+                first_trusted_s.get_or_insert(i as f32 * TICK.as_secs_f32());
+            }
         }
+        check!(
+            worst_trusted_deg < band_deg,
+            "{push_s} s push: trusted {worst_trusted_deg}° off"
+        );
+        // Once, after the σ has settled: not on an early dip under the bar.
+        let first_trusted_s = first_trusted_s.unwrap_or(f32::INFINITY);
+        check!(
+            first_trusted_s > 15.0,
+            "{push_s} s push: {first_trusted_s} s"
+        );
+        check!(filter.health().tilt, "{push_s} s push");
     }
-    // Measured 2.0° at the first trusted tick, against 17° trusted at once with fusion-nav's
-    // own coarse σ; the margin keeps it under the 5° tilt bar.
-    check!(worst_trusted_deg < 3.0, "trusted {worst_trusted_deg}° off");
+}
+
+#[test]
+fn knows_no_heading_after_a_restart_without_a_magnetometer() {
+    let mut filter = FusionNav::default();
+    hold(&mut filter, &level_imu_only(), ALIGN_S);
+    hold_on(
+        &mut filter,
+        &SensorFrame::default(),
+        2.0 * DEFAULT_IMU_TIMEOUT_S,
+    );
+    hold_on(&mut filter, &level_imu_only(), 30.0);
     check!(filter.health().tilt);
+    check!(!filter.health().heading);
 }
 
 #[test]
@@ -468,6 +496,13 @@ fn rejects_an_invalid_config() {
                 ..default
             },
             "restart_tilt_sigma_rad",
+        ),
+        (
+            FusionNavConfig {
+                restart_velocity_sigma_mps: f32::NAN,
+                ..default
+            },
+            "restart_velocity_sigma_mps",
         ),
     ] {
         check!(config.validate().map_err(|e| e.field) == Err(field));
