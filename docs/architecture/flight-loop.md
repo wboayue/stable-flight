@@ -48,8 +48,12 @@ supplies pacing.
   `BaroSample` (every estimator would repeat the conversion and need a ground reference).
 * <a id="estimator-failsafe"></a>**Estimator failsafe**: `commanders::EstimatorFailsafe` wraps any
   commander, and the application hands it the health between ticks (`Sensed::health` in
-  simulation), as it does the autotune's stale state. Before arming it holds an arm request
-  until the tilt, heading, and height are trusted; once armed it never disarms on health. A
+  simulation), as it does the autotune's stale state. It refuses an arm request until the tilt,
+  heading, and height are trusted, as ArduPilot's and PX4's arming checks do, and holds disarmed
+  until the request drops; once armed it never disarms on health. Rejected: holding the request
+  and arming once trusted (the bridge had already told QGC the arm failed, so the vehicle armed
+  on its own later). A link latches its request, so the application syncs it to disarmed while
+  the failsafe holds (`holds_disarmed`), and the ground station's next arm counts. A
   waypoint to a position that has gone 1 s without a trusted one lands without a position, as
   ArduPilot's EKF failsafe lands after 1 s of bad estimates (`Copter::ekf_check`,
   `FS_EKF_ACTION` 1). A lost height reports only: a land flies the altitude loop on the height it

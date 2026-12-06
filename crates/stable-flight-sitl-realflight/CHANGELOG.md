@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   turned through since the last tick, not RealFlight's, which are false there
   (`docs/findings/realflight-ground-rates.md`, #728).
 - **Breaking (behavior):** `copter-manual-realflight` and `copter-companion-realflight` fly an
-  `EstimatorFailsafe` (#728, #66): an arm waits until the state flown on is trusted, and in
+  `EstimatorFailsafe` (#728, #66): an arm before the state flown on is trusted is refused, and in
   the companion a waypoint to a position lands when there is none.
 - **Breaking (behavior):** `copter-auto-realflight` arms once the estimator beside the truth
   trusts its tilt (#92), as a board's arming check would, so it starts at rest, not in the climb.
