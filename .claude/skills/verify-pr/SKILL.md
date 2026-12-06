@@ -15,7 +15,9 @@ maintainer's agent: don't verify the PR yourself.
    - "You are the verifier: load the `verify-pr` skill and follow it";
    - the PR number, the repo path, and the issue if there is one;
    - the evidence behind every number in the PR: the sweep test (a patch or scratch branch) and
-     recorder CSV paths.
+     recorder CSV paths;
+   - while simulator runs are still to fly: build nothing until told the batch is done
+     ([flight-check](../flight-check/comparable-runs.md#tick-rate)).
 2. Leave out the plan, the rationale, and what you think is risky or already ruled out. The PR
    body is the only builder's account it reads.
 3. Pass its findings to the maintainer unedited, and put any disagreement in a separate note.

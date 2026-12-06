@@ -271,6 +271,9 @@ Related code sits together, so a reviewer reads one behavior in one place.
   limit" into "not sinking"): name the failures that are the intended ones. A `check!` inside a
   loop over rows panics at the end of that iteration, so only the first failing row reports:
   confirm each row fails on its own (e.g. run it first).
+- Numbers in a PR come from the code it ships: after changing a default the numbers rest on,
+  rerun the probes and sweeps behind them (#725's restart numbers came from a probe at a
+  velocity σ the code didn't ship).
 - Keep time-based rows clear of `f32` rounding at thresholds (three 0.1 s ticks may not reach
   0.3 s: use a 0.35 s timeout).
 - A test that raises a process-wide signal gets its own `tests/*.rs` binary, one signal each.
