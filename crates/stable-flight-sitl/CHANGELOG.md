@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `estimation::EstimatorChoice` (#92): the reference filter or the board's (`FusionNav`), picked
   at run time; `EstimatorChoice::fusion_nav_for` tells fusion-nav the synthesized barometer's
   noise.
+- `BUILD` (#731): the Stable Flight commit the crate was built from, with a hash of any
+  uncommitted changes (`unknown` outside the repo). `RealTimeRunner` logs it before the first
+  tick, so each run's log names its build.
 
 ### Changed
 

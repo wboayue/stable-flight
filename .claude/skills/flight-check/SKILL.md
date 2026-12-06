@@ -48,7 +48,7 @@ Read the file for the simulator before a run:
 
 1. **Build release once** in the worktree under test:
    `cargo build --release -p stable-flight-sitl-<sim> --example <example>` and
-   `cargo build --release --bin watch_run --bin lap_stats`.
+   `cargo build --release --bin watch_run --bin lap_stats --bin estimator_stats`.
 2. **Launch the binary itself in the background**, one run per command, logging from the
    environment (without `RUST_LOG` the examples print nothing: no mode changes, no exit
    summary):
@@ -63,10 +63,12 @@ Read the file for the simulator before a run:
 4. **Stop with SIGTERM** (or Ctrl-C), never a kill: `ShutdownSignal` lets the vehicle hand
    control back. `--record` columns are in `stable_flight_sitl::recorder` (e.g.
    `TailsitterColumns`). Then read the exit lines (`Ran N ticks at X Hz`, `ticks skipped`, the
-   `host slow` total).
+   `host slow` total). The log's first runner line, `build <commit>[-dirty.<hash>]`, names what
+   flew: quote it with the run.
 5. **Screen the tick rate** before reading anything else ([comparable-runs.md](comparable-runs.md#tick-rate)).
 6. **Report** each run as a row against the earlier ones (plane laps:
-   `./target/release/lap_stats <scratch>/run-*.csv` prints the table); ask the person at the
+   `./target/release/lap_stats <scratch>/run-*.csv` prints the table; an estimator recorded
+   beside the truth: `./target/release/estimator_stats <scratch>/run-*.csv`); ask the person at the
    simulator to confirm what only they can see (the sim view, QGC).
 
 `--end land` keeps the example running on the ground: stop it before the next run.
