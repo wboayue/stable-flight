@@ -18,7 +18,7 @@ use stable_flight::{
     AltitudeHoldCommand, Command, Commander, ControlInput, FlightLoop, FlightRegime, FlyOn,
     LandCommand, Sensed, Setpoint, Vec2, Vec3, VehicleState, WaypointCommand, wrap_angle,
 };
-use stable_flight_sim::{SimCopter, airframes};
+use stable_flight_sim::{SimCopter, Wind, airframes};
 
 use common::{Plant, fly};
 
@@ -66,13 +66,24 @@ fn sensed_loop<C: Commander>(
     sensors: SensorModelConfig,
     commander: C,
 ) -> SensedLoop<C> {
+    sensed_loop_on(plant, sensors, commander, FlyOn::Estimate)
+}
+
+/// [`sensed_loop`], flown on `fly_on`: the estimate, or the true state with the estimator
+/// beside it.
+fn sensed_loop_on<C: Commander>(
+    plant: &Plant,
+    sensors: SensorModelConfig,
+    commander: C,
+    fly_on: FlyOn,
+) -> SensedLoop<C> {
     let mut flight_loop = FlightLoop::new(
         commander,
         Sensed::new(
             plant.vehicle(),
             SensorModel::new(sensors),
             ComplementaryFilter::default(),
-            FlyOn::Estimate,
+            fly_on,
         ),
         CopterGuidance::new(plant.airframe.guidance),
         CopterStabilizer::new(plant.airframe.stabilizer),
@@ -373,21 +384,21 @@ fn a_lost_link_holds_the_height_without_a_position() {
 }
 
 /// A link that arms, climbs on altitude hold, hovers, then lands at `position_m`.
-struct LandsWithNoPosition {
+struct LandsAt {
     position_m: Vec2,
     elapsed_s: f32,
     requested_arm: bool,
     armed: bool,
 }
 
-impl LandsWithNoPosition {
+impl LandsAt {
     /// When it arms, once the failsafe has taken the link up, stops climbing, and lands, in s.
     const ARM_S: f32 = 2.0;
     const CLIMB_END_S: f32 = 6.0;
     const LAND_S: f32 = 10.0;
 }
 
-impl Commander for LandsWithNoPosition {
+impl Commander for LandsAt {
     fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
         self.elapsed_s += dt;
         if self.elapsed_s >= Self::ARM_S && !self.requested_arm {
@@ -413,7 +424,7 @@ impl Commander for LandsWithNoPosition {
     }
 }
 
-impl LinkedCommander for LandsWithNoPosition {
+impl LinkedCommander for LandsAt {
     fn since_update_s(&self) -> Option<f32> {
         Some(0.0)
     }
@@ -428,36 +439,50 @@ impl LinkedCommander for LandsWithNoPosition {
 #[test]
 fn a_land_with_no_position_descends_level_and_disarms() {
     /// Mean sink from 4 m to 1 m, in m/s: PX4's `MPC_LAND_SPEED` (0.7), the land speed copter
-    /// guidance defaults to, ± 0.1. Measured 0.70–0.71 (#421).
+    /// guidance defaults to, ± 0.1. Measured 0.700–0.712 (#421).
     const LAND_SPEED_MPS: f32 = 0.7;
     const SINK_BAND_MPS: f32 = 0.1;
-    /// Longest from touchdown to disarm, in s: PX4's land detector and ArduPilot's
-    /// `LAND_DETECTOR_TRIGGER_SEC` wait 1 s; measured 1.04 s here (#421).
+    /// Longest from touchdown to disarm, in s: PX4's land detector waits 1 s
+    /// (`MulticopterLandDetector::_update_topics`, near the ground) and ArduPilot's
+    /// `LAND_DETECTOR_TRIGGER_SEC` 1 s; measured 1.04 s here, so 0.46 s of margin (#421).
     const DISARM_WITHIN_S: f32 = 1.5;
     /// Change in the estimated heading from the land's start to the disarm, in degrees: guidance
-    /// holds it, as PX4's `FlightTaskDescend` keeps its heading. Measured at most 0.54°; the
-    /// true heading turns 1.7–3.4° more with the estimate's heading drift (#421).
+    /// holds it, as PX4's `FlightTaskDescend` keeps its heading. About twice the most measured,
+    /// 0.54°; the true heading turns 1.7–3.4° more with the estimate's heading drift (#421).
     const HEADING_DEG: f32 = 1.0;
-    /// True height under which the vehicle is on the ground, in m.
+    /// True height under which the vehicle is on the ground, in m: it rests at 0.00 on the sim's
+    /// ground, so 3 cm is contact settling, not a hop off it.
     const ON_GROUND_M: f32 = 0.03;
 
     for (name, airframe) in [
         ("quad_x", airframes::quad_x()),
         ("heavy_quad", airframes::heavy_quad()),
     ] {
-        // NaN: no position to hold. 10 m north: one the estimate can't fly to, ignored.
-        for land_m in [Vec2::repeat(f32::NAN), Vec2::new(10.0, 0.0)] {
+        // On the estimate, with no horizontal position: NaN, and 10 m north, which it can't fly
+        // to and ignores. On the truth, with a position: NaN, no position to hold, in a 3 m/s
+        // crosswind that carries it off the spot it climbed from.
+        let nan = Vec2::repeat(f32::NAN);
+        let crosswind_mps = Vec3::new(0.0, 3.0, 0.0);
+        for (fly_on, land_m, wind_mps) in [
+            (FlyOn::Estimate, nan, Vec3::zeros()),
+            (FlyOn::Estimate, Vec2::new(10.0, 0.0), Vec3::zeros()),
+            (FlyOn::Truth, nan, crosswind_mps),
+        ] {
             // Motors 10% weak, as tuned, and 10% strong: hover thrust alone sinks or climbs.
             for thrust in [0.9, 1.0, 1.1] {
                 for seed in [0, 10] {
-                    let mut plant = Plant::clean(airframe);
+                    let wind = Wind {
+                        steady_mps: wind_mps,
+                        gust: None,
+                    };
+                    let mut plant = Plant::in_wind(airframe, wind);
                     plant.perturbations.motor_thrust_scale = [thrust; 8];
                     let sensors = SensorModelConfig {
                         seed,
                         ..Default::default()
                     };
                     let commander = FailsafeCommander::new(
-                        LandsWithNoPosition {
+                        LandsAt {
                             position_m: land_m,
                             elapsed_s: 0.0,
                             requested_arm: false,
@@ -467,7 +492,7 @@ fn a_land_with_no_position_descends_level_and_disarms() {
                         FailsafeConfig::default(),
                     )
                     .expect("valid config");
-                    let mut flight_loop = sensed_loop(&plant, sensors, commander);
+                    let mut flight_loop = sensed_loop_on(&plant, sensors, commander, fly_on);
                     let mut below_4_m_s = None;
                     let mut below_1_m_s = None;
                     let mut touchdown_s = None;
@@ -477,7 +502,7 @@ fn a_land_with_no_position_descends_level_and_disarms() {
                     fly(&mut flight_loop, 60.0, |flight_loop, t| {
                         let truth = flight_loop.vehicle().truth();
                         let height_m = truth.position_m.z;
-                        if t < LandsWithNoPosition::LAND_S {
+                        if t < LandsAt::LAND_S {
                             land_heading_rad = flight_loop.state().heading_rad;
                             return;
                         }
@@ -501,7 +526,7 @@ fn a_land_with_no_position_descends_level_and_disarms() {
                         }
                     });
                     let row = format!(
-                        "{name}, land at ({}, {}), thrust {thrust}, seed {seed}",
+                        "{name} on {fly_on:?}, land at ({}, {}), thrust {thrust}, seed {seed}",
                         land_m.x, land_m.y
                     );
                     let (
