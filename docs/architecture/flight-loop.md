@@ -143,8 +143,17 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   read landed) lands: once within a landing radius across, its target aims half a leash
   below the ground at the land speed, still descending when the ground stops the vehicle,
   and the depth caps how far below the waypoint it flies over lower ground; further out it
-  holds the margin over the ground, so a leg to the waypoint doesn't meet the ground on the
-  way. Rejected: reading the ground from low thrust, as ArduPilot's and PX4's land detectors
+  descends along the straight line from where the leg began to the margin over the ground at
+  the waypoint, never below that margin, so a leg to the waypoint doesn't meet the ground on
+  the way. ArduPilot's and PX4's legs descend along the same line (`SCurve::calculate_track`
+  under `AC_WPNav`, PX4's `PositionSmoothing`). Holding the margin from the leg's start, at
+  full tilt alia250_hover met the ground 91 m short of a 100 m leg and never idled
+  ([#726](https://github.com/wboayue/stable-flight/issues/726)). Rejected for that leg:
+  serving altitude before tilt, as PX4's `PositionControl` does with `MPC_THR_XY_MARG`, which
+  never binds on the sim (alia250_hover holds level legs at full tilt within 4 cm); and
+  capping the lean from the throttle, as ArduPilot's
+  `AC_AttitudeControl_Multi::update_althold_lean_angle_max` does, whose 0.8 throttle limit
+  sits under the sim airframes' 0.84 hover and leaves no tilt. Rejected: reading the ground from low thrust, as ArduPilot's and PX4's land detectors
   do (`Copter::update_land_detector`, `MulticopterLandDetector::_get_ground_contact_state`),
   since a target at or just under the ground holds 78–92% of hover thrust; aiming below
   from the start of the leg, which met the ground 28 m short of a 50 m leg at 11 m/s; and

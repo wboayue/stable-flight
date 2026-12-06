@@ -290,56 +290,82 @@ fn a_waypoint_descent_to_the_grounds_height_idles_there() {
     }
 }
 
-/// A fast leg from a 3 m hover to a waypoint at the ground's height 100 m away, with no cruise
-/// speed cap, never idles in the air: at full tilt the vehicle can't follow its descending
+/// Furthest across, in m, from a waypoint at the ground's height a fast leg to it may first
+/// touch the ground: the 1 m [`landing_radius_m`] default, where the landing descent starts.
+/// Measured 0.72–0.90 m, the furthest alia250_hover's 100 m leg from 3 m; 0.10 m to spare.
+///
+/// [`landing_radius_m`]: stable_flight::guidance::copter::GroundConfig::landing_radius_m
+const CONTACT_FROM_WAYPOINT_M: f32 = 1.0;
+
+/// A fast leg to a waypoint at the ground's height, with no cruise speed cap, crosses clear of
+/// the ground and lands on the waypoint, never idling in the air. From a 3 m hover 100 m away,
+/// aimed at the crossing height from the leg's start, alia250_hover met the ground 91 m short at
+/// 8.8 m/s across and never idled (#726); descending along the leg instead, it first touches
+/// within [`CONTACT_FROM_WAYPOINT_M`]. At full tilt the vehicle can't follow its descending
 /// target, sinking slower than `stopped_mps` with the target well below it, as on the ground,
-/// but it crosses far faster than `max_horizontal_mps`. Without that condition it idled at
-/// 0.66 m crossing at 12.5–15 m/s and hit the ground at 11–14 m/s across (#720). It lands
-/// on the waypoint instead, within [`IDLE_FROM_WAYPOINT_M`], reading landed.
+/// but it crosses far faster than `max_horizontal_mps`: without that condition quad_x and
+/// heavy_quad idled at 0.66 m crossing at 12.5–15 m/s (#720). From 20 m, 50 m away, the
+/// vehicle arrives high and descends over the waypoint: the leg's line holds the target only
+/// until the landing radius. Each lands within [`IDLE_FROM_WAYPOINT_M`], reading landed.
+/// alia250_hover flies only the 100 m leg: at the end of shorter legs it settles 1.9–2.2 m
+/// off the waypoint on `main` too.
 #[test]
-fn a_fast_leg_to_a_ground_level_waypoint_never_idles_in_the_air() {
+fn a_fast_leg_to_a_ground_level_waypoint_lands_on_it() {
     const LEG_AT_S: f32 = 10.0;
-    const NORTH_M: f32 = 100.0;
-    for (name, airframe) in [
-        ("quad_x", airframes::quad_x()),
-        ("heavy_quad", airframes::heavy_quad()),
-    ] {
-        let script = Script::new(|t| {
-            let (north_m, altitude_m) = if t < LEG_AT_S {
-                (0.0, 3.0)
+    // (airframe, start altitude m, leg m north)
+    let cases = [
+        ("quad_x", airframes::quad_x(), 3.0, 100.0),
+        ("quad_x", airframes::quad_x(), 20.0, 50.0),
+        ("heavy_quad", airframes::heavy_quad(), 3.0, 100.0),
+        ("heavy_quad", airframes::heavy_quad(), 20.0, 50.0),
+        ("alia250_hover", airframes::alia250_hover(), 3.0, 100.0),
+    ];
+    for (name, airframe, start_m, north_m) in cases {
+        let script = Script::new(move |t| {
+            let (to_north_m, altitude_m) = if t < LEG_AT_S {
+                (0.0, start_m)
             } else {
-                (NORTH_M, 0.0)
+                (north_m, 0.0)
             };
             ControlInput::Waypoint(WaypointCommand {
-                position_m: Vec2::new(north_m, 0.0),
+                position_m: Vec2::new(to_north_m, 0.0),
                 altitude_m,
                 ..Default::default()
             })
         });
         let watch = Watch::default();
         let mut flight_loop = pipeline(&Plant::clean(airframe), script, watch.clone());
-        let (mut idle_in_air, mut idle) = (None, None);
-        fly(&mut flight_loop, LEG_AT_S + 30.0, |flight_loop, t| {
+        let (mut contact, mut idle_in_air, mut idle) = (None, None, None);
+        fly(&mut flight_loop, LEG_AT_S + 40.0, |flight_loop, t| {
+            let state = flight_loop.state();
+            let off_m = (state.position_m.xy() - Vec2::new(north_m, 0.0)).norm();
+            if t > LEG_AT_S && state.position_m.z < OFF_THE_GROUND_M && contact.is_none() {
+                contact = Some((off_m, state.velocity_mps.xy().norm()));
+            }
             if !flight_loop.setpoint().idle() {
                 return;
             }
-            let state = flight_loop.state();
             if state.position_m.z > OFF_THE_GROUND_M && idle_in_air.is_none() {
                 idle_in_air = Some((t, state.position_m.z, state.velocity_mps.xy().norm()));
             }
             if idle.is_none() {
-                idle = Some((state.position_m.x - NORTH_M).abs());
+                idle = Some(off_m);
             }
         });
+        let case = format!("{name}, {north_m} m from {start_m} m");
+        check!(
+            contact.is_some_and(|(off_m, _)| off_m < CONTACT_FROM_WAYPOINT_M),
+            "{case}: (m from the waypoint, across m/s) {contact:?}"
+        );
         check!(
             idle_in_air.is_none(),
-            "{name}: (t, z m, across m/s) {idle_in_air:?}"
+            "{case}: (t, z m, across m/s) {idle_in_air:?}"
         );
         check!(
             idle.is_some_and(|off_m| off_m < IDLE_FROM_WAYPOINT_M),
-            "{name}: {idle:?}"
+            "{case}: {idle:?}"
         );
-        check!(watch.landed.get() == Some(true), "{name}");
+        check!(watch.landed.get() == Some(true), "{case}");
     }
 }
 
