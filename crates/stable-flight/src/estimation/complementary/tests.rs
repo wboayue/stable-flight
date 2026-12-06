@@ -14,15 +14,26 @@ use crate::testing::conformance::{
 };
 use crate::testing::{IDEAL_FIELD_NED_UT, ideal_sensors};
 
-/// A filter that has sat level at rest, all sensors reading, for `seconds`.
+/// A filter that has aligned level at rest, all sensors reading, then sat there `seconds` more.
 fn rested(seconds: f32) -> ComplementaryFilter {
     let mut filter = ComplementaryFilter::default();
     hold(
         &mut filter,
         &ideal_sensors(&VehicleState::default()),
-        seconds,
+        ALIGNED_S + seconds,
     );
     filter
+}
+
+/// Long enough at rest to align, clear of rounding in the ticks' sum.
+const ALIGNED_S: f32 = DEFAULT_ALIGN_S + 0.1;
+
+/// A filter that starts from its first reading, without aligning: for what follows the start.
+fn unaligned() -> ComplementaryFilter {
+    ComplementaryFilter::new(ComplementaryConfig {
+        align_s: 0.0,
+        ..Default::default()
+    })
 }
 
 #[test]
@@ -35,7 +46,7 @@ fn holds_every_scenario_at_rest() {
         BANKED_CLIMB_EAST,
     ] {
         let truth = scenario.expected_state();
-        for seconds in [0.0, 30.0] {
+        for seconds in [ALIGNED_S, 30.0] {
             let mut filter = ComplementaryFilter::default();
             let mut sensors = SensorModel::new(SensorModelConfig::noise_free());
             let state = held(&mut filter, &mut sensors, &truth, seconds);
@@ -68,6 +79,103 @@ fn the_scenario_tests_cover_every_scenario() {
 }
 
 #[test]
+fn aligns_at_rest_on_the_average_readings() {
+    let truth = ROLL_RIGHT_30.expected_state();
+    let bias_radps = Vec3::new(0.04, -0.03, 0.04);
+    let mut filter = ComplementaryFilter::default();
+    let mut sensors = SensorModel::new(SensorModelConfig {
+        gyro_bias_radps: bias_radps,
+        ..Default::default()
+    });
+    let state = held(&mut filter, &mut sensors, &truth, DEFAULT_ALIGN_S - 0.1);
+    check!(filter.health() == EstimatorHealth::default());
+    check!(state.angular_velocity_radps.iter().all(|r| r.is_nan()));
+
+    let state = held(&mut filter, &mut sensors, &truth, 0.2);
+    check!(filter.health().tilt && filter.health().heading && filter.health().vertical);
+    // The averages of 500 noisy readings: the accelerometer's offset leaves 0.4° of tilt, and
+    // 50 magnetometer readings of 2 µT noise on a 20 µT field about 1° of heading.
+    let tilt_deg = tilt_error_deg(&state, &truth);
+    let heading_deg = heading_error_deg(&state, &truth);
+    check!(tilt_deg < 0.6, "{tilt_deg}°");
+    check!(heading_deg < 2.0, "{heading_deg}°");
+    let bias_error_radps = (filter.gyro_bias_radps() - bias_radps).amax();
+    check!(bias_error_radps < 2e-3, "{bias_error_radps} rad/s");
+}
+
+#[test]
+fn motion_while_aligning_starts_the_wait_over() {
+    let still = ideal_sensors(&VehicleState::default());
+    let with_imu = |gyro_radps: Vec3, specific_force_mps2: Vec3| SensorFrame {
+        imu: Some(ImuSample {
+            gyro_radps,
+            specific_force_mps2,
+        }),
+        ..still
+    };
+    let at_rest = Vec3::new(0.0, 0.0, -GRAVITY);
+    let rows = [
+        (
+            "a turn",
+            with_imu(Vec3::new(DEFAULT_BIAS_MAX_RATE_RADPS, 0.0, 0.0), at_rest),
+        ),
+        ("a push", with_imu(Vec3::zeros(), at_rest * 1.2)),
+        ("a dropout", SensorFrame { imu: None, ..still }),
+    ];
+    for (what, motion) in rows {
+        let mut filter = ComplementaryFilter::default();
+        hold(&mut filter, &still, DEFAULT_ALIGN_S - 0.5);
+        for _ in 0..ticks(0.2) {
+            filter.estimate(TICK, &motion);
+        }
+        for _ in 0..ticks(DEFAULT_ALIGN_S - 0.1) {
+            filter.estimate(TICK, &still);
+        }
+        check!(!filter.health().tilt, "{what}");
+        for _ in 0..ticks(0.2) {
+            filter.estimate(TICK, &still);
+        }
+        check!(filter.health().tilt, "{what}");
+    }
+}
+
+#[test]
+fn aligns_without_a_magnetometer_and_adopts_its_first_reading() {
+    let east = HEADING_EAST.expected_state();
+    let sensed = ideal_sensors(&east);
+    let mut filter = ComplementaryFilter::default();
+    let state = hold(
+        &mut filter,
+        &SensorFrame {
+            mag: None,
+            ..sensed
+        },
+        ALIGNED_S,
+    );
+    check!(filter.health().tilt && !filter.health().heading);
+    check!(state.heading_rad.abs() < 1e-4);
+
+    let state = filter.estimate(TICK, &sensed);
+    check!(heading_error_deg(&state, &east) < 0.01);
+}
+
+#[test]
+fn aligns_on_a_gyro_bias_no_larger_than_configured() {
+    let mut frame = ideal_sensors(&VehicleState::default());
+    if let Some(imu) = &mut frame.imu {
+        imu.gyro_radps = Vec3::new(0.1, -0.1, 0.0); // a turn of 8°/s, short of the limit
+    }
+    let mut filter = ComplementaryFilter::default();
+    hold(&mut filter, &frame, ALIGNED_S);
+    let limit = DEFAULT_MAX_GYRO_BIAS_RADPS;
+    let bias_radps = filter.gyro_bias_radps();
+    check!(
+        (bias_radps - Vec3::new(limit, -limit, 0.0)).amax() < 1e-4,
+        "{bias_radps:?}"
+    );
+}
+
+#[test]
 fn learns_a_gyro_bias_and_holds_attitude_under_it() {
     let bias_radps = Vec3::new(0.02, -0.02, 0.02);
     let truth = VehicleState::default();
@@ -75,7 +183,7 @@ fn learns_a_gyro_bias_and_holds_attitude_under_it() {
     if let Some(imu) = &mut frame.imu {
         imu.gyro_radps += bias_radps;
     }
-    let mut filter = ComplementaryFilter::default();
+    let mut filter = unaligned();
     filter.estimate(Duration::ZERO, &frame);
 
     let mut worst_tilt_deg = 0.0_f32;
@@ -99,7 +207,7 @@ fn takes_out_no_more_gyro_bias_than_configured() {
     if let Some(imu) = &mut frame.imu {
         imu.gyro_radps = Vec3::new(0.15, 0.0, 0.0);
     }
-    let mut filter = ComplementaryFilter::default();
+    let mut filter = unaligned();
     hold(&mut filter, &frame, 60.0);
     check!(filter.gyro_bias_radps().x == DEFAULT_MAX_GYRO_BIAS_RADPS);
 }
@@ -117,7 +225,7 @@ fn learns_no_gyro_bias_in_a_turn() {
         if let Some(imu) = &mut frame.imu {
             imu.gyro_radps = gyro_radps;
         }
-        let mut filter = ComplementaryFilter::default();
+        let mut filter = unaligned();
         hold(&mut filter, &frame, 5.0);
         check!(filter.gyro_bias_radps() == Vec3::zeros(), "{corrected_by}");
     }
@@ -193,10 +301,18 @@ fn starts_at_any_attitude() {
             attitude: UnitQuaternion::from_euler_angles(roll_rad, pitch_rad, heading_rad),
             ..Default::default()
         };
-        let mut filter = ComplementaryFilter::default();
+        let mut filter = unaligned();
         let state = filter.estimate(Duration::ZERO, &ideal_sensors(&truth));
         let error_deg = state.attitude.angle_to(&truth.attitude).to_degrees();
         check!(error_deg < 0.1, "{roll}/{pitch}/{heading}: {error_deg}°");
+
+        let mut filter = ComplementaryFilter::default();
+        let state = hold(&mut filter, &ideal_sensors(&truth), ALIGNED_S);
+        let error_deg = state.attitude.angle_to(&truth.attitude).to_degrees();
+        check!(
+            error_deg < 0.1,
+            "aligned {roll}/{pitch}/{heading}: {error_deg}°"
+        );
     }
 }
 
@@ -228,7 +344,11 @@ fn adds_the_declination_to_the_magnetic_heading() {
         ..Default::default()
     });
     // The nose on magnetic north.
-    let state = hold(&mut filter, &ideal_sensors(&VehicleState::default()), 1.0);
+    let state = hold(
+        &mut filter,
+        &ideal_sensors(&VehicleState::default()),
+        ALIGNED_S + 1.0,
+    );
     assert_relative_eq!(state.heading_rad, declination_rad, epsilon = 1e-4);
 }
 
@@ -250,7 +370,7 @@ fn reports_unknown_until_each_sensor_has_read() {
         position_m: Vec3::new(0.0, 0.0, 50.0),
         ..Default::default()
     });
-    let mut filter = ComplementaryFilter::default();
+    let mut filter = unaligned();
 
     let state = filter.estimate(Duration::ZERO, &SensorFrame::default());
     check!(filter.health() == EstimatorHealth::default());
@@ -330,7 +450,7 @@ fn an_unusable_reading_counts_as_a_missing_one() {
             // then good: the same health and the same estimate (NaN where unknown) throughout.
             for (phase, seconds, is_good) in [
                 (0, 0.5, false),
-                (1, 1.0, true),
+                (1, ALIGNED_S + 1.0, true),
                 (2, 6.0, false),
                 (3, 30.0, true),
             ] {
@@ -367,7 +487,7 @@ fn turns_on_through_a_short_imu_dropout_and_stops_at_a_long_one() {
         }),
         ..Default::default()
     };
-    let mut filter = ComplementaryFilter::default();
+    let mut filter = unaligned();
     filter.estimate(Duration::ZERO, &turning);
     let missing = SensorFrame::default();
 
@@ -400,7 +520,7 @@ fn trusts_the_tilt_after_a_long_imu_dropout_only_once_it_has_settled() {
         ..Default::default()
     };
     let mut filter = ComplementaryFilter::default();
-    hold(&mut filter, &good, 1.0);
+    hold(&mut filter, &good, ALIGNED_S + 1.0);
     // Rolls 17° while the IMU is out; the barometer and magnetometer carry on.
     let out = SensorFrame {
         imu: None,

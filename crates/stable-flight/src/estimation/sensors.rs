@@ -95,6 +95,18 @@ impl ImuSample {
 /// barometer works at, and small enough that nothing computed from it overflows.
 const MAX_BARO_ALTITUDE_M: f32 = 1e5;
 
+/// Strongest field, in µT, a magnetometer reading may hold and be used: the Earth's is under
+/// 70 µT, a magnetometer saturates in the thousands, and a sum of readings this size can't
+/// overflow.
+const MAX_FIELD_UT: f32 = 1e4;
+
+impl MagSample {
+    /// Whether every component is finite and physically possible. NaN fails the comparison.
+    pub(crate) fn is_usable(&self) -> bool {
+        self.field_ut.iter().all(|ut| ut.abs() <= MAX_FIELD_UT)
+    }
+}
+
 impl BaroSample {
     /// Whether the altitude is finite and physically possible. NaN fails the comparison.
     pub(crate) fn is_usable(&self) -> bool {

@@ -20,8 +20,8 @@
 //! `--estimator` picks the one to fly on: the truth (the default), the reference filter's
 //! estimate, or the board estimator's (`fusion-nav`), as a board would. Neither has a horizontal
 //! position, which the stick modes don't need; without one QGC shows the altitude and the landed
-//! state but no place on the map. `fusion-nav` aligns from 2 s at rest before it trusts the
-//! tilt: arm after the log says `estimator ready`.
+//! state but no place on the map. Each aligns from 2 s at rest before it trusts the tilt, and an
+//! `EstimatorFailsafe` holds an arm until then: the log says `estimator ready`.
 //!
 //! ```text
 //! cargo run -p stable-flight-bridge   # once, in a second terminal
@@ -40,6 +40,7 @@ use clap::{Parser, ValueEnum};
 use env_logger::Builder;
 use log::{debug, info, warn};
 
+use stable_flight::commanders::{EstimatorFailsafe, EstimatorFailsafeConfig};
 use stable_flight::estimation::Estimator;
 use stable_flight::estimation::complementary::ComplementaryFilter;
 use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
@@ -184,6 +185,9 @@ fn fly(commander: impl Commander, args: &Args) {
     let recorder = CsvRecorder::create(args.record.as_deref(), vehicle.columns(CopterColumns))
         .expect("failed to create the record CSV");
 
+    // Arms only once the state flown on is trusted.
+    let commander = EstimatorFailsafe::new(commander, EstimatorFailsafeConfig::default())
+        .expect("valid estimator failsafe config");
     let mut flight_loop = FlightLoop::new(
         commander,
         vehicle,
@@ -199,6 +203,8 @@ fn fly(commander: impl Commander, args: &Args) {
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut estimator_ready = false;
     runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
+        let health = flight_loop.vehicle().sensed().health();
+        flight_loop.commander_mut().set_health(health);
         if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
             estimator_ready = true;
             info!("estimator ready: tilt trusted");

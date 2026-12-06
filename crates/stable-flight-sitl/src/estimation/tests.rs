@@ -153,16 +153,35 @@ fn commands_reach_the_vehicle() {
 
 #[test]
 fn each_choice_runs_its_own_estimator() {
-    // Level, still, and pointing north, every sensor reading: one tick.
+    // Level, still, and pointing north, every sensor reading, for 3 s: past either's alignment.
     let frame = stable_flight::testing::ideal_sensors(&VehicleState::default());
-    for (mut choice, tilt_at_once) in [
-        (EstimatorChoice::Complementary(Default::default()), true),
-        // Aligns from 2 s of readings first.
-        (EstimatorChoice::FusionNav(Default::default()), false),
-    ] {
-        let state = choice.estimate(Duration::ZERO, &frame);
-        check!(state.attitude == UnitQuaternion::identity(), "{choice:?}");
-        check!(choice.health().tilt == tilt_at_once, "{choice:?}");
+    let tick = Duration::from_millis(4);
+    let complementary = ComplementaryFilter::default();
+    let fusion_nav = FusionNav::default();
+    let rows: [(EstimatorChoice, Box<dyn Estimator>); 2] = [
+        (
+            EstimatorChoice::Complementary(complementary.clone()),
+            Box::new(complementary),
+        ),
+        (
+            EstimatorChoice::FusionNav(Box::new(fusion_nav.clone())),
+            Box::new(fusion_nav),
+        ),
+    ];
+    for (mut choice, mut alone) in rows {
+        let mut states = (
+            choice.estimate(Duration::ZERO, &frame),
+            alone.estimate(Duration::ZERO, &frame),
+        );
+        for _ in 0..750 {
+            states = (choice.estimate(tick, &frame), alone.estimate(tick, &frame));
+        }
+        check!(
+            format!("{:?}", states.0) == format!("{:?}", states.1),
+            "{choice:?}"
+        );
+        check!(choice.health() == alone.health(), "{choice:?}");
+        check!(choice.health().tilt, "{choice:?}");
     }
 }
 

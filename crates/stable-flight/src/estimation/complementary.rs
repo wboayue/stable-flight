@@ -60,6 +60,12 @@ pub const DEFAULT_IMU_TIMEOUT_S: f32 = 0.1;
 /// 5 s (`hgt_fusion_timeout_max`).
 pub const DEFAULT_AIDING_TIMEOUT_S: f32 = 5.0;
 
+/// Default [`ComplementaryConfig::align_s`]. On the sim's `quad_x` with the default synthesized
+/// sensors, armed 1 s after a 2 s alignment and climbed for 4 s, the tilt was at most 0.8° off
+/// and the heading 1.4°, with the gyro bias up to 8 times the default too; armed 5 s after an
+/// unaligned start, 2.4° and 5.8°, and 16° and 44° at 8 times the bias (#728).
+pub const DEFAULT_ALIGN_S: f32 = 2.0;
+
 /// Accelerometer aiding the tilt needs after an IMU dropout before it is trusted, in time
 /// constants (1 / `accel_gain_per_s`) spent within [`SETTLING_TILT_RAD`]: 3 leave 5% of the error
 /// it came within that with.
@@ -143,6 +149,12 @@ pub struct ComplementaryConfig {
     /// without a barometer's. The next reading after that is adopted outright. Must be positive
     /// and finite. Defaults to [`DEFAULT_AIDING_TIMEOUT_S`].
     pub aiding_timeout_s: f32,
+    /// How long, in s, the vehicle must sit still before the attitude starts: the tilt, heading,
+    /// and gyro bias start from the average accelerometer, magnetometer, and gyro readings over
+    /// it. Longer: averages out more noise, arms later. 0 starts from the first reading, for a
+    /// filter started in motion. Must be non-negative and finite. Defaults to
+    /// [`DEFAULT_ALIGN_S`].
+    pub align_s: f32,
 }
 
 impl Default for ComplementaryConfig {
@@ -161,6 +173,7 @@ impl Default for ComplementaryConfig {
             max_accel_bias_mps2: DEFAULT_MAX_ACCEL_BIAS_MPS2,
             imu_timeout_s: DEFAULT_IMU_TIMEOUT_S,
             aiding_timeout_s: DEFAULT_AIDING_TIMEOUT_S,
+            align_s: DEFAULT_ALIGN_S,
         }
     }
 }
@@ -194,7 +207,8 @@ impl ComplementaryConfig {
         )?;
         check_limit("max_accel_bias_mps2", self.max_accel_bias_mps2)?;
         check_positive("imu_timeout_s", self.imu_timeout_s)?;
-        check_positive("aiding_timeout_s", self.aiding_timeout_s)
+        check_positive("aiding_timeout_s", self.aiding_timeout_s)?;
+        check_limit("align_s", self.align_s)
     }
 }
 
@@ -223,11 +237,16 @@ impl ComplementaryConfig {
 ///
 /// # Starting, and missing readings
 ///
-/// - Roll and pitch start from the first accelerometer reading near 1 g, the heading from the
-///   first magnetometer reading, the altitude from the first barometer reading. Until then
-///   the body rates, and the altitude and climb rate, read NaN. Start it at rest, as
-///   [`FlightLoop::prime`](crate::FlightLoop::prime) does. Without a magnetometer the heading
-///   counts from wherever the nose pointed at the start.
+/// - The attitude **aligns** at rest: once the vehicle has sat still for
+///   [`align_s`](ComplementaryConfig::align_s) (2 s by default), roll and pitch start from the
+///   average accelerometer reading, the heading from the average magnetometer reading, and the
+///   gyro bias from the average gyro reading. A turn past
+///   [`bias_max_rate_radps`](ComplementaryConfig::bias_max_rate_radps), an accelerometer outside
+///   [`accel_gate`](ComplementaryConfig::accel_gate), or an IMU dropout starts the wait over.
+///   Until it starts nothing is healthy, and the body rates read NaN. Without a magnetometer
+///   the heading counts from wherever the nose pointed. A turn slower than that limit while
+///   aligning is taken for gyro bias, which the corrections then take out.
+/// - The altitude starts from the first barometer reading, and reads NaN until then.
 /// - A non-finite reading counts as missing. A missing IMU reading turns the attitude at the
 ///   last rates for [`imu_timeout_s`](ComplementaryConfig::imu_timeout_s). Back after a longer
 ///   gap, the tilt is healthy again only once it is near the accelerometer's and has had time to
@@ -235,8 +254,9 @@ impl ComplementaryConfig {
 ///   so it can be healthy and still off: after a 60° roll went unseen, the tilt by 9° and the
 ///   heading by 26° (#241). More missed motion, or a bias not learned yet, adds to that. At the
 ///   default gains it is gone in 2 min.
-/// - Health says which sensors are there, not how good the estimate is: just started on a
-///   0.02 rad/s gyro bias, a healthy tilt drifts 5° before the bias is learned.
+/// - Health says the estimate has aligned or settled and its sensors are there. Unaligned
+///   (`align_s` 0), the gyro bias is learned in flight: started on 0.02 rad/s of it, a healthy
+///   tilt drifts 5° first.
 ///
 /// # Examples
 ///
@@ -255,15 +275,23 @@ impl ComplementaryConfig {
 ///     ..Default::default()
 /// };
 /// let mut filter = ComplementaryFilter::default();
-/// let state = filter.estimate(Duration::ZERO, &frame);
+/// let tick = Duration::from_millis(4);
+/// filter.estimate(Duration::ZERO, &frame);
+/// assert!(!filter.health().tilt); // aligning
+/// let mut state = filter.estimate(tick, &frame);
+/// for _ in 0..550 {
+///     state = filter.estimate(tick, &frame); // 2.2 s still
+/// }
 /// assert!((state.roll_rad.to_degrees() - 30.0).abs() < 0.01);
 /// assert!(filter.health().tilt && !filter.health().heading); // no magnetometer
 /// ```
 #[derive(Debug, Clone)]
 pub struct ComplementaryFilter {
     config: ComplementaryConfig,
-    /// `None` until an accelerometer reading near 1 g starts it.
+    /// `None` until the vehicle has sat still for [`align_s`](ComplementaryConfig::align_s).
     attitude: Option<Attitude>,
+    /// The readings averaged while the attitude waits to start.
+    alignment: Alignment,
     height: Height,
     /// The last usable IMU reading; `imu_age_s` says how old.
     imu: ImuSample,
@@ -295,6 +323,7 @@ impl ComplementaryFilter {
         ComplementaryFilter {
             config,
             attitude: None,
+            alignment: Alignment::EMPTY,
             height: Height::UNKNOWN,
             imu: ImuSample::default(),
             imu_age_s: f32::INFINITY,
@@ -325,7 +354,7 @@ impl ComplementaryFilter {
         let config = &self.config;
         let down = imu.and_then(|imu| measured_down(&imu, config.accel_gate));
         let Some(attitude) = &mut self.attitude else {
-            self.attitude = down.map(Attitude::from_down);
+            self.align(elapsed_s, imu, down);
             return;
         };
         if self.imu_age_s <= config.imu_timeout_s {
@@ -336,6 +365,35 @@ impl ComplementaryFilter {
                 self.unsettled_s = (self.unsettled_s - elapsed_s).max(0.0);
             }
             attitude.pull_down_to(elapsed_s, config, &down, learn);
+        }
+    }
+
+    /// Adds the tick's IMU reading to the alignment, and starts the attitude once the vehicle
+    /// has sat still long enough. A reading that turns, or pushes (no measured `down`: the
+    /// accelerometer away from 1 g), or a dropout, starts the wait over. Without an alignment
+    /// time, the first `down` starts the tilt, with no gyro bias.
+    fn align(&mut self, elapsed_s: f32, imu: Option<ImuSample>, down: Option<Vec3>) {
+        if self.config.align_s <= 0.0 {
+            self.attitude = down.map(Attitude::from_down);
+            return;
+        }
+        let Some(imu) = imu else {
+            if !self.imu_is_fresh() {
+                self.alignment = Alignment::EMPTY;
+            }
+            return;
+        };
+        if down.is_none() || imu.gyro_radps.norm() >= self.config.bias_max_rate_radps {
+            self.alignment = Alignment::EMPTY;
+            return;
+        }
+        self.alignment.add_imu(elapsed_s, &imu);
+        if self.alignment.still_s >= self.config.align_s {
+            self.attitude = self.alignment.attitude(&self.config);
+            if self.alignment.mag_count == 0 {
+                // The heading came from the nose: the first reading is adopted outright.
+                self.mag_age_s = f32::INFINITY;
+            }
         }
     }
 
@@ -350,6 +408,11 @@ impl ComplementaryFilter {
         let learn = self.may_learn_gyro_bias();
         let config = &self.config;
         let Some(attitude) = &mut self.attitude else {
+            if self.alignment.add_mag(mag) {
+                // So the first correction once aligned pulls on the average rather than adopting
+                // the reading outright.
+                self.mag_age_s = 0.0;
+            }
             return;
         };
         let Some(error_rad) = attitude.heading_error_rad(mag, config.declination_rad) else {
@@ -426,7 +489,7 @@ impl Estimator for ComplementaryFilter {
         self.baro_age_s += dt;
 
         self.update_attitude(dt, frame.imu.filter(ImuSample::is_usable));
-        if let Some(mag) = frame.mag {
+        if let Some(mag) = frame.mag.filter(MagSample::is_usable) {
             self.correct_heading(&mag);
         }
         // With no acceleration to go by, the climb rate holds and the barometer corrects it.
@@ -438,7 +501,8 @@ impl Estimator for ComplementaryFilter {
         self.state()
     }
 
-    /// `tilt` while the IMU reports (and, after it dropped out, once the tilt has settled);
+    /// `tilt` once aligned, while the IMU reports (and, after it dropped out, once the tilt has
+    /// settled);
     /// `heading` and `vertical` while that holds and their sensor has reported within
     /// [`aiding_timeout_s`](ComplementaryConfig::aiding_timeout_s); never `horizontal`.
     fn health(&self) -> EstimatorHealth {
@@ -483,6 +547,80 @@ fn measured_down(imu: &ImuSample, gate: f32) -> Option<Vec3> {
     let off_1g = (magnitude_mps2 / GRAVITY - 1.0).abs();
     // The magnitude is checked too: a gate of 1 would let a zero through to the division.
     (off_1g < gate && magnitude_mps2 > 0.0).then(|| -imu.specific_force_mps2 / magnitude_mps2)
+}
+
+/// Sums of the readings taken while the vehicle sits still, before the attitude starts.
+#[derive(Debug, Clone, Copy)]
+struct Alignment {
+    /// How long the vehicle has sat still, in s.
+    still_s: f32,
+    imu_count: u32,
+    gyro_sum_radps: Vec3,
+    specific_force_sum_mps2: Vec3,
+    mag_count: u32,
+    field_sum_ut: Vec3,
+}
+
+impl Alignment {
+    const EMPTY: Alignment = Alignment {
+        still_s: 0.0,
+        imu_count: 0,
+        gyro_sum_radps: Vec3::new(0.0, 0.0, 0.0),
+        specific_force_sum_mps2: Vec3::new(0.0, 0.0, 0.0),
+        mag_count: 0,
+        field_sum_ut: Vec3::new(0.0, 0.0, 0.0),
+    };
+
+    /// Adds a still IMU reading, `elapsed_s` after the last.
+    fn add_imu(&mut self, elapsed_s: f32, imu: &ImuSample) {
+        // The first reading speaks for no time before it.
+        if self.imu_count > 0 {
+            self.still_s += elapsed_s;
+        }
+        self.imu_count += 1;
+        self.gyro_sum_radps += imu.gyro_radps;
+        self.specific_force_sum_mps2 += imu.specific_force_mps2;
+    }
+
+    /// Adds a magnetometer reading while IMU readings are being averaged; returns whether it
+    /// did. One before the IMU's first is left out.
+    fn add_mag(&mut self, mag: &MagSample) -> bool {
+        let added = self.imu_count > 0;
+        if added {
+            self.mag_count += 1;
+            self.field_sum_ut += mag.field_ut;
+        }
+        added
+    }
+
+    /// The attitude the averages give: tilt from the accelerometer, heading from the
+    /// magnetometer (the nose's direction without one), and the gyro bias, cut to
+    /// [`max_gyro_bias_radps`](ComplementaryConfig::max_gyro_bias_radps). `None` before an IMU
+    /// reading.
+    fn attitude(&self, config: &ComplementaryConfig) -> Option<Attitude> {
+        if self.imu_count == 0 {
+            return None;
+        }
+        let imu_count = self.imu_count as f32;
+        let mean = ImuSample {
+            gyro_radps: self.gyro_sum_radps / imu_count,
+            specific_force_mps2: self.specific_force_sum_mps2 / imu_count,
+        };
+        // Every reading was within the gate, so their average is too, short of rounding.
+        let down = measured_down(&mean, 1.0)?;
+        let mut attitude = Attitude::from_down(down);
+        attitude.gyro_bias_radps =
+            clamp_symmetric_each(mean.gyro_radps, config.max_gyro_bias_radps);
+        if self.mag_count > 0 {
+            let field = MagSample {
+                field_ut: self.field_sum_ut / self.mag_count as f32,
+            };
+            if let Some(error_rad) = attitude.heading_error_rad(&field, config.declination_rad) {
+                attitude.turn_heading(-error_rad);
+            }
+        }
+        Some(attitude)
+    }
 }
 
 /// Down in NED.
