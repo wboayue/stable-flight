@@ -18,7 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   horizontal can be trusted (`EstimatorHealth`).
 - `estimation::complementary::ComplementaryFilter` (#241), a reference `Estimator`: attitude,
   altitude, and climb rate from an IMU, a magnetometer, and a barometer, learning gyro bias and
-  accelerometer offset. Horizontal position and velocity read NaN.
+  accelerometer offset. Horizontal position and velocity read NaN. It aligns at rest (#728):
+  after `ComplementaryConfig::align_s` (2 s) still, the tilt, heading, and gyro bias start from
+  the average readings, and nothing is healthy before; 0 starts from the first reading.
+- `commanders::EstimatorFailsafe` (#66, #728): around any commander, arms only once the parts of
+  the estimate `EstimatorFailsafeConfig::arm_requires` names are trusted (tilt, heading, and
+  height by default), and lands a waypoint to a position that has gone 1 s without a trusted
+  one (`lost_for_s`, ArduPilot's `ekf_check`). The application hands it `Estimator::health`
+  each tick; a lost height reports only (#736).
+- `Sensed::health` (#728): everything on the truth, the estimator's health on the estimate, for
+  an `EstimatorFailsafe`. `AutotuneHold::inner_mut` reaches a commander it wraps.
 - `estimation::fusion_nav::{FusionNav, FusionNavConfig}` behind the new `fusion-nav` feature
   (#92): the board `Estimator`, over fusion-nav's error-state Kalman filter. It aligns from 2 s
   of readings, then fuses the IMU, barometer, and magnetometer. Horizontal position and velocity

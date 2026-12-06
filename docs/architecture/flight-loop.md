@@ -22,12 +22,20 @@ supplies pacing.
   frame, so an estimator doesn't depend on the board; the estimator owns gyro bias, which only
   fusion can see. Health is one flag per quantity (tilt, heading, vertical, horizontal), because
   a copter without a position source can still hold its height and land; it is read through
-  `FlightLoop::vehicle()`, and acting on it is
-  [#66](https://github.com/wboayue/stable-flight/issues/66)'s. What was never measured reads NaN,
-  which the input policy flies level. `ComplementaryFilter` is the reference estimator, for tests
-  and first flights; the board's is `FusionNav` (core's `fusion-nav` feature),
-  fusion-nav's error-state Kalman filter behind the same trait. It reports nothing healthy until
-  it has [aligned](../glossary.md) from 2 s of readings. Its health follows fusion-nav's validity
+  `FlightLoop::vehicle()`, and the [estimator failsafe](#estimator-failsafe) acts on it. What
+  was never measured reads NaN, which the input policy flies level. `ComplementaryFilter` is the
+  reference estimator, for tests and first flights; the board's is `FusionNav` (core's
+  `fusion-nav` feature), fusion-nav's error-state Kalman filter behind the same trait. Both
+  report nothing healthy until they have [aligned](../glossary.md) from 2 s of readings at
+  rest. `ComplementaryFilter` starts its tilt, heading, and gyro bias from the averages: on the
+  sim, armed once aligned, a climb read the tilt at most 0.65° off and the heading 1.3°, against
+  2.4° and 5.8° armed 5 s after a start from the first reading, and 16° and 44° on 8 times the
+  gyro bias (#728). Rejected for its start: high gains for the first seconds, as ArduPilot's DCM
+  runs while disarmed (`use_fast_gains`; the heading still 4.9° off, as they learn bias from
+  magnetometer noise); averaging the gyro alone, as ArduPilot's `INS_GYR_CAL` does (the heading
+  still from one magnetometer reading, 5.8° off); a fixed wait (30 s left 3.3° of heading on 8
+  times the bias); and a settled signal from the size of the corrections (sensor noise holds
+  them at 0.7° of tilt and 4.5° of heading, settled or not). FusionNav's health follows fusion-nav's validity
   except where this contract differs: horizontal counts only once GNSS aids it (fusion-nav counts
   a static start's position as known), and height counts while barometer readings are accepted
   (fusion-nav calls a moving start's height unknown until GNSS). Rejected: 0 for an unknown position
@@ -35,6 +43,22 @@ supplies pacing.
   never moved); a single health level (it can't say which fallback still works); `health` with
   a healthy default (an estimator that forgot it would pass an arming check); raw pressure in
   `BaroSample` (every estimator would repeat the conversion and need a ground reference).
+* <a id="estimator-failsafe"></a>**Estimator failsafe**: `commanders::EstimatorFailsafe` wraps any
+  commander, and the application hands it the health between ticks (`Sensed::health` in
+  simulation), as it does the autotune's stale state. Before arming it holds an arm request
+  until the tilt, heading, and height are trusted; once armed it never disarms on health. A
+  waypoint to a position that has gone 1 s without a trusted one lands without a position, as
+  ArduPilot's EKF failsafe lands after 1 s of bad estimates (`Copter::ekf_check`,
+  `FS_EKF_ACTION` 1). A lost height reports only: a land flies the altitude loop on the height it
+  lost, and on the sim one held its estimated sink while the vehicle stayed 5–11 m up, so the
+  answer is a descend on thrust, as PX4's `Descend` flies without one
+  ([#736](https://github.com/wboayue/stable-flight/issues/736)). A lost tilt or heading lands
+  nothing: a land can't fly without a tilt, and a copter holds its height and level without a
+  heading. Rejected: gating arms in `FlightLoop` from a `StateSource::health` (policy in the loop,
+  and the record's arm request would then differ from the loop's armed state, #190); disarming
+  on a lost tilt (neither ArduPilot nor PX4 disarms a flying vehicle on a bad estimate; PX4's
+  last resort is flight termination); a land at the last position when the position was what
+  was lost.
 * **Guidance**: the outer loop. Turns a `ControlInput` into a `Setpoint` (attitude or rate) in
   the requested regime, and owns the flight mode ([flight regimes](flight-regimes.md#flight-regimes)):
   position and altitude loops for waypoints, and stick interpretation that needs memory (the
