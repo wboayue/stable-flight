@@ -4,8 +4,8 @@
 //! The stamp is the commit's first 10 hex digits, plus `-dirty.` and 8 hex digits of a hash of
 //! the uncommitted changes to what builds ([`BUILT`]: the crates and the workspace manifest and
 //! lockfile) when there are any: two builds with different uncommitted changes read differently.
-//! Untracked files and edits elsewhere (docs, scripts) don't count. Outside the Stable Flight repo (a
-//! crates.io build) or without git, it's `unknown`.
+//! Untracked files and edits elsewhere (docs, scripts) don't count. Outside the Stable Flight
+//! repo (a crates.io build) or without git, it's `unknown`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
