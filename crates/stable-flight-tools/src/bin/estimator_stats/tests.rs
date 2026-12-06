@@ -303,7 +303,7 @@ fn finds_the_worst_airborne_second() {
                 .chain([3.0])
                 .collect::<Vec<_>>(),
             0.0,
-            6,
+            Some(6),
         ),
         (
             "slow on the ground",
@@ -313,7 +313,7 @@ fn finds_the_worst_airborne_second() {
                 .chain([3.0])
                 .collect(),
             1.0,
-            10,
+            Some(10),
         ),
         (
             "the last second cut short",
@@ -322,7 +322,13 @@ fn finds_the_worst_airborne_second() {
                 .chain([2.0, 2.1])
                 .collect(),
             0.0,
-            10,
+            Some(10),
+        ),
+        (
+            "airborne only in the cut-short last second",
+            second(0.0, 10).chain([1.0, 1.1]).collect(),
+            1.0,
+            None,
         ),
     ] {
         check!(
@@ -349,7 +355,7 @@ fn names_a_missing_column() {
 fn prints_a_row_under_the_header() {
     let stats = EstimatorStats {
         airborne_s: 107.1,
-        worst_second_ticks: 242,
+        worst_second_ticks: Some(242),
         tilt_deg: ErrorStats {
             rms: 2.86,
             worst: 4.91,

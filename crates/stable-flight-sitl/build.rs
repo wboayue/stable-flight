@@ -2,12 +2,16 @@
 //! (`stable_flight_sitl::BUILD`), so a run's log names what flew.
 //!
 //! The stamp is the commit's first 10 hex digits, plus `-dirty.` and 8 hex digits of a hash of
-//! `git diff HEAD` when tracked files differ from it: two builds with different uncommitted
-//! changes read differently. Untracked files don't count. Outside the Stable Flight repo (a
+//! the uncommitted changes to what builds ([`BUILT`]: the crates and the workspace manifest and
+//! lockfile) when there are any: two builds with different uncommitted changes read differently.
+//! Untracked files and edits elsewhere (docs, scripts) don't count. Outside the Stable Flight repo (a
 //! crates.io build) or without git, it's `unknown`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// What a build is made of, relative to the workspace: the paths the stamp hashes and watches.
+const BUILT: [&str; 3] = ["crates", "Cargo.toml", "Cargo.lock"];
 
 fn main() {
     let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
@@ -18,7 +22,7 @@ fn main() {
 }
 
 /// The stamp, or `None` outside the Stable Flight repo or without git. Also asks Cargo to rerun
-/// this script when the commit, the index, or any crate's files change.
+/// this script when the commit, the index, or anything in [`BUILT`] changes.
 fn stamp(workspace: &Path) -> Option<String> {
     let toplevel = PathBuf::from(git(workspace, &["rev-parse", "--show-toplevel"])?.trim());
     // A crates.io build may sit inside some other repo: only stamp this one.
@@ -38,15 +42,19 @@ fn stamp(workspace: &Path) -> Option<String> {
         git_dir.join("index"),
         common_dir.join("refs"),
         common_dir.join("packed-refs"),
-        workspace.join("crates"),
-    ] {
+    ]
+    .into_iter()
+    .chain(BUILT.map(|path| workspace.join(path)))
+    {
         if watched.exists() {
             println!("cargo:rerun-if-changed={}", watched.display());
         }
     }
 
     let commit = git(workspace, &["rev-parse", "--short=10", "HEAD"])?;
-    let diff = git(workspace, &["diff", "HEAD"])?;
+    let mut diff_args = vec!["diff", "--no-ext-diff", "--no-color", "HEAD", "--"];
+    diff_args.extend(BUILT);
+    let diff = git(workspace, &diff_args)?;
     if diff.is_empty() {
         return Some(commit.trim().to_owned());
     }
