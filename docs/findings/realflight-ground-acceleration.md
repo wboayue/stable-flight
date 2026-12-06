@@ -6,7 +6,8 @@
 On the ground `RealFlightVehicle` takes the vertical acceleration from the change in climb rate
 between ticks (its Frames rustdoc), and RealFlight's climb rate there jitters by up to 0.03 m/s
 from tick to tick. Recomputed from the recorded climb rate (3 decimals, so 0.25 m/s² per step),
-1,898 of 8,946 ticks read more than 0.98 m/s² (10% of 1 g), up to 27 m/s², and the longest
+over the first 36 s about one tick in five read more than 0.98 m/s² (10% of 1 g; 1,860–1,950
+ticks of 8,950–9,140, depending on where the window starts), up to 27 m/s², and the longest
 stretch without one was 0.79 s. The body rates over the same time stayed under 0.15 rad/s.
 
 **So:** an estimator that starts its alignment over on one accelerometer reading outside a 10%

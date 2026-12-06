@@ -38,8 +38,8 @@ supplies pacing.
   magnetometer noise); averaging the gyro alone, as ArduPilot's `INS_GYR_CAL` does (the heading
   still from one magnetometer reading, 5.8° off); a fixed wait (30 s left 3.3° of heading on 8
   times the bias); and a settled signal from the size of the corrections (sensor noise holds
-  them at 0.7° of tilt and 4.5° of heading, settled or not). FusionNav's health follows fusion-nav's validity
-  except where this contract differs: horizontal counts only once GNSS aids it (fusion-nav counts
+  them at 0.7° of tilt and 4.5° of heading, settled or not). FusionNav's health follows
+  fusion-nav's validity except where this contract differs: horizontal counts only once GNSS aids it (fusion-nav counts
   a static start's position as known), and height counts while barometer readings are accepted
   (fusion-nav calls a moving start's height unknown until GNSS). Rejected: 0 for an unknown position
   (on the sim, a waypoint 10 m away flew the copter 489 m off in 30 s, tilted up to 39°, as the 0

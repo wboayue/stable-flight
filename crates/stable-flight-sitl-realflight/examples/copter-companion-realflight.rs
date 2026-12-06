@@ -28,8 +28,9 @@
 //! `--estimator` picks the one to fly on: the truth (the default), the reference filter's
 //! estimate, or the board estimator's (`fusion-nav`), as a board would. Each trusts the tilt
 //! once it has aligned from 2 s at rest: the log says `estimator ready`. An arm before then is
-//! refused (QGC reports it failed) and the link's request dropped, so the next one counts. Neither has a horizontal position: QGC shows the altitude and the landed state but no
-//! place on the map, a waypoint to a position lands, and a hold keeps the height while the quad
+//! refused (QGC reports it failed) and the link's request dropped, so the next one counts.
+//! Neither has a horizontal position: QGC shows the altitude and the landed state but no place on
+//! the map, a waypoint to a position lands, and a hold keeps the height while the quad
 //! drifts with the wind. On
 //! the in-repo simulator an autotune on the reference filter's estimate fails at the roll angle
 //! stage, which ends the run on the gains it last kept (#715).
