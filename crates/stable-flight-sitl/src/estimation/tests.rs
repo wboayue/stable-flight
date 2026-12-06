@@ -1,6 +1,6 @@
 use assert2::check;
 use stable_flight::estimation::SensorFrame;
-use stable_flight::estimation::synthetic::SensorModel;
+use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
 use stable_flight::nalgebra::UnitQuaternion;
 use stable_flight::testing::{NullVehicle, RecordedTick};
 use stable_flight::{
@@ -164,4 +164,16 @@ fn each_choice_runs_its_own_estimator() {
         check!(state.attitude == UnitQuaternion::identity(), "{choice:?}");
         check!(choice.health().tilt == tilt_at_once, "{choice:?}");
     }
+}
+
+#[test]
+fn fusion_nav_is_told_the_synthesized_barometer_noise() {
+    let sensors = SensorModelConfig {
+        baro_noise_m: 0.2,
+        ..SensorModelConfig::default()
+    };
+    let EstimatorChoice::FusionNav(filter) = EstimatorChoice::fusion_nav_for(&sensors) else {
+        panic!("not fusion-nav");
+    };
+    check!(filter.config().baro_noise_m == 0.2);
 }
