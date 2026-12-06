@@ -30,7 +30,8 @@
   second over the airborne rows too: seconds near 200 ticks or below, in a turn, skewed the
   estimate and can leave its learned gyro bias wrong, though the flight shrugged them off
   ([finding](../../../docs/findings/stalls-skew-synthesized-imu.md)). Fly such a run again
-  rather than compare its figures. Runs whose worst second was 235 ticks or more showed no skew.
+  rather than compare its figures. fusion-nav runs whose worst second was 242 ticks or more
+  showed no skew.
 - Don't build or test on the host while a simulator flies: a `cargo` build during an X-Plane
   plane-autotune run dropped it under 225 Hz (#537). Build before the batch, and analyze logs
   without compiling. That holds for a verifier's or another session's builds too: a verifier
