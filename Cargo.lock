@@ -77,6 +77,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "approx"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b26ef1abb587d09002f7f3167b3fffc877cbcbb4639fb6c1a701579b4510757a"
+dependencies = [
+ "paste",
+]
+
+[[package]]
 name = "assert2"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -960,7 +969,7 @@ version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adc43a60c217b0c6ff46e47f26911015ad8d2e5a8be1af668c67e370d99a4346"
 dependencies = [
- "approx",
+ "approx 0.5.1",
  "glam 0.30.10",
  "glam 0.31.1",
  "glam 0.32.1",
@@ -1083,6 +1092,12 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
+name = "paste"
+version = "1.0.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pathfinder_geometry"
@@ -1431,7 +1446,7 @@ version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1a7200d82ff1c7b4235efd12f11e2537a402c91cf83a5cb97ce80eef787fde7"
 dependencies = [
- "approx",
+ "approx 0.5.1",
  "num-complex",
  "num-traits",
 ]
@@ -1471,7 +1486,7 @@ dependencies = [
 name = "stable-flight"
 version = "0.3.0"
 dependencies = [
- "approx",
+ "approx 0.7.0",
  "assert2",
  "fusion-nav",
  "libm",
@@ -1515,7 +1530,7 @@ dependencies = [
 name = "stable-flight-mavlink"
 version = "0.3.0"
 dependencies = [
- "approx",
+ "approx 0.7.0",
  "assert2",
  "mavlink",
  "stable-flight",
@@ -1526,7 +1541,7 @@ dependencies = [
 name = "stable-flight-sim"
 version = "0.3.0"
 dependencies = [
- "approx",
+ "approx 0.7.0",
  "assert2",
  "libm",
  "stable-flight",
@@ -1538,7 +1553,7 @@ dependencies = [
 name = "stable-flight-sitl"
 version = "0.3.0"
 dependencies = [
- "approx",
+ "approx 0.7.0",
  "assert2",
  "clap",
  "gilrs",
@@ -1569,7 +1584,7 @@ dependencies = [
 name = "stable-flight-sitl-xplane"
 version = "0.3.0"
 dependencies = [
- "approx",
+ "approx 0.7.0",
  "assert2",
  "clap",
  "env_logger",
@@ -1586,7 +1601,7 @@ dependencies = [
 name = "stable-flight-tools"
 version = "0.3.0"
 dependencies = [
- "approx",
+ "approx 0.7.0",
  "assert2",
  "clap",
  "plotters",
