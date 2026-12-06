@@ -4,6 +4,7 @@
 //! `stable-flight-sitl`; they build on the ones here.
 
 pub mod autotune_hold;
+pub mod estimator_failsafe;
 pub mod failsafe;
 pub mod maneuver;
 pub mod touchdown;
@@ -12,6 +13,8 @@ pub mod waypoint;
 
 #[doc(inline)]
 pub use autotune_hold::{AutotuneHold, AutotuneHoldConfig, DEFAULT_OVERRIDE_STICK};
+#[doc(inline)]
+pub use estimator_failsafe::{DEFAULT_LOST_FOR_S, EstimatorFailsafe, EstimatorFailsafeConfig};
 #[doc(inline)]
 pub use failsafe::{
     DEFAULT_HOLD_SPEED_MPS, FailsafeCommander, FailsafeConfig, Fallback, HoldCommander,
