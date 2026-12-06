@@ -27,7 +27,7 @@
   ([realflight.md](realflight.md)). The runner drops time lost to a stall over 100 ms, so heavy
   `ticks skipped` in the exit log slows the clocks the same way.
 - For a run that records an estimator beside the truth, count the `wall_s` rows per wall-clock
-  second over the airborne rows too: seconds near 200 ticks or below, in a turn, skewed the
+  second over the airborne rows too (`estimator_stats`' worst second): seconds near 200 ticks or below, in a turn, skewed the
   estimate and can leave its learned gyro bias wrong, though the flight shrugged them off
   ([finding](../../../docs/findings/stalls-skew-synthesized-imu.md)). Fly such a run again
   rather than compare its figures. fusion-nav runs whose worst second was 242 ticks or more
