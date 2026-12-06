@@ -6,8 +6,8 @@
 //!
 //! - **Airborne:** time spent airborne, in s.
 //! - **Worst second:** the fewest rows in a wall-clock second (from the first row) that holds
-//!   an airborne row ("—" when the only one is the cut-short last second): the tick-rate screen for an estimator run (the flight-check skill's
-//!   `comparable-runs.md`). A second near 200 rows or below, in a turn, skews the estimate.
+//!   an airborne row ("—" when the only one is the cut-short last second): the tick-rate
+//!   screen for an estimator run (the flight-check skill's `comparable-runs.md`). A second near 200 rows or below, in a turn, skews the estimate.
 //! - **Tilt:** `tilt_error_deg` (the angle between the true and estimated down axes), RMS and
 //!   worst, in degrees.
 //! - **Heading:** estimated minus true heading, wrapped to ±180°, RMS and worst |error|, in

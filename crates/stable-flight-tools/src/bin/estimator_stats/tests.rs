@@ -400,3 +400,15 @@ fn prints_a_row_under_the_header() {
     let columns = |line: &str| line.matches('|').count();
     check!(header.lines().all(|line| columns(line) == columns(&row)));
 }
+
+/// A run with no measurable airborne second prints a dash, not a stall of 0 ticks.
+#[test]
+fn prints_a_dash_without_a_worst_second() {
+    let stats = EstimatorStats {
+        worst_second_ticks: None,
+        ..stats(&[GROUND, FLYING])
+    };
+    let row = table_row("short", &stats);
+    let worst_second = row.split('|').nth(3).map(str::trim);
+    check!(worst_second == Some("—"), "{row}");
+}
