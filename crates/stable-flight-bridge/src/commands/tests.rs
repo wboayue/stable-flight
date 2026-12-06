@@ -245,7 +245,7 @@ fn lands_at_the_latest_position_only_while_armed_in_the_air() {
             Some(MAV_RESULT_ACCEPTED),
         ),
         (
-            "no position yet",
+            "no state yet",
             view(true, ControlMode::Attitude, None),
             None,
             Some(MAV_RESULT_TEMPORARILY_REJECTED),
@@ -270,6 +270,30 @@ fn lands_at_the_latest_position_only_while_armed_in_the_air() {
             "{case}"
         );
     }
+}
+
+#[test]
+fn lands_level_where_it_is_without_a_position() {
+    let fc = Some(FcView {
+        armed: true,
+        mode: ControlMode::AltitudeHold,
+        flight_mode: FlightModeReport::default(),
+        position_m: Some(Vec2::repeat(f32::NAN)),
+    });
+    let mut service = CommandService::new(TIMEOUT, VehicleKind::Copter);
+    let mut out = Outbox::default();
+    check!(service.on_command_long(&GCS, &nav_land(), fc, Instant::now(), &mut out));
+    check!(
+        acks_of(MavCmd::MAV_CMD_NAV_LAND, &out).is_empty(),
+        "pending, not refused"
+    );
+    let [Uplink::Control(Control::Command(command))] = out.to_fc.as_slice() else {
+        panic!("one command, got {:?}", out.to_fc);
+    };
+    let ControlInput::Land(land) = command.input else {
+        panic!("a land, got {:?}", command.input);
+    };
+    check!(land.position_m.iter().all(|c| c.is_nan()));
 }
 
 #[test]

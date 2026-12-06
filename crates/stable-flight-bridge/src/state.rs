@@ -119,14 +119,10 @@ impl StateService {
         session.flight_mode = mode;
     }
 
-    /// The latest state's horizontal position (north, east), if finite; none before a state
-    /// since the flight controller last appeared.
+    /// The latest state's horizontal position (north, east), NaN when the flight controller
+    /// has none; `None` before a state since the flight controller last appeared.
     pub(crate) fn position_m(&self) -> Option<Vec2> {
-        let position_m = self.session.latest.as_ref()?.position_m.xy();
-        position_m
-            .iter()
-            .all(|c| c.is_finite())
-            .then_some(position_m)
+        Some(self.session.latest.as_ref()?.position_m.xy())
     }
 
     /// Control output from the flight controller: its thrust for `VFR_HUD`, and its saturation
