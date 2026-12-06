@@ -69,9 +69,9 @@ pub struct GroundConfig {
     /// How close across, in meters, the vehicle must be to a waypoint at the known ground's
     /// height before waypoint flight descends onto the ground; further out it descends along
     /// the leg, never below the ground margin over the ground, so a leg to the waypoint doesn't
-    /// meet the ground on the way. Higher: the descent starts further out, so it touches down short of the waypoint
-    /// and sliding; lower: a waypoint the lateral loop settles wide of hovers over it instead
-    /// of landing. Positive. Defaults to [`DEFAULT_LANDING_RADIUS_M`].
+    /// meet the ground on the way. Higher: the descent starts further out, so it touches down
+    /// short of the waypoint and sliding; lower: a waypoint the lateral loop settles wide of
+    /// hovers over it instead of landing. Positive. Defaults to [`DEFAULT_LANDING_RADIUS_M`].
     pub landing_radius_m: f32,
     /// Fastest, in m/s, the vehicle may move across and still start to read as held still by
     /// the ground: one crossing faster is flying, however little it sinks. At full tilt, a

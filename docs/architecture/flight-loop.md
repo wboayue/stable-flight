@@ -152,8 +152,10 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   serving altitude before tilt, as PX4's `PositionControl` does with `MPC_THR_XY_MARG`, which
   never binds on the sim (alia250_hover holds level legs at full tilt within 4 cm); and
   capping the lean from the throttle, as ArduPilot's
-  `AC_AttitudeControl_Multi::update_althold_lean_angle_max` does, whose 0.8 throttle limit
-  sits under the sim airframes' 0.84 hover and leaves no tilt. Rejected: reading the ground from low thrust, as ArduPilot's and PX4's land detectors
+  `AC_AttitudeControl_Multi::update_althold_lean_angle_max` does from thrust as a share of
+  the maximum, which guidance doesn't know (its thrust passes through the stabilizer's
+  thrust curve and the mixer), while the line alone keeps the leg clear of the ground.
+  Rejected: reading the ground from low thrust, as ArduPilot's and PX4's land detectors
   do (`Copter::update_land_detector`, `MulticopterLandDetector::_get_ground_contact_state`),
   since a target at or just under the ground holds 78–92% of hover thrust; aiming below
   from the start of the leg, which met the ground 28 m short of a 50 m leg at 11 m/s; and
