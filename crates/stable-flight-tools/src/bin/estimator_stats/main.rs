@@ -6,7 +6,7 @@
 //!
 //! - **Airborne:** time spent airborne, in s.
 //! - **Worst second:** the fewest rows in a wall-clock second (from the first row) that holds
-//!   an airborne row: the tick-rate screen for an estimator run (the flight-check skill's
+//!   an airborne row ("—" when the only one is the cut-short last second): the tick-rate screen for an estimator run (the flight-check skill's
 //!   `comparable-runs.md`). A second near 200 rows or below, in a turn, skews the estimate.
 //! - **Tilt:** `tilt_error_deg` (the angle between the true and estimated down axes), RMS and
 //!   worst, in degrees.
@@ -118,11 +118,13 @@ fn table_row(name: &str, stats: &EstimatorStats) -> String {
         .iter()
         .map(|flag| format!(" {:.0}% ({}) |", flag.airborne_share * 100.0, flag.switches))
         .collect();
+    let worst_second = stats
+        .worst_second_ticks
+        .map_or_else(|| "—".to_owned(), |ticks| format!("{ticks} ticks"));
     format!(
-        "| {name} | {:.1} s | {} ticks | {:.2}° / {:.2}° | {:.2}° / {:.2}° | {:.2} / {:.2} m | \
+        "| {name} | {:.1} s | {worst_second} | {:.2}° / {:.2}° | {:.2}° / {:.2}° | {:.2} / {:.2} m | \
          {:.2} / {:.2} m/s |{health}",
         stats.airborne_s,
-        stats.worst_second_ticks,
         stats.tilt_deg.rms,
         stats.tilt_deg.worst,
         stats.heading_deg.rms,
@@ -138,7 +140,7 @@ fn table_row(name: &str, stats: &EstimatorStats) -> String {
 #[derive(Debug, Clone, PartialEq)]
 struct EstimatorStats {
     airborne_s: f32,
-    worst_second_ticks: usize,
+    worst_second_ticks: Option<usize>,
     tilt_deg: ErrorStats,
     heading_deg: ErrorStats,
     height_m: ErrorStats,
@@ -250,11 +252,9 @@ fn airborne_s(rows: &[Vec<f32>], airborne: impl Fn(&Vec<f32>) -> bool) -> f32 {
 
 /// The fewest rows in any whole wall-clock second, counted from the first row, among the
 /// seconds holding an airborne row. The recording's last second, cut short by the stop, is
-/// left out.
-fn worst_second_ticks(rows: &[Vec<f32>], airborne: impl Fn(&Vec<f32>) -> bool) -> usize {
-    let Some(start_s) = rows.first().map(|row| row[0]) else {
-        return 0;
-    };
+/// left out: `None` when no other second holds an airborne row.
+fn worst_second_ticks(rows: &[Vec<f32>], airborne: impl Fn(&Vec<f32>) -> bool) -> Option<usize> {
+    let start_s = rows.first()?[0];
     let second_of = |row: &Vec<f32>| (row[0] - start_s).floor() as usize;
     let last_second = rows.last().map_or(0, second_of);
     let mut ticks = vec![0_usize; last_second + 1];
@@ -271,5 +271,4 @@ fn worst_second_ticks(rows: &[Vec<f32>], airborne: impl Fn(&Vec<f32>) -> bool) -
         .filter(|(_, flown)| **flown)
         .map(|(ticks, _)| *ticks)
         .min()
-        .unwrap_or(0)
 }

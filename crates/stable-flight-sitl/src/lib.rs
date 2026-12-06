@@ -28,7 +28,8 @@
 pub use stable_flight;
 
 /// The Stable Flight commit this crate was built from: its first 10 hex digits, plus `-dirty.`
-/// and 8 hex digits of a hash of the uncommitted changes to tracked files when there are any;
+/// and 8 hex digits of a hash of the uncommitted changes to the crates, `Cargo.toml`, and
+/// `Cargo.lock` when there are any;
 /// `unknown` outside the repo (a crates.io build). [`RealTimeRunner`] logs it before the first
 /// tick, so each run's log names the build that flew.
 ///
