@@ -1,0 +1,396 @@
+use approx::assert_relative_eq;
+use assert2::check;
+
+use super::*;
+
+const HEADER: &str = "wall_s,armed,true_heading,true_altitude,true_climb_mps,est_heading,est_altitude,est_climb_mps,tilt_error_deg,est_tilt_ok,est_heading_ok,est_vertical_ok,est_horizontal_ok";
+
+/// Tick spacing of the synthetic runs, in s: 10 rows per wall-clock second.
+const TICK_S: f32 = 0.1;
+
+/// One tick of a synthetic run.
+#[derive(Clone, Copy)]
+struct Tick {
+    armed: bool,
+    true_heading_rad: f32,
+    true_altitude_m: f32,
+    true_climb_mps: f32,
+    est_heading_rad: f32,
+    est_altitude_m: f32,
+    est_climb_mps: f32,
+    tilt_error_deg: f32,
+    health: [bool; 4],
+}
+
+/// Armed at 10 m, the estimate on the truth, every flag trusted but horizontal.
+const FLYING: Tick = Tick {
+    armed: true,
+    true_heading_rad: 0.0,
+    true_altitude_m: 10.0,
+    true_climb_mps: 0.0,
+    est_heading_rad: 0.0,
+    est_altitude_m: 10.0,
+    est_climb_mps: 0.0,
+    tilt_error_deg: 0.0,
+    health: [true, true, true, false],
+};
+
+/// Disarmed on the ground at 0 m.
+const GROUND: Tick = Tick {
+    armed: false,
+    true_altitude_m: 0.0,
+    est_altitude_m: 0.0,
+    ..FLYING
+};
+
+/// A recording of `ticks`, [`TICK_S`] apart from 0 s.
+fn recording(ticks: &[Tick]) -> Recording {
+    let flag = |on: bool| u8::from(on);
+    let rows: String = ticks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            format!(
+                "\n{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                i as f32 * TICK_S,
+                flag(t.armed),
+                t.true_heading_rad,
+                t.true_altitude_m,
+                t.true_climb_mps,
+                t.est_heading_rad,
+                t.est_altitude_m,
+                t.est_climb_mps,
+                t.tilt_error_deg,
+                flag(t.health[0]),
+                flag(t.health[1]),
+                flag(t.health[2]),
+                flag(t.health[3]),
+            )
+        })
+        .collect();
+    Recording::parse(&format!("{HEADER}{rows}")).expect("a recording")
+}
+
+/// `n` copies of `tick`.
+fn repeat(tick: Tick, n: usize) -> Vec<Tick> {
+    vec![tick; n]
+}
+
+fn stats(ticks: &[Tick]) -> EstimatorStats {
+    EstimatorStats::from_recording(&recording(ticks)).expect("figures")
+}
+
+/// Each error's RMS and worst |error|, over the airborne rows.
+#[test]
+fn measures_each_error_over_the_airborne_rows() {
+    let off = |tilt_deg: f32, heading_rad: f32, altitude_m: f32, climb_mps: f32| Tick {
+        tilt_error_deg: tilt_deg,
+        est_heading_rad: heading_rad,
+        est_altitude_m: 10.0 + altitude_m,
+        est_climb_mps: climb_mps,
+        ..FLYING
+    };
+    // On the ground, far off: ignored.
+    let mut ticks = repeat(
+        Tick {
+            tilt_error_deg: 90.0,
+            est_altitude_m: 50.0,
+            ..GROUND
+        },
+        5,
+    );
+    ticks.extend([off(3.0, 0.1, -0.3, 0.4), off(4.0, -0.2, 0.4, -0.3)]);
+    let stats = stats(&ticks);
+
+    assert_relative_eq!(stats.tilt_deg.rms, 12.5_f32.sqrt(), epsilon = 1e-5);
+    check!(stats.tilt_deg.worst == 4.0);
+    assert_relative_eq!(
+        stats.heading_deg.rms,
+        0.025_f32.sqrt().to_degrees(),
+        epsilon = 1e-3
+    );
+    assert_relative_eq!(
+        stats.heading_deg.worst,
+        0.2_f32.to_degrees(),
+        epsilon = 1e-3
+    );
+    assert_relative_eq!(stats.height_m.rms, 0.125_f32.sqrt(), epsilon = 1e-5);
+    assert_relative_eq!(stats.height_m.worst, 0.4, epsilon = 1e-5);
+    assert_relative_eq!(stats.climb_mps.rms, 0.125_f32.sqrt(), epsilon = 1e-5);
+    assert_relative_eq!(stats.climb_mps.worst, 0.4, epsilon = 1e-5);
+}
+
+/// Headings either side of north are a few degrees apart, not nearly 360.
+#[test]
+fn wraps_the_heading_error_across_north() {
+    for (truth_deg, estimate_deg, error_deg) in [
+        (179.0, -179.0, 2.0),
+        (-179.0, 179.0, 2.0),
+        (1.0, 359.0, 2.0),
+        (90.0, 80.0, 10.0),
+    ] {
+        let tick = Tick {
+            true_heading_rad: f32::to_radians(truth_deg),
+            est_heading_rad: f32::to_radians(estimate_deg),
+            ..FLYING
+        };
+        let stats = stats(&[GROUND, tick]);
+        assert_relative_eq!(stats.heading_deg.worst, error_deg, epsilon = 1e-3);
+    }
+}
+
+/// Disarmed rows, and armed rows within 0.5 m of the start, aren't airborne.
+#[test]
+fn counts_only_armed_rows_clear_of_the_ground() {
+    for (name, tick, airborne) in [
+        (
+            "disarmed aloft",
+            Tick {
+                armed: false,
+                ..FLYING
+            },
+            false,
+        ),
+        (
+            "armed at 0.4 m",
+            Tick {
+                true_altitude_m: 0.4,
+                ..FLYING
+            },
+            false,
+        ),
+        (
+            "armed at 0.6 m",
+            Tick {
+                true_altitude_m: 0.6,
+                ..FLYING
+            },
+            true,
+        ),
+    ] {
+        let result = EstimatorStats::from_recording(&recording(&[GROUND, tick, tick]));
+        check!(result.is_ok() == airborne, "{name}");
+    }
+}
+
+/// The start's height, not 0 m, is the ground: a field above sea level still has a floor.
+#[test]
+fn takes_the_ground_from_the_first_row() {
+    let raised = |tick: Tick| Tick {
+        true_altitude_m: tick.true_altitude_m + 100.0,
+        est_altitude_m: tick.est_altitude_m + 100.0,
+        ..tick
+    };
+    let mut ticks = repeat(raised(GROUND), 3);
+    ticks.extend(repeat(
+        Tick {
+            armed: true,
+            ..raised(GROUND)
+        },
+        3,
+    ));
+    check!(matches!(
+        EstimatorStats::from_recording(&recording(&ticks)),
+        Err(StatsError::NeverAirborne)
+    ));
+    ticks.extend(repeat(raised(FLYING), 3));
+    check!(EstimatorStats::from_recording(&recording(&ticks)).is_ok());
+}
+
+/// Airborne time adds only the flights, not the time on the ground between them.
+#[test]
+fn times_only_the_flights() {
+    let mut ticks = repeat(GROUND, 3);
+    ticks.extend(repeat(FLYING, 11)); // 1.0 s
+    ticks.extend(repeat(GROUND, 20));
+    ticks.extend(repeat(FLYING, 6)); // 0.5 s
+    assert_relative_eq!(stats(&ticks).airborne_s, 1.5, epsilon = 1e-4);
+}
+
+/// A NaN error cell (an estimate not yet made) adds nothing.
+#[test]
+fn skips_nan_errors() {
+    let unmade = Tick {
+        est_altitude_m: f32::NAN,
+        tilt_error_deg: f32::NAN,
+        ..FLYING
+    };
+    let stats = stats(&[
+        GROUND,
+        unmade,
+        Tick {
+            est_altitude_m: 10.5,
+            tilt_error_deg: 2.0,
+            ..FLYING
+        },
+    ]);
+    check!(
+        stats.tilt_deg
+            == ErrorStats {
+                rms: 2.0,
+                worst: 2.0
+            }
+    );
+    check!(
+        stats.height_m
+            == ErrorStats {
+                rms: 0.5,
+                worst: 0.5
+            }
+    );
+}
+
+/// Each flag's share of the airborne rows, and its switches over the whole run.
+#[test]
+fn reports_each_health_flags_share_and_switches() {
+    let untrusted_tilt = Tick {
+        health: [false, true, true, false],
+        ..FLYING
+    };
+    // Tilt off on the ground (not counted in the share), on for 3 airborne rows, off for 1.
+    let ticks = [
+        Tick {
+            health: [false, false, false, false],
+            ..GROUND
+        },
+        FLYING,
+        FLYING,
+        FLYING,
+        untrusted_tilt,
+    ];
+    let stats = stats(&ticks);
+    check!(
+        stats.health[0]
+            == HealthStats {
+                airborne_share: 0.75,
+                switches: 2
+            }
+    );
+    check!(
+        stats.health[1]
+            == HealthStats {
+                airborne_share: 1.0,
+                switches: 1
+            }
+    );
+    check!(
+        stats.health[3]
+            == HealthStats {
+                airborne_share: 0.0,
+                switches: 0
+            }
+    );
+}
+
+/// The fewest rows in a whole second that holds an airborne row; the cut-short last second and
+/// seconds spent on the ground don't count.
+#[test]
+fn finds_the_worst_airborne_second() {
+    let rows = |times: &[f32], airborne_from_s: f32| -> Vec<Vec<f32>> {
+        times
+            .iter()
+            .map(|&t| vec![t, f32::from(u8::from(t >= airborne_from_s))])
+            .collect()
+    };
+    let airborne = |row: &Vec<f32>| row[1] == 1.0;
+    let second = |start: f32, n: usize| (0..n).map(move |i| start + i as f32 / n as f32);
+    for (name, times, airborne_from_s, worst) in [
+        (
+            "a slow second aloft",
+            second(0.0, 10)
+                .chain(second(1.0, 6))
+                .chain(second(2.0, 10))
+                .chain([3.0])
+                .collect::<Vec<_>>(),
+            0.0,
+            6,
+        ),
+        (
+            "slow on the ground",
+            second(0.0, 4)
+                .chain(second(1.0, 10))
+                .chain(second(2.0, 10))
+                .chain([3.0])
+                .collect(),
+            1.0,
+            10,
+        ),
+        (
+            "the last second cut short",
+            second(0.0, 10)
+                .chain(second(1.0, 10))
+                .chain([2.0, 2.1])
+                .collect(),
+            0.0,
+            10,
+        ),
+    ] {
+        check!(
+            worst_second_ticks(&rows(&times, airborne_from_s), airborne) == worst,
+            "{name}"
+        );
+    }
+}
+
+/// A recording without a column the figures need says which.
+#[test]
+fn names_a_missing_column() {
+    let recording = Recording::parse("wall_s,armed,true_altitude\n0.0,1,5.0").expect("a recording");
+    check!(matches!(
+        EstimatorStats::from_recording(&recording),
+        Err(StatsError::Recording(RecordingError::MissingColumn(
+            "est_tilt_ok"
+        )))
+    ));
+}
+
+/// The table row prints each figure in the header's order.
+#[test]
+fn prints_a_row_under_the_header() {
+    let stats = EstimatorStats {
+        airborne_s: 107.1,
+        worst_second_ticks: 242,
+        tilt_deg: ErrorStats {
+            rms: 2.86,
+            worst: 4.91,
+        },
+        heading_deg: ErrorStats {
+            rms: 3.67,
+            worst: 5.75,
+        },
+        height_m: ErrorStats {
+            rms: 0.34,
+            worst: 1.07,
+        },
+        climb_mps: ErrorStats {
+            rms: 0.26,
+            worst: 0.98,
+        },
+        health: [
+            HealthStats {
+                airborne_share: 1.0,
+                switches: 1,
+            },
+            HealthStats {
+                airborne_share: 1.0,
+                switches: 1,
+            },
+            HealthStats {
+                airborne_share: 1.0,
+                switches: 1,
+            },
+            HealthStats {
+                airborne_share: 0.0,
+                switches: 0,
+            },
+        ],
+    };
+    let row = table_row("run-4", &stats);
+    check!(
+        row == "| run-4 | 107.1 s | 242 ticks | 2.86° / 4.91° | 3.67° / 5.75° | 0.34 / 1.07 m | \
+                0.26 / 0.98 m/s | 100% (1) | 100% (1) | 100% (1) | 0% (0) |"
+    );
+    let header = table_header();
+    let columns = |line: &str| line.matches('|').count();
+    check!(header.lines().all(|line| columns(line) == columns(&row)));
+}
