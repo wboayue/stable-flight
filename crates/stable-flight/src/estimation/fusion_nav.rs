@@ -35,9 +35,16 @@ pub const DEFAULT_TILT_ACCURACY_RAD: f32 = 5.0 * core::f32::consts::PI / 180.0;
 
 /// Default [`FusionNavConfig::restart_tilt_sigma_rad`]: 20°, about the tilt error of an
 /// accelerometer reading taken under 3 m/s² (atan(3 / 9.81) = 17°). After a restart under that
-/// push, the filter calls the tilt valid from 19.6 s on, 2.0° off; seeded at fusion-nav's own
-/// coarse σ (2.9°) it calls a 17° error valid at once and is still 10° off at 18 s (#92).
+/// push for 0.5 s, the filter calls the tilt valid from 19.6 s on, 2.1° off at worst; for 2 s,
+/// from 19.8 s, 5.7° off. Seeded at fusion-nav's own coarse σ (2.9°) it calls a 17° error valid
+/// at once and is still 10° off at 18 s (#92). A push that outlasts the wait is read as tilt:
+/// without GNSS nothing tells the two apart.
 pub const DEFAULT_RESTART_TILT_SIGMA_RAD: f32 = 20.0 * core::f32::consts::PI / 180.0;
+
+/// Default [`FusionNavConfig::restart_velocity_sigma_mps`]: 1 m/s. At fusion-nav's start σ,
+/// 0.1 m/s, the tilt σ dips under the 5° bar about 8 s after a restart before settling over
+/// it, and a 2 s push is trusted 9.2° off from there (#92).
+pub const DEFAULT_RESTART_VELOCITY_SIGMA_MPS: f32 = 1.0;
 
 /// Heading σ a restart seeds without a magnetometer reading, in rad: any heading at all.
 const UNKNOWN_HEADING_SIGMA_RAD: f32 = core::f32::consts::PI;
@@ -90,6 +97,12 @@ pub struct FusionNavConfig {
     /// a restart (about 20 s at the default), and a larger push it can be wrong by without
     /// being trusted. Must be positive and finite. Defaults to [`DEFAULT_RESTART_TILT_SIGMA_RAD`].
     pub restart_tilt_sigma_rad: f32,
+    /// Velocity standard deviation, in m/s, the filter restarts with after an IMU timeout: the
+    /// velocity restarts at zero, and the vehicle may have been moving. Higher: the filter
+    /// reads more of a push as the velocity it is and less as tilt, and the tilt σ falls under
+    /// the bar once, not dipping under it early. Must be positive and finite. Defaults to
+    /// [`DEFAULT_RESTART_VELOCITY_SIGMA_MPS`].
+    pub restart_velocity_sigma_mps: f32,
 }
 
 impl Default for FusionNavConfig {
@@ -102,6 +115,7 @@ impl Default for FusionNavConfig {
             imu_timeout_s: DEFAULT_IMU_TIMEOUT_S,
             baro_timeout_s: DEFAULT_AIDING_TIMEOUT_S,
             restart_tilt_sigma_rad: DEFAULT_RESTART_TILT_SIGMA_RAD,
+            restart_velocity_sigma_mps: DEFAULT_RESTART_VELOCITY_SIGMA_MPS,
         }
     }
 }
@@ -141,7 +155,11 @@ impl FusionNavConfig {
             "at most filter.max_predict_dt",
         )?;
         check_positive("baro_timeout_s", self.baro_timeout_s)?;
-        check_positive("restart_tilt_sigma_rad", self.restart_tilt_sigma_rad)
+        check_positive("restart_tilt_sigma_rad", self.restart_tilt_sigma_rad)?;
+        check_positive(
+            "restart_velocity_sigma_mps",
+            self.restart_velocity_sigma_mps,
+        )
     }
 }
 
@@ -325,7 +343,7 @@ impl FusionNav {
         // makes it. Refused only for a σ that isn't finite or positive, which validate rules out.
         let init = &self.config.filter.init;
         let position_m = init.sigma_position.as_meters();
-        let velocity_mps = init.sigma_velocity.as_m_per_s();
+        let velocity_mps = self.config.restart_velocity_sigma_mps;
         let tilt_rad = self.config.restart_tilt_sigma_rad;
         let accel_bias_mps2 = init.sigma_accel_bias.as_m_per_s2();
         let gyro_bias_radps = init.sigma_gyro_bias.as_rad_per_s();
