@@ -55,8 +55,8 @@ pub const DEFAULT_TILT_HOLD_S: f32 = 0.5;
 /// Default [`FusionNavConfig::window_baro_spread_m`]: 1.5 m. At rest, with the barometer noise
 /// of PX4's `SensorBaroSim`, the widest spread of 2000 two-second windows was 0.68 m; a 1 m/s
 /// climb spreads that far in 1.5 s. A steady 9 m/s climb through the window starts the filter at
-/// rest; from 4.2 s it rejects every barometer reading, and the height runs up to 145 m off
-/// until a reset near 23 s (#92).
+/// rest; from 4.2 s it rejects every barometer reading, and the height runs up to 160 m off
+/// until a reset at 23.2 s (#92).
 pub const DEFAULT_WINDOW_BARO_SPREAD_M: f32 = 1.5;
 
 /// Default [`FusionNavConfig::baro_rejection_timeout_s`]: 0.5 s. Replaying two RealFlight
