@@ -30,6 +30,7 @@ use clap::Parser;
 use thiserror::Error;
 
 use stable_flight_tools::recording::{PLANE_MODE, Recording, RecordingError};
+use stable_flight_tools::stats::rms;
 
 #[cfg(test)]
 mod tests;
@@ -165,8 +166,8 @@ impl LapStats {
             plane_s: last_plane.time_s - handoff.time_s,
             peak_sink_mps: peak_sink_mps(&plane),
             handoff_dip_m: handoff_dip_m(&plane),
-            roll_rms_deg: rms_deg(tracked.iter().map(|s| s.sp_roll_rad - s.roll_rad)),
-            pitch_rms_deg: rms_deg(tracked.iter().map(|s| s.sp_pitch_rad - s.pitch_rad)),
+            roll_rms_deg: rms(tracked.iter().map(|s| s.sp_roll_rad - s.roll_rad)).to_degrees(),
+            pitch_rms_deg: rms(tracked.iter().map(|s| s.sp_pitch_rad - s.pitch_rad)).to_degrees(),
             peak_bank_deg: plane
                 .iter()
                 .map(|s| s.roll_rad.abs())
@@ -254,16 +255,4 @@ fn handoff_dip_m(plane: &[Sample]) -> Option<f32> {
         .iter()
         .any(|s| s.altitude_m >= handoff.altitude_m)
         .then_some(handoff.altitude_m - lowest.altitude_m)
-}
-
-/// Root mean square of angle errors in rad, in degrees; 0 without any.
-fn rms_deg(errors_rad: impl Iterator<Item = f32>) -> f32 {
-    let (sum_sq, count) = errors_rad.fold((0.0_f64, 0_u32), |(sum, n), error| {
-        (sum + f64::from(error) * f64::from(error), n + 1)
-    });
-    if count == 0 {
-        return 0.0;
-    }
-    // f64 sums keep a half-hour lap's 10⁵ rows from rounding away the small errors.
-    ((sum_sq / f64::from(count)).sqrt() as f32).to_degrees()
 }
