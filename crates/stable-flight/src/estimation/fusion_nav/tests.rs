@@ -306,10 +306,11 @@ fn distrusts_a_tilt_restarted_under_a_push() {
         ..Default::default()
     };
     // (push after the restart in s, most the tilt may be off while trusted in °). Measured
-    // 2.1° and 5.7°, first trusted at 19.6 s and 19.8 s; with fusion-nav's own coarse σ a 17°
-    // error was trusted from the first tick, and with a 0.1 m/s velocity σ a 2 s push 9.2° off
-    // from 8 s (#92). The bands leave 25% over the measured, and 4 s under the first trusted tick.
-    for (push_s, band_deg) in [(0.5, 2.6), (2.0, 7.2)] {
+    // 2.1°, 5.7° and 9.6°, first trusted at 20.5 s, 20.5 s and 21.1 s; with fusion-nav's own
+    // coarse σ a 17° error was trusted from the first tick, and with a 0.1 m/s velocity σ a 5 s
+    // push 15.4° off from 8.5 s (#92). The bands leave 25% over the measured, and 5 s under the
+    // first trusted tick.
+    for (push_s, band_deg) in [(0.5, 2.6), (2.0, 7.2), (5.0, 12.0)] {
         let mut filter = FusionNav::default();
         hold(&mut filter, &ideal_sensors(&still), ALIGN_S);
         let silent = SensorFrame {
