@@ -70,11 +70,12 @@ impl EstimatorFailsafeConfig {
 /// ([`set_health`](Self::set_health)), from
 /// [`Estimator::health`](crate::estimation::Estimator::health).
 ///
-/// - **Arming** waits until every part of the estimate in
-///   [`arm_requires`](EstimatorFailsafeConfig::arm_requires) is trusted: an arm request before
-///   then holds the vehicle disarmed, and arms it once the estimate is (a pilot's arm switch left
-///   on arms the vehicle when its estimator has aligned). Once armed, the vehicle stays armed
-///   whatever the health, until the inner commander disarms it or a land touches down.
+/// - **Arming** needs every part of the estimate in
+///   [`arm_requires`](EstimatorFailsafeConfig::arm_requires) trusted. An arm request before then
+///   is refused, as ArduPilot's and PX4's arming checks refuse one: the vehicle stays disarmed
+///   until the request drops and comes back, rather than arming on its own once the estimator
+///   aligns, after a ground station was told the arm failed. Once armed, the vehicle stays
+///   armed whatever the health, until the inner commander disarms it or a land touches down.
 /// - **In flight**, a part the flight needs that stays untrusted for
 ///   [`lost_for_s`](EstimatorFailsafeConfig::lost_for_s) is reacted to:
 ///
@@ -92,6 +93,10 @@ impl EstimatorFailsafeConfig {
 ///   does; a disarm from the inner commander is honored at any time. On touchdown the vehicle
 ///   disarms, and stays disarmed until the inner commander's arm request drops and comes back.
 ///
+/// An inner commander that latches its arm request (a link's) only drops it on the next disarm
+/// request: while [`holds_disarmed`](Self::holds_disarmed), the application syncs it to
+/// disarmed, so the next arm request counts.
+///
 /// The inner commander runs every tick, flying or not, and its
 /// [`failsafe`](Commander::failsafe) state passes through: that reports the link, and
 /// [`is_landing`](Self::is_landing) this land.
@@ -103,20 +108,26 @@ impl EstimatorFailsafeConfig {
 /// use stable_flight::estimation::EstimatorHealth;
 /// use stable_flight::{Command, Commander, ControlInput, VehicleState};
 ///
-/// struct ArmAndHover;
-/// impl Commander for ArmAndHover {
+/// struct ArmSwitch(bool);
+/// impl Commander for ArmSwitch {
 ///     fn next_command(&mut self, _dt: f32, _state: &VehicleState) -> Command {
-///         Command::armed(ControlInput::AltitudeHold(Default::default()))
+///         Command::new(self.0, ControlInput::AltitudeHold(Default::default()))
 ///     }
 /// }
 ///
-/// let mut commander = EstimatorFailsafe::new(ArmAndHover, EstimatorFailsafeConfig::default())?;
+/// let mut commander = EstimatorFailsafe::new(ArmSwitch(true), EstimatorFailsafeConfig::default())?;
 /// let state = VehicleState::default();
 /// commander.set_health(EstimatorHealth::default()); // aligning
 /// assert!(!commander.next_command(0.004, &state).arm);
+/// assert!(commander.holds_disarmed());
 ///
 /// let trusted = EstimatorHealth { tilt: true, heading: true, vertical: true, horizontal: false };
 /// commander.set_health(trusted);
+/// assert!(!commander.next_command(0.004, &state).arm, "refused until asked again");
+///
+/// commander.inner_mut().0 = false;
+/// commander.next_command(0.004, &state);
+/// commander.inner_mut().0 = true;
 /// assert!(commander.next_command(0.004, &state).arm);
 /// # Ok::<(), stable_flight::controllers::InvalidConfig>(())
 /// ```
@@ -129,8 +140,8 @@ pub struct EstimatorFailsafe<C> {
     lost_s: f32,
     /// The land it flies, from where the vehicle was when it started.
     land: Option<LandCommand>,
-    /// Holds the vehicle disarmed after a touchdown, until the inner commander's arm request
-    /// drops.
+    /// Holds the vehicle disarmed after a refused arm request or a touchdown, until the inner
+    /// commander's arm request drops.
     held_disarmed: bool,
     /// The last command flown.
     last: Command,
@@ -174,6 +185,12 @@ impl<C: Commander> EstimatorFailsafe<C> {
         &mut self.inner
     }
 
+    /// Whether the vehicle is held disarmed until the inner commander's arm request drops: after
+    /// an arm request the estimate couldn't support, or a touchdown.
+    pub fn holds_disarmed(&self) -> bool {
+        self.held_disarmed
+    }
+
     /// Whether the vehicle is landing on a lost estimate.
     pub fn is_landing(&self) -> bool {
         self.land.is_some()
@@ -206,7 +223,11 @@ impl<C: Commander> EstimatorFailsafe<C> {
             self.lost_s = 0.0;
             return command;
         }
-        if self.held_disarmed || (!self.last.arm && !self.trusts(&self.config.arm_requires)) {
+        if !self.last.arm && !self.trusts(&self.config.arm_requires) {
+            // Refused, and not acted on once the estimate is trusted.
+            self.held_disarmed = true;
+        }
+        if self.held_disarmed {
             return Command {
                 arm: false,
                 ..command

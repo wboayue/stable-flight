@@ -21,7 +21,8 @@
 //! estimate, or the board estimator's (`fusion-nav`), as a board would. Neither has a horizontal
 //! position, which the stick modes don't need; without one QGC shows the altitude and the landed
 //! state but no place on the map. Each aligns from 2 s at rest before it trusts the tilt, and an
-//! `EstimatorFailsafe` holds an arm until then: the log says `estimator ready`.
+//! `EstimatorFailsafe` refuses an arm before then: the log says `estimator ready`. After a
+//! refused arm, press disarm, then arm again.
 //!
 //! ```text
 //! cargo run -p stable-flight-bridge   # once, in a second terminal

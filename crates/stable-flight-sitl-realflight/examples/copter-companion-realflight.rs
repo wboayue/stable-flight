@@ -27,8 +27,8 @@
 //! state, and the record has both states (`stable_flight_sitl::estimation::EstimationColumns`).
 //! `--estimator` picks the one to fly on: the truth (the default), the reference filter's
 //! estimate, or the board estimator's (`fusion-nav`), as a board would. Each trusts the tilt
-//! once it has aligned from 2 s at rest: the log says `estimator ready`, and an arm waits for
-//! it. Neither has a horizontal position: QGC shows the altitude and the landed state but no
+//! once it has aligned from 2 s at rest: the log says `estimator ready`. An arm before then is
+//! refused (QGC reports it failed) and the link's request dropped, so the next one counts. Neither has a horizontal position: QGC shows the altitude and the landed state but no
 //! place on the map, a waypoint to a position lands, and a hold keeps the height while the quad
 //! drifts with the wind. On
 //! the in-repo simulator an autotune on the reference filter's estimate fails at the roll angle
@@ -48,7 +48,7 @@ use log::{debug, info, warn};
 
 use stable_flight::commanders::{
     AutotuneHold, AutotuneHoldConfig, EstimatorFailsafe, EstimatorFailsafeConfig,
-    FailsafeCommander, FailsafeConfig, HoldCommander,
+    FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
 };
 use stable_flight::estimation::Estimator;
 use stable_flight::estimation::complementary::ComplementaryFilter;
@@ -206,6 +206,7 @@ fn main() {
     let runner = RealTimeRunner::new(LOOP_HZ).expect("valid loop frequency");
     let mut estimator_ready = false;
     let mut estimate_lost = false;
+    let mut held_disarmed = false;
     runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
         let health = flight_loop.vehicle().sensed().health();
         flight_loop.commander_mut().inner_mut().set_health(health);
@@ -213,6 +214,16 @@ fn main() {
             estimator_ready = true;
             info!("estimator ready: tilt trusted");
         }
+        let estimator_failsafe = flight_loop.commander_mut().inner_mut();
+        let holds_disarmed = estimator_failsafe.holds_disarmed();
+        if holds_disarmed {
+            // Drop the link's latched arm request, so the ground station's next one counts.
+            estimator_failsafe.inner_mut().primary_mut().sync_arm(false);
+        }
+        if holds_disarmed && !held_disarmed {
+            info!("held disarmed (arm refused on an untrusted estimate, or landed): arm again");
+        }
+        held_disarmed = holds_disarmed;
         let landing = flight_loop.commander().inner().is_landing();
         if landing != estimate_lost {
             estimate_lost = landing;

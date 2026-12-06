@@ -215,6 +215,12 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
         &self.primary
     }
 
+    /// The primary commander, to change between ticks (e.g. to
+    /// [sync its arm request](LinkedCommander::sync_arm)).
+    pub fn primary_mut(&mut self) -> &mut P {
+        &mut self.primary
+    }
+
     /// The fallback commander.
     pub fn fallback(&self) -> &F {
         &self.fallback
