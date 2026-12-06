@@ -199,6 +199,32 @@ fn aligns_without_a_magnetometer_and_adopts_its_first_reading() {
 }
 
 #[test]
+fn an_alignment_restarted_without_the_magnetometer_adopts_its_next_reading() {
+    let east = HEADING_EAST.expected_state();
+    let sensed = ideal_sensors(&east);
+    let mut filter = ComplementaryFilter::default();
+    // Readings from the magnetometer, then a turn starts the wait over and it goes quiet.
+    hold(&mut filter, &sensed, 1.0);
+    let turn = SensorFrame {
+        imu: Some(ImuSample {
+            gyro_radps: Vec3::new(DEFAULT_BIAS_MAX_RATE_RADPS, 0.0, 0.0),
+            ..sensed.imu.expect("ideal sensors read the IMU")
+        }),
+        ..sensed
+    };
+    filter.estimate(TICK, &turn);
+    let no_mag = SensorFrame {
+        mag: None,
+        ..sensed
+    };
+    hold(&mut filter, &no_mag, ALIGNED_S);
+    check!(filter.health().tilt && !filter.health().heading);
+
+    let state = filter.estimate(TICK, &sensed);
+    check!(heading_error_deg(&state, &east) < 0.01);
+}
+
+#[test]
 fn aligns_on_a_gyro_bias_no_larger_than_configured() {
     // No magnetometer: its correction on the tick the filter aligns would cut the bias too.
     let mut frame = SensorFrame {
