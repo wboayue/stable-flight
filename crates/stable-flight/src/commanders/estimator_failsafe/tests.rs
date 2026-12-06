@@ -134,13 +134,22 @@ fn arms_only_on_what_arming_requires() {
 }
 
 #[test]
-fn arming_waits_for_the_estimate_and_then_holds_whatever_it_does() {
+fn an_arm_request_before_the_estimate_is_trusted_is_refused_until_asked_again() {
     let (mut failsafe, script) = failsafe_over(waypoint());
     check!(!run(&mut failsafe, EstimatorHealth::default(), &hovering(), 20).arm);
     check!(
         script.ticks.get() == 20,
         "the inner commander runs while held"
     );
+    check!(failsafe.holds_disarmed());
+    check!(
+        !run(&mut failsafe, TRUSTED, &hovering(), 5).arm,
+        "trusted, but the request came before"
+    );
+    script.arm.set(false);
+    run(&mut failsafe, TRUSTED, &hovering(), 1);
+    check!(!failsafe.holds_disarmed());
+    script.arm.set(true);
     check!(run(&mut failsafe, TRUSTED, &hovering(), 1).arm);
     // Untrusted again: still armed, landing rather than disarming.
     check!(run(&mut failsafe, EstimatorHealth::default(), &hovering(), 20).arm);
@@ -241,6 +250,7 @@ fn the_land_runs_to_touchdown_then_holds_disarmed_until_the_request_drops() {
     check!(!failsafe.is_landing());
     // The request still stands: held disarmed, until it drops and comes back.
     check!(!run(&mut failsafe, TRUSTED, &hovering(), 5).arm);
+    check!(failsafe.holds_disarmed());
     script.arm.set(false);
     run(&mut failsafe, TRUSTED, &hovering(), 1);
     script.arm.set(true);

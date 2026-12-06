@@ -26,7 +26,8 @@ use stable_flight_sim::{SimCopter, Wind, airframes};
 use common::{Plant, TICK, seconds, ticks};
 
 /// Climbs for 4 s on altitude hold, then flies what `then` says at each second, counted from
-/// when the estimate starts (finite body rates): it asks to arm from the first tick.
+/// when the estimate starts (finite body rates): it asks to arm from then, as an arm before
+/// is refused.
 struct ClimbThen<F> {
     elapsed_s: f32,
     then: F,
@@ -46,14 +47,15 @@ impl<F: FnMut(f32) -> ControlInput> Commander for ClimbThen<F> {
         if state.angular_velocity_radps.iter().all(|r| r.is_finite()) {
             self.elapsed_s += dt;
         }
-        Command::armed(if self.elapsed_s < 4.0 {
+        let input = if self.elapsed_s < 4.0 {
             ControlInput::AltitudeHold(AltitudeHoldCommand {
                 climb: 1.0,
                 ..Default::default()
             })
         } else {
             (self.then)(self.elapsed_s)
-        })
+        };
+        Command::new(self.elapsed_s > 0.0, input)
     }
 }
 
@@ -347,8 +349,9 @@ struct LostLink {
 }
 
 impl LostLink {
-    /// When it arms, once the failsafe has taken the link up, and how long it climbs, in s.
-    const ARM_S: f32 = 2.0;
+    /// When it arms, once the failsafe has taken the link up and the estimate aligned (an arm
+    /// before is refused), and how long it climbs, in s.
+    const ARM_S: f32 = DEFAULT_ALIGN_S + 0.5;
     const CLIMB_S: f32 = 4.0;
     /// When it was last heard, in s.
     const LAST_HEARD_S: f32 = 14.0;
@@ -453,10 +456,11 @@ struct LandsAt {
 }
 
 impl LandsAt {
-    /// When it arms, once the failsafe has taken the link up, stops climbing, and lands, in s.
-    const ARM_S: f32 = 2.0;
-    const CLIMB_END_S: f32 = 6.0;
-    const LAND_S: f32 = 10.0;
+    /// When it arms, once the failsafe has taken the link up and the estimate aligned (an arm
+    /// before is refused), stops climbing, and lands, in s.
+    const ARM_S: f32 = DEFAULT_ALIGN_S + 0.5;
+    const CLIMB_END_S: f32 = Self::ARM_S + 4.0;
+    const LAND_S: f32 = Self::ARM_S + 8.0;
 }
 
 impl Commander for LandsAt {
