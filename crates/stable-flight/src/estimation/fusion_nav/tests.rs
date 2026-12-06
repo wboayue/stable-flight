@@ -116,6 +116,8 @@ fn becomes_ready_once_the_window_is_long_enough() {
     check!(!filter.is_aligned());
     hold_on(&mut filter, &frame, 0.2);
     check!(filter.is_aligned());
+    check!(!filter.health().tilt); // not yet held for tilt_hold_s
+    hold_on(&mut filter, &frame, DEFAULT_TILT_HOLD_S);
     check!(filter.health() == NO_HORIZONTAL);
 }
 
@@ -340,6 +342,28 @@ fn distrusts_a_tilt_restarted_under_a_push() {
 }
 
 #[test]
+fn trusts_the_tilt_once_its_validity_holds() {
+    // Back from a timeout at rest: the tilt σ crosses the 5° bar about 20 s on, where
+    // fusion-nav's validity switches 5 times in 0.4 s (#92).
+    let still = ideal_sensors(&VehicleState::default());
+    let mut filter = FusionNav::default();
+    hold(&mut filter, &still, ALIGN_S);
+    let silent = SensorFrame { imu: None, ..still };
+    hold_on(&mut filter, &silent, 2.0 * DEFAULT_IMU_TIMEOUT_S);
+    let mut switches = 0;
+    let mut trusted = filter.health().tilt;
+    for _ in 0..ticks(40.0) {
+        filter.estimate(TICK, &still);
+        if filter.health().tilt != trusted {
+            switches += 1;
+            trusted = !trusted;
+        }
+    }
+    check!(switches == 1);
+    check!(trusted);
+}
+
+#[test]
 fn knows_no_heading_after_a_restart_without_a_magnetometer() {
     let mut filter = FusionNav::default();
     hold(&mut filter, &level_imu_only(), ALIGN_S);
@@ -503,6 +527,13 @@ fn rejects_an_invalid_config() {
                 ..default
             },
             "restart_velocity_sigma_mps",
+        ),
+        (
+            FusionNavConfig {
+                tilt_hold_s: 0.0,
+                ..default
+            },
+            "tilt_hold_s",
         ),
     ] {
         check!(config.validate().map_err(|e| e.field) == Err(field));

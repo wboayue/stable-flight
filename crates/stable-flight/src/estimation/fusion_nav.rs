@@ -46,6 +46,11 @@ pub const DEFAULT_RESTART_TILT_SIGMA_RAD: f32 = 20.0 * core::f32::consts::PI / 1
 /// it, and a 2 s push is trusted 9.2° off from there (#92).
 pub const DEFAULT_RESTART_VELOCITY_SIGMA_MPS: f32 = 1.0;
 
+/// Default [`FusionNavConfig::tilt_hold_s`]: 0.5 s. Where the tilt σ crosses the 5° bar, after
+/// a start that moved or a restart, fusion-nav's tilt validity switches up to 19 times, each
+/// valid stretch at most 0.18 s long; held 0.25–1 s, it switches once (#92).
+pub const DEFAULT_TILT_HOLD_S: f32 = 0.5;
+
 /// Heading σ a restart seeds without a magnetometer reading, in rad: any heading at all.
 const UNKNOWN_HEADING_SIGMA_RAD: f32 = core::f32::consts::PI;
 
@@ -103,6 +108,12 @@ pub struct FusionNavConfig {
     /// the bar once, not dipping under it early. Must be positive and finite. Defaults to
     /// [`DEFAULT_RESTART_VELOCITY_SIGMA_MPS`].
     pub restart_velocity_sigma_mps: f32,
+    /// How long, in s, the filter must hold the tilt valid before tilt health is true. The
+    /// filter's validity compares the tilt σ against a bar, and where the σ hovers at it the
+    /// validity switches every tick or so; losing it is reported at once. Higher: steadier
+    /// health, later trust after a start. Must be positive and finite. Defaults to
+    /// [`DEFAULT_TILT_HOLD_S`].
+    pub tilt_hold_s: f32,
 }
 
 impl Default for FusionNavConfig {
@@ -116,6 +127,7 @@ impl Default for FusionNavConfig {
             baro_timeout_s: DEFAULT_AIDING_TIMEOUT_S,
             restart_tilt_sigma_rad: DEFAULT_RESTART_TILT_SIGMA_RAD,
             restart_velocity_sigma_mps: DEFAULT_RESTART_VELOCITY_SIGMA_MPS,
+            tilt_hold_s: DEFAULT_TILT_HOLD_S,
         }
     }
 }
@@ -159,7 +171,8 @@ impl FusionNavConfig {
         check_positive(
             "restart_velocity_sigma_mps",
             self.restart_velocity_sigma_mps,
-        )
+        )?;
+        check_positive("tilt_hold_s", self.tilt_hold_s)
     }
 }
 
@@ -234,6 +247,8 @@ pub struct FusionNav {
     mag_ut: Option<Vec3>,
     /// The filter's validity after the last tick.
     validity: Validity,
+    /// Seconds the filter has held the tilt valid without a break.
+    tilt_valid_s: f32,
 }
 
 impl Default for FusionNav {
@@ -269,6 +284,7 @@ impl FusionNav {
             baro_m: None,
             mag_ut: None,
             validity: Validity::NONE,
+            tilt_valid_s: 0.0,
         }
     }
 
@@ -563,10 +579,16 @@ impl Estimator for FusionNav {
             self.align(nav_imu);
         }
         self.validity = self.usable_validity();
+        self.tilt_valid_s = if self.validity.tilt {
+            self.tilt_valid_s + dt_s
+        } else {
+            0.0
+        };
         self.state()
     }
 
-    /// While the IMU reports: `tilt` and `heading` from the filter's validity; `vertical` (height
+    /// While the IMU reports: `tilt` once the filter has held it valid for
+    /// [`tilt_hold_s`](FusionNavConfig::tilt_hold_s), and `heading` from the filter's validity; `vertical` (height
     /// and climb rate) while the filter accepts barometer readings, within
     /// [`baro_timeout_s`](FusionNavConfig::baro_timeout_s); `horizontal` (position and velocity)
     /// from its validity when it isn't dead reckoning, so never without GNSS. Nothing before the
@@ -577,7 +599,7 @@ impl Estimator for FusionNav {
         }
         let v = self.validity;
         EstimatorHealth {
-            tilt: v.tilt,
+            tilt: v.tilt && self.tilt_valid_s >= self.config.tilt_hold_s,
             heading: v.heading,
             vertical: v.vertical_position && v.vertical_velocity,
             horizontal: v.horizontal_position && v.horizontal_velocity,
