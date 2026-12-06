@@ -434,7 +434,7 @@ fn a_waypoint_at_the_known_grounds_height_lands_from_the_air() {
         }
     }
     // A NaN waypoint passes through unaimed.
-    let aim = armed_on_ground().aim_waypoint(f32::NAN, Vec2::zeros(), 0.0);
+    let aim = armed_on_ground().aim_waypoint(f32::NAN, Vec2::zeros(), Vec3::zeros());
     check!(aim.altitude_m.is_nan());
 }
 
@@ -496,16 +496,16 @@ fn a_begun_landing_holds_past_the_landing_radius() {
     }
     check!(guidance.altitude_target_m.is_some_and(|t| t < 0.25));
     let far = Vec2::new(20.0, 0.0);
-    let aim = guidance.aim_waypoint(0.0, far, 20.0);
+    let aim = guidance.aim_waypoint(0.0, far, Vec3::zeros());
     check!(aim.altitude_m == 0.25 && aim.max_descent_mps == guidance.config.max_descent_mps);
 
     // A landing begun on one waypoint, still in the air, then another at the ground's height
     // 20 m away: it crosses to the new one.
     let mut guidance = armed_on_ground();
     guide(&mut guidance, &flying(), &at(3.0, 0.0));
-    let here = guidance.aim_waypoint(0.0, Vec2::zeros(), 0.0);
+    let here = guidance.aim_waypoint(0.0, Vec2::zeros(), Vec3::zeros());
     check!(here.max_descent_mps == guidance.config.land_speed_mps);
-    let aim = guidance.aim_waypoint(0.0, far, 20.0);
+    let aim = guidance.aim_waypoint(0.0, far, Vec3::zeros());
     check!(aim.altitude_m == 0.25, "moved waypoint: {aim:?}");
 }
 
@@ -528,9 +528,81 @@ fn a_waypoint_landing_descends_at_the_land_speed() {
         ),
     ];
     for (case, waypoint_m, across_m, max_mps) in cases {
-        let aim = armed_on_ground().aim_waypoint(waypoint_m, Vec2::zeros(), across_m);
+        let aim =
+            armed_on_ground().aim_waypoint(waypoint_m, Vec2::new(across_m, 0.0), Vec3::zeros());
         check!(aim.max_descent_mps == max_mps, "{case}");
     }
+}
+
+/// A crossing to a waypoint at the ground's height descends along the straight line from where
+/// its leg began to the crossing height over the waypoint, by how far along the leg the vehicle
+/// has come; never below the crossing height, and not with no position (#726).
+#[test]
+fn a_crossing_descends_along_its_leg() {
+    let crossing_m = 0.25;
+    // (case, leg start (north, up), vehicle north, expected aim)
+    let cases = [
+        ("at the start", (0.0, 3.0), 0.0, 3.0),
+        (
+            "halfway",
+            (0.0, 3.0),
+            10.0,
+            crossing_m + (3.0 - crossing_m) * 0.5,
+        ),
+        ("behind the start", (0.0, 3.0), -5.0, 3.0),
+        (
+            "past the radius",
+            (0.0, 3.0),
+            18.9,
+            crossing_m + (3.0 - crossing_m) * 0.055,
+        ),
+        ("started low", (0.0, 0.1), 10.0, crossing_m),
+        ("no position", (0.0, 3.0), f32::NAN, crossing_m),
+    ];
+    let far = Vec2::new(20.0, 0.0);
+    for (case, (from_north_m, from_up_m), north_m, aim_m) in cases {
+        let mut guidance = armed_on_ground();
+        guidance.aim_waypoint(0.0, far, Vec3::new(from_north_m, 0.0, from_up_m));
+        let aim = guidance.aim_waypoint(0.0, far, Vec3::new(north_m, 0.0, 1.0));
+        check!(
+            (aim.altitude_m - aim_m).abs() < 1e-4,
+            "{case}: {} m, expected {aim_m} m",
+            aim.altitude_m
+        );
+        check!(
+            aim.max_descent_mps == guidance.config.max_descent_mps,
+            "{case}"
+        );
+    }
+
+    // A non-finite position starts no leg; the first finite one does.
+    let mut guidance = armed_on_ground();
+    guidance.aim_waypoint(0.0, far, Vec3::new(f32::NAN, 0.0, 3.0));
+    guidance.aim_waypoint(0.0, far, Vec3::new(0.0, 0.0, 2.0));
+    let aim = guidance.aim_waypoint(0.0, far, Vec3::new(10.0, 0.0, 1.0));
+    check!((aim.altitude_m - (crossing_m + (2.0 - crossing_m) * 0.5)).abs() < 1e-4);
+
+    // A new waypoint starts a new leg from the vehicle, as does flying another flight between.
+    let state = |north_m: f32, up_m: f32| VehicleState {
+        position_m: Vec3::new(north_m, 0.0, up_m),
+        ..at(0.0, 0.0)
+    };
+    let to = |north_m: f32| {
+        ControlInput::Waypoint(WaypointCommand {
+            position_m: Vec2::new(north_m, 0.0),
+            ..Default::default()
+        })
+    };
+    let mut guidance = armed_on_ground();
+    guide(&mut guidance, &flying(), &state(0.0, 3.0));
+    guide(&mut guidance, &to(20.0), &state(0.0, 3.0));
+    guide(&mut guidance, &to(40.0), &state(10.0, 2.0));
+    let aim = guidance.aim_waypoint(0.0, Vec2::new(40.0, 0.0), Vec3::new(25.0, 0.0, 1.0));
+    check!((aim.altitude_m - (crossing_m + (2.0 - crossing_m) * 0.5)).abs() < 1e-4);
+    guide(&mut guidance, &flying(), &state(25.0, 1.0));
+    guide(&mut guidance, &to(40.0), &state(30.0, 1.5));
+    let aim = guidance.aim_waypoint(0.0, Vec2::new(40.0, 0.0), Vec3::new(30.0, 0.0, 1.0));
+    check!((aim.altitude_m - 1.5).abs() < 1e-4, "{aim:?}");
 }
 
 /// The ground reading carries among altitude-hold, waypoint, and land flight, as the altitude

@@ -63,6 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** a copter crossing to a waypoint at the known ground's height descends
+  along the straight line from where the leg began to a quarter of the leash over the ground at
+  the waypoint, never below that, where it dropped to that height at once (#726). A fast leg
+  now crosses clear of the ground: on the sim, alia250_hover met the ground 91 m short of a
+  100 m leg at 8.8 m/s and never idled, and quad_x skimmed it at 0.08 m.
 - **Breaking (behavior):** waypoint and land flight idle on the ground (#395), as altitude
   hold does: a descending target the vehicle doesn't follow for 1 s, a quarter of the leash
   below it, lands it, and the setpoint idles at zero thrust until a climb is asked for. Armed

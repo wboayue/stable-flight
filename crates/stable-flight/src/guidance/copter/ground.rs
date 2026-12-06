@@ -7,7 +7,8 @@
 use crate::commanders::TouchdownConfig;
 use crate::commanders::touchdown::DESCENDING_MPS;
 use crate::controllers::{AltitudeController, InvalidConfig, check_positive, check_unit_interval};
-use crate::{Vec2, VehicleState};
+use crate::math::all_finite;
+use crate::{Vec2, Vec3, VehicleState};
 
 use super::CopterGuidance;
 
@@ -66,9 +67,9 @@ pub struct GroundConfig {
     /// sink reads as grounded sooner. In `(0, 1]`. Defaults to [`DEFAULT_GROUNDED_TARGET_SHARE`].
     pub grounded_target_share: f32,
     /// How close across, in meters, the vehicle must be to a waypoint at the known ground's
-    /// height before waypoint flight descends onto the ground; further out it flies the
-    /// ground margin over the ground, so a leg to the waypoint doesn't meet the ground on the
-    /// way. Higher: the descent starts further out, so it touches down short of the waypoint
+    /// height before waypoint flight descends onto the ground; further out it descends along
+    /// the leg, never below the ground margin over the ground, so a leg to the waypoint doesn't
+    /// meet the ground on the way. Higher: the descent starts further out, so it touches down short of the waypoint
     /// and sliding; lower: a waypoint the lateral loop settles wide of hovers over it instead
     /// of landing. Positive. Defaults to [`DEFAULT_LANDING_RADIUS_M`].
     pub landing_radius_m: f32,
@@ -191,6 +192,22 @@ pub(super) struct GroundState {
     /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)): that landing holds past the landing
     /// radius until the waypoint moves or leaves the ground's height.
     landing_on_m: Option<Vec2>,
+    /// The waypoint leg being flown, from where the vehicle was when it began
+    /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)): a crossing to a waypoint at the
+    /// ground's height descends along it. `None` outside waypoint flight, and until a finite
+    /// position starts one.
+    leg: Option<Leg>,
+}
+
+/// A waypoint leg, from where the vehicle was when it began to its waypoint.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Leg {
+    /// The waypoint, in meters (north, east).
+    to_m: Vec2,
+    /// The waypoint's altitude, in meters.
+    to_altitude_m: f32,
+    /// Where the vehicle was when the leg began, in meters (north, east, up).
+    from_m: Vec3,
 }
 
 impl Default for GroundState {
@@ -205,6 +222,7 @@ impl Default for GroundState {
             outside_hover: false,
             known_ground_m: None,
             landing_on_m: None,
+            leg: None,
         }
     }
 }
@@ -227,6 +245,12 @@ impl GroundState {
             known_ground_m: self.known_ground_m,
             ..Self::default()
         };
+    }
+
+    /// Forgets the waypoint leg, for when flight other than waypoint flight runs: the next
+    /// waypoint starts a leg from where the vehicle is then.
+    pub(super) fn forget_leg(&mut self) {
+        self.leg = None;
     }
 
     /// Marks a VTOL flying outside hover, or back in it.
@@ -322,17 +346,18 @@ impl CopterGuidance {
     }
 
     /// Where a waypoint descent to `waypoint_m`, at `position_m` across, aims with the vehicle
-    /// `distance_m` across from it:
+    /// at `vehicle_m` (north, east, up):
     /// `waypoint_m` as given, unless the waypoint is at the known ground's height, within the
     /// ground margin of it either way (the known ground: where guidance was primed on the
     /// ground, or last read landed). Then:
     ///
-    /// - Within [`landing_radius_m`](GroundConfig::landing_radius_m), the target aims
+    /// - Within [`landing_radius_m`](GroundConfig::landing_radius_m) across, the target aims
     ///   [`AIM_BELOW_GROUND_MARGINS`] margins below that ground, descending no faster than
     ///   [`land_speed_mps`](super::CopterGuidanceConfig::land_speed_mps): a landing.
-    /// - Further out, or with the distance unknown, it holds the ground margin over the ground,
-    ///   so the vehicle crosses to the waypoint without meeting the ground on the way, unless
-    ///   the vehicle is landed, or began landing on this waypoint within the radius.
+    /// - Further out, or with the distance unknown, it crosses, unless the vehicle is landed,
+    ///   or began landing on this waypoint within the radius. A crossing descends along the
+    ///   leg ([`along_the_leg_m`](Self::along_the_leg_m)), never below the ground margin over
+    ///   the ground, so the vehicle doesn't meet the ground on the way.
     ///
     /// A target stopped at the ground's height never reads a touchdown: it isn't descending,
     /// and a vehicle resting under it holds about hover thrust, too much for the low-thrust
@@ -349,8 +374,9 @@ impl CopterGuidance {
         &mut self,
         waypoint_m: f32,
         position_m: Vec2,
-        distance_m: f32,
+        vehicle_m: Vec3,
     ) -> WaypointAim {
+        self.follow_leg(waypoint_m, position_m, vehicle_m);
         let as_given = WaypointAim {
             altitude_m: waypoint_m,
             max_descent_mps: self.config.max_descent_mps,
@@ -364,6 +390,7 @@ impl CopterGuidance {
             self.ground.landing_on_m = None;
             return as_given;
         }
+        let distance_m = (position_m - vehicle_m.xy()).norm();
         // `contains` is false for an unknown distance: crossing, not landing.
         if (0.0..=self.config.ground.landing_radius_m).contains(&distance_m) {
             self.ground.landing_on_m = Some(position_m);
@@ -378,8 +405,11 @@ impl CopterGuidance {
             self.ground.landed == Some(true) || self.ground.landing_on_m == Some(position_m);
         if !landing {
             self.ground.landing_on_m = None;
+            let crossing_m = ground_m + margin_m;
+            // `max` drops a NaN: off the leg's line, the crossing height.
+            let altitude_m = crossing_m.max(self.along_the_leg_m(crossing_m, vehicle_m.xy()));
             return WaypointAim {
-                altitude_m: ground_m + margin_m,
+                altitude_m,
                 ..as_given
             };
         }
@@ -387,6 +417,53 @@ impl CopterGuidance {
             altitude_m: ground_m - AIM_BELOW_GROUND_MARGINS * margin_m,
             max_descent_mps: self.config.land_speed_mps,
         }
+    }
+
+    /// Starts a leg from the vehicle at `vehicle_m` when the waypoint, `waypoint_m` high at
+    /// `position_m` across, is new. A non-finite position starts none, so the next tick
+    /// retries. A waypoint that moves every tick starts a leg every tick.
+    fn follow_leg(&mut self, waypoint_m: f32, position_m: Vec2, vehicle_m: Vec3) {
+        let same = self
+            .ground
+            .leg
+            .is_some_and(|leg| leg.to_m == position_m && leg.to_altitude_m == waypoint_m);
+        if same {
+            return;
+        }
+        self.ground.leg = all_finite(&vehicle_m).then_some(Leg {
+            to_m: position_m,
+            to_altitude_m: waypoint_m,
+            from_m: vehicle_m,
+        });
+    }
+
+    /// The altitude, in meters, on the straight line from where the leg began to
+    /// `crossing_m` over its waypoint, at how far along the leg the vehicle at `here_m`
+    /// (north, east) has come: the vehicle's position projected onto the leg, from 0 at its
+    /// start to 1 at the waypoint. NaN with no leg or a non-finite position.
+    ///
+    /// Aimed at the crossing height from the leg's start, the target dropped there at the
+    /// descent limit and the vehicle crossed the leg a quarter meter up: on the sim, at full
+    /// tilt alia250_hover met the ground 91 m short of a waypoint 100 m away and never idled,
+    /// and quad_x skimmed it at 0.08 m (#726). Along the line, both cross clear of it.
+    /// ArduPilot's and PX4's waypoint legs descend along the same line
+    /// (`SCurve::calculate_track` under `AC_WPNav`; PX4's `PositionSmoothing`, which follows
+    /// the line from the previous waypoint).
+    fn along_the_leg_m(&self, crossing_m: f32, here_m: Vec2) -> f32 {
+        let Some(leg) = self.ground.leg else {
+            return f32::NAN;
+        };
+        let leg_m = leg.to_m - leg.from_m.xy();
+        let length_m = leg_m.norm();
+        // A leg begun within the landing radius lands rather than crossing, so a crossing's
+        // leg is longer than the radius; this guards the division. A NaN length passes, and
+        // its NaN progress gives NaN.
+        if length_m <= 0.0 {
+            return f32::NAN;
+        }
+        let progress =
+            ((here_m - leg.from_m.xy()).dot(&leg_m) / (length_m * length_m)).clamp(0.0, 1.0);
+        leg.from_m.z + (crossing_m - leg.from_m.z) * progress
     }
 
     /// [`update_ground`](Self::update_ground)'s reading, before it notes whether the vehicle
