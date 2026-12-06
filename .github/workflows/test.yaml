@@ -153,7 +153,7 @@ jobs:
       env:
         # The STM32H743 has 2 MB of flash and the linker fails past it; this budget catches
         # unexpected growth (formatting, dynamic math, a stray dependency) long before that.
-        # 224 KiB is about 2x the 110,548 B release build with the board estimator (fusion-nav);
+        # 224 KiB is about 2x the 110,564 B release build with the board estimator (fusion-nav);
         # a PR that grows the firmware on purpose raises it with the measured size (`just fw-size`).
         FLASH_BUDGET_BYTES: 229376
       run: |
