@@ -17,7 +17,8 @@
 //! It flies on RealFlight's true state. An estimator runs beside it on sensor readings
 //! synthesized from that state, and the record has both (`EstimationColumns`), so the
 //! estimator's error shows on a route that repeats. `--estimator` picks it: the reference filter
-//! (the default) or the board's (`fusion-nav`). A script can't fly on either's estimate: neither
+//! (the default) or the board's (`fusion-nav`), told the synthesized barometer's noise rather
+//! than a real one's. A script can't fly on either's estimate: neither
 //! has a horizontal position to start from. `copter-manual-realflight --estimator` flies on them.
 //! The script arms once the estimator trusts its tilt, as a board's arming check would, so the
 //! estimator starts at rest rather than in the climb.
@@ -40,7 +41,8 @@ use log::{debug, info, warn};
 use stable_flight::commanders::RouteEnd;
 use stable_flight::estimation::Estimator;
 use stable_flight::estimation::complementary::ComplementaryFilter;
-use stable_flight::estimation::synthetic::SensorModel;
+use stable_flight::estimation::fusion_nav::{FusionNav, FusionNavConfig};
+use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
 use stable_flight::guidance::copter::CopterGuidance;
 use stable_flight::stabilizers::copter::CopterStabilizer;
 use stable_flight::{Command, Commander, FlightLoop, FlyOn, Sensed, VehicleState};
@@ -96,11 +98,18 @@ enum Beside {
     FusionNav,
 }
 
-impl From<Beside> for EstimatorChoice {
-    fn from(beside: Beside) -> Self {
-        match beside {
+impl Beside {
+    /// The estimator, told the barometer noise `sensors` synthesize: fusion-nav's default
+    /// (3.5 m) is a real barometer's, and against a quieter one it leans on the accelerometer.
+    fn estimator(self, sensors: &SensorModelConfig) -> EstimatorChoice {
+        match self {
             Beside::Complementary => EstimatorChoice::Complementary(ComplementaryFilter::default()),
-            Beside::FusionNav => EstimatorChoice::FusionNav(Box::default()),
+            Beside::FusionNav => {
+                EstimatorChoice::FusionNav(Box::new(FusionNav::new(FusionNavConfig {
+                    baro_noise_m: sensors.baro_noise_m,
+                    ..FusionNavConfig::default()
+                })))
+            }
         }
     }
 }
@@ -174,10 +183,11 @@ fn main() {
 
     // Sensor readings synthesized from the true state feed the `--estimator`, whose estimate is
     // recorded beside the truth the loop flies on.
+    let sensors = SensorModelConfig::default();
     let vehicle = RecordedSensed::new(Sensed::new(
         vehicle,
-        SensorModel::default(),
-        EstimatorChoice::from(args.estimator),
+        SensorModel::new(sensors),
+        args.estimator.estimator(&sensors),
         FlyOn::Truth,
     ));
 
