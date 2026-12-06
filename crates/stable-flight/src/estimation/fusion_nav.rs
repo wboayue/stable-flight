@@ -28,16 +28,17 @@ pub const DEFAULT_HEADING_NOISE_RAD: f32 = 0.3;
 /// 5°. Without GNSS the tilt σ of a copter at rest after a static start peaks at 4.2° 11 s after
 /// alignment and settles at 3.2°, held there by fusion-nav's position hold, so fusion-nav's own
 /// 3° would call the tilt invalid 5 s after alignment for good. After a start that turned at
-/// 0.35–0.7 rad/s through its window it peaks at 5.0° and stays trusted; at 1.5 rad/s it peaks at
-/// 5.1° and is untrusted for 2.7 s, at 3 rad/s 5.4° and 8.7 s (#92). Higher: tilt health
+/// 0.35–0.7 rad/s through its window it peaks at 5.0° and stays valid; at 1.5 rad/s it peaks
+/// at 5.1° and is invalid for 2.7 s, at 3 rad/s 5.4° and 8.7 s (#92). Higher: tilt health
 /// survives a less certain estimate.
 pub const DEFAULT_TILT_ACCURACY_RAD: f32 = 5.0 * core::f32::consts::PI / 180.0;
 
 /// Default [`FusionNavConfig::restart_tilt_sigma_rad`]: 20°, about the tilt error of an
 /// accelerometer reading taken under 3 m/s² (atan(3 / 9.81) = 17°). After a restart under that
 /// push for 0.5 s, the filter calls the tilt valid from 19.6 s on, 2.1° off at worst; for 2 s,
-/// from 19.8 s, 5.7° off (tilt health follows [`DEFAULT_TILT_HOLD_S`] later). Seeded at fusion-nav's own coarse σ (2.9°) it calls a 17° error valid
-/// at once and is still 10° off at 18 s (#92). A push that outlasts the wait is read as tilt:
+/// from 19.8 s, 5.7° off (tilt health follows [`DEFAULT_TILT_HOLD_S`] later). Seeded at
+/// fusion-nav's own coarse σ (2.9°) it calls a 17° error valid at once and is still 10° off at
+/// 18 s (#92). A push that outlasts the wait is read as tilt:
 /// without GNSS nothing tells the two apart.
 pub const DEFAULT_RESTART_TILT_SIGMA_RAD: f32 = 20.0 * core::f32::consts::PI / 180.0;
 
@@ -54,8 +55,8 @@ pub const DEFAULT_TILT_HOLD_S: f32 = 0.5;
 /// Default [`FusionNavConfig::window_baro_spread_m`]: 1.5 m. At rest, with the barometer noise
 /// of PX4's `SensorBaroSim`, the widest spread of 2000 two-second windows was 0.68 m; a 1 m/s
 /// climb spreads that far in 1.5 s. A steady 9 m/s climb through the window starts the filter at
-/// rest, and it then rejects every barometer reading for 20 s while the height runs 115 m off
-/// (#92).
+/// rest; from 4.2 s it rejects every barometer reading, and the height runs up to 145 m off
+/// until a reset near 23 s (#92).
 pub const DEFAULT_WINDOW_BARO_SPREAD_M: f32 = 1.5;
 
 /// Default [`FusionNavConfig::baro_rejection_timeout_s`]: 0.5 s. Replaying two RealFlight
@@ -494,9 +495,9 @@ impl FusionNav {
     /// position (the vehicle is where it started), and the filter holds it valid until its
     /// covariance grows; but without GNSS the filter is dead reckoning, and a position it
     /// reckons is no position to fly to. The height is the barometer's, so it is valid while the
-    /// filter accepts barometer readings, and briefly while it rejects them: after a start that moved, the filter counts its
-    /// position, height included, as unestablished until GNSS, though the barometer measures
-    /// the height all along.
+    /// filter accepts barometer readings, and briefly while it rejects them: after a start that
+    /// moved, the filter counts its position, height included, as unestablished until GNSS,
+    /// though the barometer measures the height all along.
     fn usable_validity(&self) -> Validity {
         if !self.is_aligned() {
             return Validity::NONE;
@@ -654,9 +655,8 @@ impl Estimator for FusionNav {
     /// `vertical` (height and climb rate) while the filter accepts barometer readings, within
     /// [`baro_timeout_s`](FusionNavConfig::baro_timeout_s) of the last when they stop and
     /// [`baro_rejection_timeout_s`](FusionNavConfig::baro_rejection_timeout_s) when it rejects
-    /// them; `horizontal` (position and velocity)
-    /// from its validity when it isn't dead reckoning, so never without GNSS. Nothing before the
-    /// filter starts.
+    /// them; `horizontal` (position and velocity) from its validity when it isn't dead reckoning,
+    /// so never without GNSS. Nothing before the filter starts.
     fn health(&self) -> EstimatorHealth {
         if !self.imu_is_fresh() {
             return EstimatorHealth::default();
