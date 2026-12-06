@@ -7,7 +7,8 @@
 //! - **Airborne:** time spent airborne, in s.
 //! - **Worst second:** the fewest rows in a wall-clock second (from the first row) that holds
 //!   an airborne row ("—" when the only one is the cut-short last second): the tick-rate
-//!   screen for an estimator run (the flight-check skill's `comparable-runs.md`). A second near 200 rows or below, in a turn, skews the estimate.
+//!   screen for an estimator run (the flight-check skill's `comparable-runs.md`). A second
+//!   near 200 rows or below, in a turn, skews the estimate.
 //! - **Tilt:** `tilt_error_deg` (the angle between the true and estimated down axes), RMS and
 //!   worst, in degrees.
 //! - **Heading:** estimated minus true heading, wrapped to ±180°, RMS and worst |error|, in
@@ -122,8 +123,8 @@ fn table_row(name: &str, stats: &EstimatorStats) -> String {
         .worst_second_ticks
         .map_or_else(|| "—".to_owned(), |ticks| format!("{ticks} ticks"));
     format!(
-        "| {name} | {:.1} s | {worst_second} | {:.2}° / {:.2}° | {:.2}° / {:.2}° | {:.2} / {:.2} m | \
-         {:.2} / {:.2} m/s |{health}",
+        "| {name} | {:.1} s | {worst_second} | {:.2}° / {:.2}° | {:.2}° / {:.2}° | \
+         {:.2} / {:.2} m | {:.2} / {:.2} m/s |{health}",
         stats.airborne_s,
         stats.tilt_deg.rms,
         stats.tilt_deg.worst,
