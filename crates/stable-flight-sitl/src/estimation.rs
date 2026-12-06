@@ -35,7 +35,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use stable_flight::estimation::complementary::ComplementaryFilter;
-use stable_flight::estimation::fusion_nav::FusionNav;
+use stable_flight::estimation::fusion_nav::{FusionNav, FusionNavConfig};
+use stable_flight::estimation::synthetic::SensorModelConfig;
 use stable_flight::estimation::{Estimator, EstimatorHealth, SensorFrame};
 use stable_flight::{
     Actuator, ActuatorCommand, Sensed, StateSource, TelemetryRecord, Vec3, VehicleState,
@@ -115,6 +116,31 @@ pub enum EstimatorChoice {
     Complementary(ComplementaryFilter),
     /// [`FusionNav`], the board's; boxed, since its filter is 6 KB.
     FusionNav(Box<FusionNav>),
+}
+
+impl EstimatorChoice {
+    /// [`FusionNav`] told the barometer noise `sensors` synthesize. Its default noise is a real
+    /// barometer's (PX4's 3.5 m); against the far quieter synthesized one, that leaves the height
+    /// leaning on the accelerometer (0.34 m RMS height error on a RealFlight figure-eight, 0.02 m
+    /// when told; #92).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
+    /// use stable_flight_sitl::estimation::EstimatorChoice;
+    ///
+    /// let sensors = SensorModelConfig::default();
+    /// // The readings and the estimator agree on the barometer's noise.
+    /// let (model, estimator) = (SensorModel::new(sensors), EstimatorChoice::fusion_nav_for(&sensors));
+    /// # let _ = (model, estimator);
+    /// ```
+    pub fn fusion_nav_for(sensors: &SensorModelConfig) -> Self {
+        EstimatorChoice::FusionNav(Box::new(FusionNav::new(FusionNavConfig {
+            baro_noise_m: sensors.baro_noise_m,
+            ..FusionNavConfig::default()
+        })))
+    }
 }
 
 impl Estimator for EstimatorChoice {

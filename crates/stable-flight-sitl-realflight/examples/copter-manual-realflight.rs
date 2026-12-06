@@ -42,7 +42,7 @@ use log::{debug, info, warn};
 
 use stable_flight::estimation::Estimator;
 use stable_flight::estimation::complementary::ComplementaryFilter;
-use stable_flight::estimation::synthetic::SensorModel;
+use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
 use stable_flight::guidance::copter::CopterGuidance;
 use stable_flight::stabilizers::copter::CopterStabilizer;
 use stable_flight::{Commander, FlightLoop, FlyOn, Sensed};
@@ -105,12 +105,12 @@ enum EstimatorKind {
 
 impl EstimatorKind {
     /// The estimator that runs beside the flight, or flies it.
-    fn estimator(self) -> EstimatorChoice {
+    fn estimator(self, sensors: &SensorModelConfig) -> EstimatorChoice {
         match self {
             EstimatorKind::Truth | EstimatorKind::Complementary => {
                 EstimatorChoice::Complementary(ComplementaryFilter::default())
             }
-            EstimatorKind::FusionNav => EstimatorChoice::FusionNav(Box::default()),
+            EstimatorKind::FusionNav => EstimatorChoice::fusion_nav_for(sensors),
         }
     }
 }
@@ -159,12 +159,13 @@ fn fly(commander: impl Commander, args: &Args) {
     ))
     .with_reconnect(connect);
 
+    let sensors = SensorModelConfig::default();
     // Sensor readings synthesized from the true state feed an estimator; the loop flies on the
     // state `--estimator` picks.
     let vehicle = RecordedSensed::new(Sensed::new(
         vehicle,
-        SensorModel::default(),
-        args.estimator.estimator(),
+        SensorModel::new(sensors),
+        args.estimator.estimator(&sensors),
         args.estimator.into(),
     ));
 
