@@ -19,6 +19,8 @@
 //! estimator's error shows on a route that repeats. `--estimator` picks it: the reference filter
 //! (the default) or the board's (`fusion-nav`). A script can't fly on either's estimate: neither
 //! has a horizontal position to start from. `copter-manual-realflight --estimator` flies on them.
+//! The script arms once the estimator trusts its tilt, as a board's arming check would, so the
+//! estimator starts at rest rather than in the climb.
 //!
 //! ```text
 //! cargo run -p stable-flight-bridge   # once, in a second terminal
@@ -36,11 +38,12 @@ use env_logger::Builder;
 use log::{debug, info, warn};
 
 use stable_flight::commanders::RouteEnd;
+use stable_flight::estimation::Estimator;
 use stable_flight::estimation::complementary::ComplementaryFilter;
 use stable_flight::estimation::synthetic::SensorModel;
 use stable_flight::guidance::copter::CopterGuidance;
 use stable_flight::stabilizers::copter::CopterStabilizer;
-use stable_flight::{FlightLoop, FlyOn, Sensed};
+use stable_flight::{Command, Commander, FlightLoop, FlyOn, Sensed, VehicleState};
 use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::commanders::ScriptCommander;
@@ -123,6 +126,21 @@ impl From<End> for RouteEnd {
     }
 }
 
+/// The script, held disarmed until the estimator beside the truth trusts its tilt.
+struct ArmWhenReady {
+    script: ScriptCommander,
+    ready: bool,
+}
+
+impl Commander for ArmWhenReady {
+    fn next_command(&mut self, dt: f32, current_state: &VehicleState) -> Command {
+        if !self.ready {
+            return Command::default();
+        }
+        self.script.next_command(dt, current_state)
+    }
+}
+
 fn main() {
     // Initialize logger
     Builder::from_default_env().format_timestamp_millis().init();
@@ -130,10 +148,14 @@ fn main() {
     let args = Args::parse();
 
     // Replays the waypoints from the CSV script, then holds the last, loops, or lands.
-    let commander = ScriptCommander::new(&args.script)
+    let script = ScriptCommander::new(&args.script)
         .expect("failed to load flight script")
         .with_route_end(args.end.into())
         .anchored();
+    let commander = ArmWhenReady {
+        script,
+        ready: false,
+    };
 
     // QuadCopterX model: tuned gains, mixer, and motor-to-channel mapping.
     // Reference: https://github.com/ArduPilot/SITL_Models/tree/master/RealFlight/Released_Models/Multicopters/QuadCopterX
@@ -192,12 +214,18 @@ fn main() {
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut complete = false;
     runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
-        if !complete && flight_loop.commander().follower().is_complete() {
+        if !flight_loop.commander().ready
+            && flight_loop.vehicle().sensed().estimator().health().tilt
+        {
+            info!("estimator ready: tilt trusted, arming");
+            flight_loop.commander_mut().ready = true;
+        }
+        if !complete && flight_loop.commander().script.follower().is_complete() {
             complete = true;
             match args.end {
                 End::Land => {
                     let position_m =
-                        flight_loop.state().position_m - flight_loop.commander().origin_m();
+                        flight_loop.state().position_m - flight_loop.commander().script.origin_m();
                     info!(
                         "touched down {:.2} m north, {:.2} m east of the start: disarmed",
                         position_m.x, position_m.y
