@@ -402,9 +402,9 @@ impl LinkedCommander for LostLink {
 #[test]
 fn a_lost_link_holds_the_height_without_a_position() {
     /// The furthest the height may go from where the hold took over, in m, over 30 s: a third
-    /// over the worst measured here, 0.062 m from a hover and 1.57 m from a full climb, which is
-    /// the braking (#715, #728).
-    const FROM_HOVER_M: f32 = 0.083;
+    /// over the worst measured over seeds 0–19, 0.098 m from a hover (seed 13) and 1.58 m from a
+    /// full climb (seed 16), which is the braking (#715, #728).
+    const FROM_HOVER_M: f32 = 0.13;
     const FROM_CLIMB_M: f32 = 2.1;
 
     let failsafe = FailsafeConfig::default();
@@ -412,7 +412,7 @@ fn a_lost_link_holds_the_height_without_a_position() {
     for (stick, band_m) in [(0.0, FROM_HOVER_M), (1.0, FROM_CLIMB_M)] {
         // Motors 10% weak, as tuned, and 10% strong: hover thrust alone sinks or climbs.
         for thrust in [0.9, 1.0, 1.1] {
-            for seed in [0, 10] {
+            for seed in [0, 10, 13, 16] {
                 let mut plant = Plant::clean(airframes::quad_x());
                 plant.perturbations.motor_thrust_scale = [thrust; 8];
                 let sensors = SensorModelConfig {
@@ -682,7 +682,8 @@ fn a_waypoint_that_loses_its_position_lands_and_a_hover_flies_on() {
     };
     // (what, its flight, the sensor lost, lands): a waypoint to a position lands once the
     // flight has had none for a second, as the reference filter never has one. A lost height
-    // lands nothing yet (#736).
+    // lands nothing yet: the hover climbs about 30 m on the height the accelerometer alone
+    // integrates (#736).
     let rows: [(&str, Flight, Option<Sensor>, bool); 3] = [
         (
             "height, holding altitude",

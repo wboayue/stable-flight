@@ -61,9 +61,9 @@ pub const DEFAULT_IMU_TIMEOUT_S: f32 = 0.1;
 pub const DEFAULT_AIDING_TIMEOUT_S: f32 = 5.0;
 
 /// Default [`ComplementaryConfig::align_s`]. On the sim's `quad_x` with the default synthesized
-/// sensors, armed 1 s after a 2 s alignment and climbed for 4 s, the tilt was at most 0.8° off
-/// and the heading 1.4°, with the gyro bias up to 8 times the default too; armed 5 s after an
-/// unaligned start, 2.4° and 5.8°, and 16° and 44° at 8 times the bias (#728).
+/// sensors, armed once aligned and climbed for 4 s, the tilt was at most 0.65° off and the
+/// heading 1.3°, with the gyro bias up to 8 times the default too; armed 5 s after an unaligned
+/// start, 2.4° and 5.8°, and 16° and 44° at 8 times the bias (#728).
 pub const DEFAULT_ALIGN_S: f32 = 2.0;
 
 /// Accelerometer aiding the tilt needs after an IMU dropout before it is trusted, in time

@@ -161,18 +161,22 @@ fn aligns_without_a_magnetometer_and_adopts_its_first_reading() {
 
 #[test]
 fn aligns_on_a_gyro_bias_no_larger_than_configured() {
-    let mut frame = ideal_sensors(&VehicleState::default());
+    // No magnetometer: its correction on the tick the filter aligns would cut the bias too.
+    let mut frame = SensorFrame {
+        mag: None,
+        ..ideal_sensors(&VehicleState::default())
+    };
     if let Some(imu) = &mut frame.imu {
         imu.gyro_radps = Vec3::new(0.1, -0.1, 0.0); // a turn of 8°/s, short of the limit
     }
     let mut filter = ComplementaryFilter::default();
-    hold(&mut filter, &frame, ALIGNED_S);
+    filter.estimate(Duration::ZERO, &frame);
+    // On the tick it aligns, before any correction moves the bias.
+    while !filter.health().tilt {
+        filter.estimate(TICK, &frame);
+    }
     let limit = DEFAULT_MAX_GYRO_BIAS_RADPS;
-    let bias_radps = filter.gyro_bias_radps();
-    check!(
-        (bias_radps - Vec3::new(limit, -limit, 0.0)).amax() < 1e-4,
-        "{bias_radps:?}"
-    );
+    check!(filter.gyro_bias_radps() == Vec3::new(limit, -limit, 0.0));
 }
 
 #[test]
