@@ -151,9 +151,11 @@ isn't fitted to one clean plant:
 | `time_scale` | Simulated seconds per second of each `state` call's `dt`: above 1, a host that ticks slower than the loop's rate while every tick passes the nominal `dt` (RealFlight at about 223 Hz under 250 Hz: 1.12) |
 
 Airframes span the plausible range of multirotors, so a method checked on all of them isn't
-fitted to one. Each is an X quad on the thrust curve that linearizes its quadratic motors, whose guidance uses
-the core defaults but for 4× core's altitude gains (RealFlight's QuadCopterX's, #360) and the
-hover thrust derived from the model; roll and pitch gains come from the sim autotune.
+fitted to one. Each is an X quad with the hover thrust derived from the model and roll and pitch
+gains from the sim autotune. `quad_x`, `heavy_quad`, and `racer` fly the thrust curve that
+linearizes their quadratic motors, and core's guidance defaults but for 4× core's altitude gains
+(RealFlight's QuadCopterX's, #360). `alia250_hover` flies a curve of 1.5 against its motors'
+command^(2/3), on core's altitude gains.
 
 | Airframe | Mass | Motor to motor | Thrust-to-weight | Motor lag | Source |
 |---|---|---|---|---|---|
