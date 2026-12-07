@@ -535,7 +535,11 @@ impl StepTestPlan {
 /// 3. **Bisect** (geometric mean) until the bracket is within `resolution`.
 /// 4. **Verify** `margin ×` the largest pass with `test.pairs` pairs, and keep it only if it
 ///    passes [`Acceptance`] against a baseline that met the criterion, or, without one, meets
-///    the criterion itself.
+///    the criterion itself. A result below the start (the start was the largest pass, backed
+///    off) may settle slower by start ÷ result on top of `settling_ratio`. A complete verify
+///    that fails [`Acceptance`] is judged once more against the start gains flown again right
+///    after it, `test.pairs` pairs: under a trim, the steps before a step change how it flies,
+///    and the baseline flew before the bracket.
 ///
 /// A search that keeps no result keeps its start gains if their steps met the criterion, and
 /// otherwise puts back the loop's gains at the run's start ([`Autotune::start`]): a start the
@@ -903,7 +907,9 @@ impl Criterion {
 /// unless it is worse.
 /// Worse is more overshoot than the baseline's plus `overshoot_margin`, a mean settling time
 /// above the baseline's times `settling_ratio`, more steps unsettled, or more bounce-back than
-/// both the baseline's and the criterion's limit.
+/// both the baseline's and the criterion's limit. A [`SearchPlan`] judges a result below its
+/// start with `settling_ratio` times start ÷ result, and a result that flies worse against its
+/// start gains flown again after it ([`SearchPlan`], step 4).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Acceptance {
     /// Overshoot allowed above the baseline's. Non-negative.
@@ -921,7 +927,9 @@ impl Default for Acceptance {
     /// Under gyro noise, a verify that overshoots within `overshoot_margin` of its baseline
     /// still settles up to 1.14 times slower on `quad_x` (10 ms delay and noise, and
     /// everything combined); 1.1 keeps the start as worse, and every ratio from 1.2 up tunes
-    /// the same rows (#672).
+    /// the same rows (#672). The search allows its own back-off's slowing on top of it,
+    /// and judges a worse verify again against its start flown after it (#761), so the ratio
+    /// covers the noise alone.
     fn default() -> Self {
         Self {
             overshoot_margin: 0.05,
@@ -1364,7 +1372,8 @@ pub enum AutotuneEvent<T = TunedLoop, G = Gains> {
         /// A step test's valid steps, or a search's verify (invalid ones, which ran again, left
         /// out).
         steps: Option<StepSummary>,
-        /// A search's baseline, when flown: its steps at the start gains.
+        /// A search's baseline, when flown: its steps at the start gains, the ones flown again
+        /// after the verify when it was judged against those ([`SearchPlan`], step 4).
         baseline: Option<StepSummary>,
     },
     /// A search lowered its loop's gains, which started above its `max` or wouldn't settle,

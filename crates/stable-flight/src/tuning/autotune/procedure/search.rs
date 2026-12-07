@@ -3,7 +3,9 @@
 use super::{Action, Batch, Input, MAX_START_LOWERINGS, Pairs, Verdict};
 use crate::controllers::Gains;
 use crate::tuning::StepSummary;
-use crate::tuning::autotune::{AutotuneAbort, KeepReason, Outcome, SearchPlan, with_i_per_p};
+use crate::tuning::autotune::{
+    Acceptance, AutotuneAbort, KeepReason, Outcome, SearchPlan, with_i_per_p,
+};
 
 #[cfg(test)]
 mod tests;
@@ -42,6 +44,9 @@ enum Leg {
     Try { gain: f32, passes: usize },
     /// Stepping on the result.
     Verify(f32),
+    /// Stepping on the start gains again, after the result `gain`'s steps (`verify`) flew
+    /// worse than the baseline.
+    Recheck { gain: f32, verify: StepSummary },
 }
 
 impl Search {
@@ -148,7 +153,7 @@ impl Search {
     fn step(&self) -> Action {
         let gains = match self.leg {
             Leg::Try { gain, .. } | Leg::Verify(gain) => Some(self.with(gain)),
-            Leg::Baseline => None,
+            Leg::Baseline | Leg::Recheck { .. } => None,
         };
         Action::Probe {
             probe: self.pairs.probe(),
@@ -186,6 +191,9 @@ impl Search {
             }
             Leg::Try { gain, .. } => (self.with(gain), true),
             Leg::Verify(gain) => return self.verified(gain, complete, steps),
+            Leg::Recheck { gain, verify } => {
+                return self.rechecked(gain, verify, complete, steps);
+            }
         };
         self.verdict = Some(Verdict {
             gains,
@@ -216,7 +224,9 @@ impl Search {
     }
 
     /// Keeps the verified `gain` if its steps (`complete`: none aborted or kept clipping):
-    /// - fly no worse than a baseline that met the criterion ([`Acceptance`]);
+    /// - fly no worse than a baseline that met the criterion ([`Acceptance`], as
+    ///   [`acceptance_at`](Self::acceptance_at) `gain`), or, if they fly worse, than the start
+    ///   gains' steps flown again right after them ([`rechecked`](Self::rechecked));
     /// - with a baseline that failed it, meet the criterion, or else miss it by no more than
     ///   the baseline did (`Criterion::no_further_than`);
     /// - with no baseline (the start's steps weren't flown, aborted, or kept clipping), meet
@@ -229,23 +239,79 @@ impl Search {
     /// overshooting 15% over a verify that bounced back 11% against the 10% limit (#680).
     ///
     /// [`Acceptance`]: crate::tuning::autotune::Acceptance
-    fn verified(&self, gain: f32, complete: bool, steps: StepSummary) -> Action {
-        let SearchPlan {
-            criterion,
-            acceptance,
-            ..
-        } = self.plan;
+    fn verified(&mut self, gain: f32, complete: bool, steps: StepSummary) -> Action {
+        let criterion = self.plan.criterion;
+        // An empty baseline doesn't pass the criterion, nor is a verify closer than it.
+        let baseline_passed = criterion.passes(&self.baseline);
         let accepted = complete
-            // An empty baseline doesn't pass the criterion, nor is a verify closer than it.
-            && if criterion.passes(&self.baseline) {
-                acceptance.accepts(&criterion, &self.baseline, &steps)
+            && if baseline_passed {
+                self.acceptance_at(gain)
+                    .accepts(&criterion, &self.baseline, &steps)
             } else {
                 criterion.passes(&steps) || criterion.no_further_than(&self.baseline, &steps)
             };
         if accepted {
-            self.finish(self.with(gain), Outcome::Tuned, Some(steps))
+            return self.finish(self.with(gain), Outcome::Tuned, Some(steps), self.baseline);
+        }
+        if complete && baseline_passed {
+            self.leg = Leg::Recheck {
+                gain,
+                verify: steps,
+            };
+            self.pairs.restart(self.plan.test.pairs);
+            return self.step();
+        }
+        self.finish(
+            self.kept(),
+            Outcome::Kept(KeepReason::Worse),
+            Some(steps),
+            self.baseline,
+        )
+    }
+
+    /// Keeps the verified `gain` if its steps (`verify`) fly no worse than the start gains'
+    /// steps flown right after them (`recheck`, `complete`: none aborted or kept clipping).
+    /// Under a trim, how a gain's steps fly depends on the steps before them: each step
+    /// leaves the rate I short of the trim, and the angle loop's share of it drops out of the
+    /// next rate step. The baseline flies before the bracket's steps and the verify after
+    /// them, so the same gains can verify 1.24 times slower than their baseline and overshoot
+    /// 10% one way against its 6.5% (`quad_x`, combined perturbations, #761). The recheck
+    /// flies in the verify's context.
+    fn rechecked(
+        &self,
+        gain: f32,
+        verify: StepSummary,
+        complete: bool,
+        recheck: StepSummary,
+    ) -> Action {
+        let accepted = complete
+            && self
+                .acceptance_at(gain)
+                .accepts(&self.plan.criterion, &recheck, &verify);
+        if accepted {
+            self.finish(self.with(gain), Outcome::Tuned, Some(verify), recheck)
         } else {
-            self.finish(self.kept(), Outcome::Kept(KeepReason::Worse), Some(steps))
+            self.finish(
+                self.kept(),
+                Outcome::Kept(KeepReason::Worse),
+                Some(verify),
+                recheck,
+            )
+        }
+    }
+
+    /// The plan's [`Acceptance`] for a result at `gain`: below the start's gain, its settling
+    /// ratio grows by start ÷ `gain`. The search backs its largest pass off by `margin`, and a
+    /// lower gain answers slower by design (a rate loop's bandwidth goes with its P), so a
+    /// search whose largest pass is its start would otherwise judge the back-off against the
+    /// start it came from. Backed off 0.9, `quad_x`'s pitch rate settles 1.10–1.15 times
+    /// slower than at its start, with or without gyro noise and delay (#761).
+    fn acceptance_at(&self, gain: f32) -> Acceptance {
+        let start = self.plan.term.get(self.start);
+        let acceptance = self.plan.acceptance;
+        Acceptance {
+            settling_ratio: acceptance.settling_ratio * (start / gain).max(1.0),
+            ..acceptance
         }
     }
 
@@ -267,7 +333,12 @@ impl Search {
             (Some(pass), None) => (pass < max).then(|| (pass * factor).min(max)),
             (None, Some(fail)) if fail > min => Some((fail / factor).max(min)),
             (None, Some(_)) => {
-                return self.finish(self.kept(), Outcome::Kept(KeepReason::NoPass), None);
+                return self.finish(
+                    self.kept(),
+                    Outcome::Kept(KeepReason::NoPass),
+                    None,
+                    self.baseline,
+                );
             }
             // Nothing tried yet: the start's gain.
             (None, None) => Some(self.plan.term.get(self.start).clamp(min, max)),
@@ -296,12 +367,20 @@ impl Search {
         }
     }
 
-    fn finish(&self, gains: Gains, outcome: Outcome, steps: Option<StepSummary>) -> Action {
+    /// Ends the search on `gains`, reporting the verify's `steps` and the `baseline` they were
+    /// last judged against.
+    fn finish(
+        &self,
+        gains: Gains,
+        outcome: Outcome,
+        steps: Option<StepSummary>,
+        baseline: StepSummary,
+    ) -> Action {
         Action::Finish {
             gains,
             outcome,
             steps,
-            baseline: Some(self.baseline),
+            baseline: Some(baseline),
         }
     }
 }
