@@ -7,8 +7,10 @@ on:
       - main
   workflow_dispatch:
 
+# One group per ref: a branch run dispatched to check a change to this file (AGENTS.md) and a run
+# on main don't cancel each other.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:

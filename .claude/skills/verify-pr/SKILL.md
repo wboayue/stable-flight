@@ -43,13 +43,12 @@ only.
 3. **Mutants and branches:** for a PR touching a High or Medium file (AGENTS.md, **Criticality
    levels**), run `git diff <base> <sha> > pr.diff`, then `cargo mutants -p <crate>
    --all-features --in-diff pr.diff` (repeat `-p` per crate touched; `.cargo/mutants.toml` adds
-   the sim's closed-loop tests; run it with `CARGO_TARGET_DIR` unset, since parallel jobs sharing
-   one target dir fail to compile doctests, which counts as caught), and `just cover --lcov
+   the sim's closed-loop tests; run it with `CARGO_TARGET_DIR` unset), and `just cover --lcov
    --output-path cov.lcov` for the changed lines' uncovered branches (`BRDA` entries with `-` or
    `0`). Each survivor or uncovered branch in a High file is a finding unless the PR names it with
    why; in a Medium file, list them for the builder. A mutant counts as caught only when a test
-   fails on its behavior: read the log of any you cite, since a build or doctest failure for
-   another reason also reports as caught.
+   fails on its behavior: read the log of any you cite, since any failure reports as caught (jobs
+   sharing one target dir fail to compile doctests).
 4. **Numbers:** rerun the sim measurements behind a tuned value or band. For a flight, recompute
    the figures from the recorder CSV. Evidence the builder didn't supply is a finding.
 5. **Gaps:** try the boundary and error cases the tests skip (NaN, saturation, link loss, mode
