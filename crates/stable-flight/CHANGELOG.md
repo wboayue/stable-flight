@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FlightLoop::step_timed(dt, elapsed)` (#81): one tick, as `step`, recording the caller's
+  measured time since the previous tick as `TelemetryRecord::elapsed`.
 - A land with no horizontal position (#421): a `LandCommand` whose `position_m` is NaN, or any
   land flown on an estimate with no horizontal position, flies level where it is, holds its
   heading, descends at `land_speed_mps`, and disarms on touchdown, as PX4's Descend does.
@@ -77,7 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** `TelemetryRecord` carries `elapsed`, the measured time since the previous tick
   started, and `armed`, the loop's arm gate this tick (#81, #190); struct literals need both.
-  `FlightLoop::step_timed(dt, elapsed)` records a caller's measurement; `step(dt)` records `dt`.
+  `FlightLoop::step` records `elapsed = dt`.
 - **Breaking (behavior):** a copter crossing to a waypoint at the known ground's height descends
   along the straight line from where the leg began to a quarter of the leash over the ground at
   the waypoint, never below that, where it dropped to that height at once (#726). A fast leg

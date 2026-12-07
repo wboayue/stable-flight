@@ -101,6 +101,46 @@ fn runs_until_signalled_and_steps_with_the_nominal_period() {
     check!(telemetry.last().map(|tick| tick.dt) == Some(Duration::from_millis(1)));
 }
 
+/// Each tick records the measured time since the previous step started: the nominal period
+/// on the first, and a stall's time on the tick after it.
+#[test]
+fn records_the_measured_time_since_the_previous_step() {
+    const STALL: Duration = Duration::from_millis(30);
+    let (commander, vehicle, guidance, stabilizer, mixer, _) = hover_loop().into_parts();
+    let mut flight_loop = FlightLoop::new(
+        commander,
+        vehicle,
+        guidance,
+        stabilizer,
+        mixer,
+        RecordingTelemetry::<8>::new(),
+    );
+    let shutdown = ShutdownSignal::new();
+    let trigger = shutdown.clone();
+    let mut hooks = 0u64;
+    let start = Instant::now();
+
+    let runner = RealTimeRunner::new(1000.0).expect("valid frequency");
+    runner.run_with(&mut flight_loop, &shutdown, |_, _| {
+        hooks += 1;
+        if hooks == 3 {
+            thread::sleep(STALL); // before the third step
+        }
+        if hooks == 5 {
+            trigger.trigger();
+        }
+    });
+    let wall = start.elapsed();
+
+    let (.., telemetry) = flight_loop.into_parts();
+    let elapsed: Vec<Duration> = telemetry.iter().map(|tick| tick.elapsed).collect();
+    check!(elapsed.len() == 5);
+    check!(elapsed[0] == runner.period());
+    check!(elapsed[2] >= STALL, "{elapsed:?}");
+    check!(elapsed[1..].iter().all(|e| !e.is_zero()), "{elapsed:?}");
+    check!(elapsed[1..].iter().sum::<Duration>() <= wall, "{elapsed:?}");
+}
+
 #[test]
 fn before_step_runs_once_before_each_tick_and_can_write_params() {
     let mut flight_loop = hover_loop();

@@ -51,8 +51,9 @@ impl Default for LinkPublisherConfig {
 ///
 /// Streams are paced on each record's measured [`elapsed`](TelemetryRecord::elapsed), not its
 /// nominal `dt`, so they keep their rates when the loop overruns. A stream is checked for being
-/// due before it's encoded, so a tick with nothing due costs almost nothing. One frame buffer, kept in the struct, serves every send. Send failures are
-/// counted ([`send_errors`](Self::send_errors)), never returned: telemetry is fire-and-forget.
+/// due before it's encoded, so a tick with nothing due costs almost nothing. One frame buffer,
+/// kept in the struct, serves every send. Send failures are counted
+/// ([`send_errors`](Self::send_errors)), never returned: telemetry is fire-and-forget.
 ///
 /// [`Downlink::Heartbeat`] reports the loop's [`armed`](TelemetryRecord::armed) state, the
 /// command's [`mode`](stable_flight::ControlInput::mode), and the record's

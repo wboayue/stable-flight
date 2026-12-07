@@ -162,6 +162,34 @@ where
     /// real-time caller passes it so publishers pacing their streams keep their rates when the
     /// loop overruns; the pipeline itself still steps by the nominal `dt`.
     ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use stable_flight::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
+    /// use stable_flight::mixers::TableMixer;
+    /// use stable_flight::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
+    /// use stable_flight::testing::{ConstantCommander, NullVehicle, RecordingTelemetry};
+    /// use stable_flight::{Command, FlightLoop};
+    ///
+    /// let mut flight_loop = FlightLoop::new(
+    ///     ConstantCommander::new(Command::default()),
+    ///     NullVehicle::new(),
+    ///     CopterGuidance::new(CopterGuidanceConfig::default()),
+    ///     CopterStabilizer::new(CopterStabilizerConfig::default()),
+    ///     TableMixer::quad_x(),
+    ///     RecordingTelemetry::<1>::new(),
+    /// );
+    /// flight_loop.prime();
+    ///
+    /// // A 250 Hz tick that started 40 ms after the previous one: the loop overran.
+    /// flight_loop.step_timed(Duration::from_millis(4), Duration::from_millis(40));
+    ///
+    /// let (.., telemetry) = flight_loop.into_parts();
+    /// let tick = telemetry.last().expect("one tick");
+    /// assert_eq!((tick.dt, tick.elapsed), (Duration::from_millis(4), Duration::from_millis(40)));
+    /// ```
+    ///
     /// # Panics
     ///
     /// As [`step`](Self::step).

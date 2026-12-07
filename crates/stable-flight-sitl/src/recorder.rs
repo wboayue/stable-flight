@@ -191,7 +191,7 @@ impl Columns for CopterColumns {
         write!(
             out,
             "{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4}",
-            u8::from(record.command.arm),
+            u8::from(record.armed),
             rates.x,
             rates.y,
             rates.z,
@@ -278,7 +278,7 @@ impl Columns for TailsitterColumns {
         write!(
             out,
             "{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
-            u8::from(record.command.arm),
+            u8::from(record.armed),
             mode,
             u8::from(record.flight_mode.refusal.is_some()),
             rates.x,
@@ -363,7 +363,7 @@ impl Columns for QuadPlaneColumns {
         write!(
             out,
             "{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
-            u8::from(record.command.arm),
+            u8::from(record.armed),
             mode_code(record.flight_mode.mode),
             u8::from(record.flight_mode.refusal.is_some()),
             rates.x,
