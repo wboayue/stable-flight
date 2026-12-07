@@ -101,7 +101,8 @@ struct Limits {
     /// Lowest height in plane flight, in m above the first row.
     #[arg(long)]
     floor_m: Option<f32>,
-    /// Furthest horizontal distance from the first row, in m.
+    /// Furthest horizontal distance from the first row, in m, on the true position when recorded
+    /// (`true_north_m`, `true_east_m`), else on `north_m`/`east_m`.
     #[arg(long)]
     radius_m: Option<f32>,
     /// Longest run, in s from `watch_run`'s start.
