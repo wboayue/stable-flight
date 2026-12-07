@@ -8,6 +8,7 @@ use log::{debug, warn};
 use mavlink::common::MavMessage;
 use mavlink::error::MessageReadError;
 use mavlink::{MavConnection, MavHeader};
+use stable_flight_link::flight_log::LogWriter;
 use stable_flight_link::{
     Downlink, LinkError, LinkRx, LinkTx, MAX_FRAME_LEN, RecvMessage, SendMessage,
 };
@@ -26,6 +27,9 @@ const ERROR_REPORT_INTERVAL: Duration = Duration::from_secs(1);
 /// The ground station connection, as `mavlink::connect` returns it. `Send + Sync` though the
 /// pump is single-threaded: an event-driven wait (TODO(#216)) would read it from its own thread.
 pub(crate) type GcsConnection = Box<dyn MavConnection<MavMessage> + Send + Sync>;
+
+/// Where a flight log goes: a buffered file in the binary, a buffer in tests.
+pub(crate) type FlightLog = LogWriter<Box<dyn std::io::Write>>;
 
 /// What one [`Pump::step`] did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +62,10 @@ impl Activity {
 /// 4. sends everything queued, the MAVLink as the flight controller ([`Bridge::header`]); a
 ///    failed send is dropped.
 ///
+/// With a flight log ([`with_log`](Self::with_log)), every link message received is appended to
+/// it, and the log is flushed after a pass that received any, so stopping the bridge loses at
+/// most one pass.
+///
 /// Failures are logged at most once a second per side, counting the ones skipped.
 pub(crate) struct Pump<R, T> {
     link_rx: R,
@@ -69,6 +77,8 @@ pub(crate) struct Pump<R, T> {
     buf: [u8; MAX_FRAME_LEN],
     link_errors: ErrorReport,
     gcs_errors: ErrorReport,
+    log: Option<FlightLog>,
+    log_errors: ErrorReport,
 }
 
 impl<R, T> Pump<R, T>
@@ -88,6 +98,16 @@ where
             buf: [0; MAX_FRAME_LEN],
             link_errors: ErrorReport::default(),
             gcs_errors: ErrorReport::default(),
+            log: None,
+            log_errors: ErrorReport::default(),
+        }
+    }
+
+    /// The same pump, also appending each link message it receives to `log`.
+    pub(crate) fn with_log(self, log: FlightLog) -> Self {
+        Self {
+            log: Some(log),
+            ..self
         }
     }
 
@@ -98,6 +118,14 @@ where
         self.read_gcs(now, &mut activity);
         self.bridge.poll(now, &mut self.out);
         self.flush(now, &mut activity);
+        if activity.downlinks > 0
+            && let Some(log) = &mut self.log
+            && let Err(e) = log.flush()
+        {
+            activity.failures += 1;
+            self.log_errors
+                .report(now, format_args!("flight log flush failed: {e}"));
+        }
         activity
     }
 
@@ -106,6 +134,13 @@ where
             match self.link_rx.recv_message::<Downlink>(&mut self.buf) {
                 Ok(Some(msg)) => {
                     activity.downlinks += 1;
+                    if let Some(log) = &mut self.log
+                        && let Err(e) = log.write(&msg)
+                    {
+                        activity.failures += 1;
+                        self.log_errors
+                            .report(now, format_args!("flight log write failed: {e}"));
+                    }
                     self.bridge.on_downlink(&msg, now, &mut self.out);
                 }
                 Ok(None) => break,

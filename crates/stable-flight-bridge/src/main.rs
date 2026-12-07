@@ -10,7 +10,10 @@
 //! cargo run -p stable-flight-bridge -- --http-bind 0.0.0.0:14580 --http-url http://192.168.1.30:14580
 //! ```
 
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::Parser;
@@ -18,6 +21,7 @@ use env_logger::Builder;
 use log::info;
 use mavlink::common::MavMessage;
 use mavlink::{MavConnection, MavlinkVersion};
+use stable_flight_link::flight_log::{LogHeader, LogWriter};
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_mavlink::{DEFAULT_ORIGIN, FlatEarth};
 
@@ -92,6 +96,10 @@ struct Args {
     /// Serve no param metadata: QGC lists the params without descriptions, units, or ranges.
     #[arg(long, conflicts_with_all = ["http_url"])]
     no_metadata: bool,
+    /// Save everything the flight controller sends to this flight log
+    /// (`stable_flight_link::flight_log`; `log_to_csv` reads it).
+    #[arg(long)]
+    log: Option<PathBuf>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -131,7 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(serve_metadata(&args.http_bind, &url)?)
     };
 
-    let mut pump = Pump::new(
+    let pump = Pump::new(
         link_rx,
         link_tx,
         Box::new(gcs),
@@ -144,6 +152,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..BridgeConfig::default()
         }),
     );
+    let mut pump = match &args.log {
+        Some(path) => {
+            let file = File::create(path)
+                .map_err(|e| format!("failed to create log {}: {e}", path.display()))?;
+            let header =
+                LogHeader::now(concat!("stable-flight-bridge ", env!("CARGO_PKG_VERSION")));
+            info!(
+                "logging the flight controller's messages to {}",
+                path.display()
+            );
+            let out: Box<dyn Write> = Box::new(BufWriter::new(file));
+            pump.with_log(LogWriter::new(out, &header)?)
+        }
+        None => pump,
+    };
     let mut backoff = IdleBackoff::default();
     loop {
         let activity = pump.step(Instant::now());

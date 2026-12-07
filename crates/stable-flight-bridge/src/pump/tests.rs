@@ -260,3 +260,44 @@ fn forwards_the_ground_stations_joystick_as_commands() {
     check!(sticks.roll == 0.5);
     check!((sticks.climb - 0.2).abs() < 1e-6);
 }
+
+/// A `Write` the test keeps a handle to, to read what the pump logged.
+#[derive(Clone, Default)]
+struct SharedBuf(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+impl io::Write for SharedBuf {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// With a flight log, each link message the pump receives is appended in order, after the
+/// header, decoded or not by the bridge.
+#[test]
+fn logs_every_link_message_it_receives() {
+    use stable_flight_link::flight_log::{self, LogEntry, LogHeader};
+
+    let loopback = Loopback::new();
+    let (pump, mut fc) = pump(&loopback, MockConnection::default());
+    let buf = SharedBuf::default();
+    let header = LogHeader::new("test", 0);
+    let out: Box<dyn io::Write> = Box::new(buf.clone());
+    let mut pump = pump.with_log(LogWriter::new(out, &header).expect("header written"));
+
+    let messages = [heartbeat(false), Downlink::Param(param("A", 1.0, 0, 1))];
+    for message in &messages {
+        send(&mut fc, message);
+    }
+    pump.step(Instant::now());
+
+    let mut bytes = buf.0.borrow().clone();
+    let entries: Vec<_> = flight_log::frames(&mut bytes).collect();
+    let mut expected = vec![Ok(LogEntry::Header(header))];
+    expected.extend(messages.into_iter().map(|m| Ok(LogEntry::Downlink(m))));
+    check!(entries == expected);
+}
