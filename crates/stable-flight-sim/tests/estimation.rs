@@ -774,7 +774,7 @@ fn a_hover_that_loses_its_height_descends_and_disarms_on_the_ground() {
     const ON_GROUND_M: f32 = 0.03;
     /// Fastest touchdown, in m/s: the descend's sink rate, `DEFAULT_DESCEND_SPEED_MPS`. Its
     /// climb rate, integrated from the accelerometer alone, drifts toward reading a faster sink
-    /// than the vehicle flies on this airframe, so it touches down slower: measured 0.44–0.86
+    /// than the vehicle flies on this airframe, so it touches down slower: measured 0.44–0.84
     /// m/s from 6, 11, and 26 m (#736).
     const TOUCHDOWN_MPS: f32 = DEFAULT_DESCEND_SPEED_MPS;
     /// Latest disarm after touchdown, in s: held still for `DEFAULT_TOUCHDOWN_HOLD_S` (1 s,

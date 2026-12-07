@@ -1,14 +1,17 @@
 //! Transitions on `airframes::quadplane()`: forward from a hover to plane flight, back to a
 //! hover, and the ways a forward transition ends early, against PX4's VTOL transition limits
 //! (PX4 `c4e4ef98e9`, `src/modules/vtol_att_control/vtol_att_control_params.yaml`); and on
-//! `airframes::alia250()`, descents out of a transition and fallbacks.
+//! `airframes::alia250()`, descents out of a transition and fallbacks; and a cruise that loses
+//! its height.
 
 mod common;
 
 use assert2::check;
 use stable_flight::commanders::{
-    FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
+    EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
+    LinkedCommander,
 };
+use stable_flight::estimation::EstimatorHealth;
 use stable_flight::guidance::copter::DEFAULT_ALTITUDE_LEASH_M;
 use stable_flight::{
     Command, Commander, FlightMode, FlightRegime, ModeRefusal, TelemetryPublisher, TelemetryRecord,
@@ -433,4 +436,58 @@ fn updraft_in_a_transition_moves_the_hover_thrust_smoothly() {
     check!(hover.above_hold_m > DEFAULT_ALTITUDE_LEASH_M, "{hover:?}");
     // Measured 0.003 (0.544 with the step, in 1 m/s).
     check!(hover.largest_step < 0.05, "{hover:?}");
+}
+
+/// A quadplane cruising on its wings that loses its height estimate descends (the estimator
+/// failsafe's reaction) and disarms on the ground, not in the back transition: there the wings
+/// hold it up through a thrust cut, which reads as no fall, and only its ground speed shows it
+/// is still flying. Measured: the descend starts 1 s after the loss and disarms on the ground
+/// 26–41 s later, never in the air (#736).
+#[test]
+fn a_cruise_that_loses_its_height_descends_and_disarms_on_the_ground() {
+    /// Height under which the vehicle is on the ground, in m (as in the copter's descend test).
+    const ON_GROUND_M: f32 = 0.03;
+    /// How long after the loss, in s, the vehicle must be disarmed: 26–41 s measured, from 30 m
+    /// at the descend's 1 m/s sink, with the 30 s back transition before it.
+    const DISARMED_WITHIN_S: f32 = 60.0;
+    let trusted = EstimatorHealth {
+        tilt: true,
+        heading: true,
+        vertical: true,
+        horizontal: true,
+    };
+    // In plane flight, early and late in the cruise.
+    for lost_at_s in [45.0_f32, 60.0] {
+        let airframe = airframes::quadplane();
+        let plant = QuadPlanePlant::clean(airframe);
+        let failsafe =
+            EstimatorFailsafe::new(forward(&airframe), EstimatorFailsafeConfig::default())
+                .expect("valid estimator failsafe config");
+        let mut flight_loop = quadplane_loop(&plant, failsafe);
+        flight_loop.commander_mut().set_health(trusted);
+        let mut descended = false;
+        let mut disarmed_at = None;
+        for tick in 1..=common::ticks(lost_at_s + DISARMED_WITHIN_S) {
+            flight_loop.step(TICK);
+            let t = common::seconds(tick);
+            if t >= lost_at_s {
+                flight_loop.commander_mut().set_health(EstimatorHealth {
+                    vertical: false,
+                    ..trusted
+                });
+            }
+            descended |= flight_loop.commander().is_descending();
+            if disarmed_at.is_none() && !flight_loop.armed() {
+                disarmed_at = Some((t, flight_loop.state().position_m.z));
+            }
+        }
+        check!(descended, "lost at {lost_at_s} s");
+        let Some((t, height_m)) = disarmed_at else {
+            panic!("lost at {lost_at_s} s: never disarmed");
+        };
+        check!(
+            height_m < ON_GROUND_M,
+            "lost at {lost_at_s} s: disarmed at {t} s, {height_m} m up"
+        );
+    }
 }

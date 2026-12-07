@@ -173,6 +173,16 @@ pub const DEFAULT_STILL_ACCEL_MPS2: f32 = 0.75;
 /// sim quad disarmed on the ground alike, never in the air (#736).
 pub const DEFAULT_CUT_S: f32 = 0.2;
 
+/// Default [`DescendTouchdownConfig::max_ground_speed_mps`]: PX4's multicopter land detector
+/// reads no ground contact past 1.5 m/s of horizontal velocity
+/// (`MulticopterLandDetector::_get_ground_contact_state`, `LNDMC_XY_VEL_MAX`).
+pub const DEFAULT_MAX_GROUND_SPEED_MPS: f32 = 1.5;
+
+/// Default [`DescendTouchdownConfig::max_airspeed_mps`]: PX4's fixed-wing land detector reads
+/// no landing past 6 m/s of airspeed (`FixedwingLandDetector::_get_landed_state`,
+/// `LNDFW_AIRSPD_MAX`).
+pub const DEFAULT_MAX_AIRSPEED_MPS: f32 = 6.0;
+
 /// Default [`DescendTouchdownConfig::fall_accel_mps2`]: half the descend's default
 /// [`max_accel_mps2`](crate::guidance::copter::DEFAULT_DESCEND_MAX_ACCEL_MPS2), past the
 /// [`DEFAULT_STILL_ACCEL_MPS2`] a still vehicle reads. Across 288 sim descents from 6–26 m, with
@@ -191,6 +201,16 @@ pub struct DescendTouchdownConfig {
     /// ground isn't resting on it. Must be positive and finite. Defaults to
     /// [`DEFAULT_MAX_ROTATION_RADPS`].
     pub max_rotation_radps: f32,
+    /// Horizontal ground speed above this, in m/s, isn't still: a vehicle on wings or carried
+    /// by its speed through a back transition holds its height through a cut. An unknown
+    /// (non-finite) ground speed doesn't count, as PX4's doesn't without a valid velocity. Must
+    /// be positive and finite. Defaults to [`DEFAULT_MAX_GROUND_SPEED_MPS`].
+    pub max_ground_speed_mps: f32,
+    /// Airspeed above this, in m/s, isn't still, for the same reason; without air data
+    /// ([`VehicleState::valid_airspeed_mps`] `None`) it doesn't count. A vehicle on the ground in
+    /// a wind past it reads as moving and isn't disarmed. Must be positive and finite. Defaults
+    /// to [`DEFAULT_MAX_AIRSPEED_MPS`].
+    pub max_airspeed_mps: f32,
     /// How long, in s, the vehicle must stay still before the thrust is cut. Longer: fewer
     /// cuts in a steady descent, but a later disarm on the ground. Must be positive and finite.
     /// Defaults to [`DEFAULT_TOUCHDOWN_HOLD_S`].
@@ -211,6 +231,8 @@ impl Default for DescendTouchdownConfig {
         Self {
             still_accel_mps2: DEFAULT_STILL_ACCEL_MPS2,
             max_rotation_radps: DEFAULT_MAX_ROTATION_RADPS,
+            max_ground_speed_mps: DEFAULT_MAX_GROUND_SPEED_MPS,
+            max_airspeed_mps: DEFAULT_MAX_AIRSPEED_MPS,
             still_s: DEFAULT_TOUCHDOWN_HOLD_S,
             cut_s: DEFAULT_CUT_S,
             fall_accel_mps2: DEFAULT_FALL_ACCEL_MPS2,
@@ -240,6 +262,8 @@ impl DescendTouchdownConfig {
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_positive("still_accel_mps2", self.still_accel_mps2)?;
         check_positive("max_rotation_radps", self.max_rotation_radps)?;
+        check_positive("max_ground_speed_mps", self.max_ground_speed_mps)?;
+        check_positive("max_airspeed_mps", self.max_airspeed_mps)?;
         check_positive("still_s", self.still_s)?;
         check_positive("cut_s", self.cut_s)?;
         check_positive("fall_accel_mps2", self.fall_accel_mps2)?;
@@ -258,11 +282,13 @@ impl DescendTouchdownConfig {
 /// vehicle up as the ground does, so both read no vertical acceleration. What tells them apart
 /// is cutting the thrust: in the air the vehicle accelerates down at once, on the ground it
 /// doesn't move. So once the vehicle has held still (no vertical acceleration, no roll or pitch
-/// rate) for [`still_s`](DescendTouchdownConfig::still_s), the detector asks for a thrust cut
+/// rate, no ground speed or airspeed it knows of) for [`still_s`](DescendTouchdownConfig::still_s), the detector asks for a thrust cut
 /// ([`DescendCommand::cut_thrust`](crate::DescendCommand::cut_thrust)) for
 /// [`cut_s`](DescendTouchdownConfig::cut_s). A downward acceleration past
 /// [`fall_accel_mps2`](DescendTouchdownConfig::fall_accel_mps2) during it ends the cut, and the
-/// detector waits for the vehicle to hold still again; none means touchdown. In a steady
+/// detector waits for the vehicle to hold still again; none means touchdown. Speed ends a cut
+/// too: a vehicle on its wings, or carried through a back transition, doesn't fall when the
+/// thrust is cut. In a steady
 /// descent the thrust is cut about every `still_s + cut_s`. A non-finite acceleration or rate
 /// isn't still, and ends a cut as a fall does. Touchdown latches until [`reset`](Self::reset).
 ///
@@ -324,10 +350,11 @@ impl DescendTouchdown {
             return self.step();
         }
         let climb_accel_mps2 = state.acceleration_mps2.z;
+        let moving = self.moving(state);
         match self.cut_s {
             Some(cut_s) => {
                 // `>=` is false for NaN: an unknown acceleration ends the cut.
-                if climb_accel_mps2 >= -self.config.fall_accel_mps2 {
+                if climb_accel_mps2 >= -self.config.fall_accel_mps2 && !moving {
                     let cut_s = cut_s + dt;
                     self.touched_down = cut_s >= self.config.cut_s;
                     self.cut_s = Some(cut_s);
@@ -340,7 +367,8 @@ impl DescendTouchdown {
                 let rotation_radps = state.angular_velocity_radps.xy().norm();
                 // `<` is false for NaN: an unknown reading isn't still.
                 let still = climb_accel_mps2.abs() < self.config.still_accel_mps2
-                    && rotation_radps < self.config.max_rotation_radps;
+                    && rotation_radps < self.config.max_rotation_radps
+                    && !moving;
                 self.still_s = if still { self.still_s + dt } else { 0.0 };
                 if self.still_s >= self.config.still_s {
                     self.cut_s = Some(0.0);
@@ -361,6 +389,15 @@ impl DescendTouchdown {
             config: self.config,
             ..Self::default()
         };
+    }
+
+    /// Whether a known ground speed or airspeed shows the vehicle moving; an unknown one
+    /// doesn't (`>` is false for NaN).
+    fn moving(&self, state: &VehicleState) -> bool {
+        let ground_speed_mps = state.velocity_mps.xy().norm();
+        let airspeed_mps = state.valid_airspeed_mps().unwrap_or(0.0);
+        ground_speed_mps > self.config.max_ground_speed_mps
+            || airspeed_mps > self.config.max_airspeed_mps
     }
 
     fn step(&self) -> DescendStep {
