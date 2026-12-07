@@ -92,8 +92,8 @@ impl EstimatorFailsafeConfig {
 /// - **The land** runs until it touches down, whatever the health does meanwhile, as ArduPilot's
 ///   does, unless the pilot takes over: an input that needs no position (attitude, an altitude
 ///   hold, a waypoint or a land at no position) ends it, as ArduPilot's `Copter::set_mode` still
-///   enters a mode that needs no position after its EKF failsafe. Only the pilot's input does: while the
-///   inner commander reports its fallback flying ([`FailsafeState::Fallback`] or
+///   enters a mode that needs no position after its EKF failsafe. Only the pilot's input does:
+///   while the inner commander reports its fallback flying ([`FailsafeState::Fallback`] or
 ///   [`AwaitingSticks`](FailsafeState::AwaitingSticks)), a hold without a position lands on. A
 ///   disarm from the inner commander is honored at any time. On touchdown the vehicle disarms,
 ///   and stays disarmed until the inner commander's arm request drops and comes back.
