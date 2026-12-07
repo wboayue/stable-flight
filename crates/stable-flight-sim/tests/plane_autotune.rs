@@ -73,6 +73,8 @@ enum Subject {
     /// doesn't see, as RealFlight's Titan Cobra does (#635).
     CobraRollingIn(f32),
     Alia,
+    /// The Alia 250 with this plane roll rate I.
+    AliaWithRollI(f32),
 }
 
 /// [`Subject::CobraRollingIn`]'s holding past: the design's first 30° roll pair ends 1.09 past
@@ -98,7 +100,7 @@ impl Subject {
             Subject::Plane => airframes::plane().stabilizer,
             Subject::Explora | Subject::ExploraTrimmedAt(_) => self.explora().stabilizer.plane,
             Subject::Cobra | Subject::CobraRollingIn(_) => airframes::quadplane().stabilizer.plane,
-            Subject::Alia => airframes::alia250().stabilizer.plane,
+            Subject::Alia | Subject::AliaWithRollI(_) => self.alia().stabilizer.plane,
         }
     }
 
@@ -116,7 +118,7 @@ impl Subject {
                 airframes::quadplane().guidance.plane.cruise_thrust,
                 FlightRegime::Copter,
             ),
-            Subject::Alia => (
+            Subject::Alia | Subject::AliaWithRollI(_) => (
                 airframes::alia250().guidance.plane.cruise_thrust,
                 FlightRegime::Copter,
             ),
@@ -125,6 +127,15 @@ impl Subject {
             recover_to,
             ..PlaneTuneHoldConfig::new(thrust, self.plane_config().trim_airspeed_mps)
         }
+    }
+
+    /// The Alia 250 as this subject flies it: at its roll rate I if it has one.
+    fn alia(self) -> airframes::QuadPlaneAirframe {
+        let mut airframe = airframes::alia250();
+        if let Subject::AliaWithRollI(i) = self {
+            airframe.stabilizer.plane.rate.roll.i = i;
+        }
+        airframe
     }
 
     /// The eXplora as this subject flies it: trimmed at its airspeed if it has one.
@@ -192,7 +203,7 @@ fn tune_from(
                 (after_s, start),
             )
         }
-        Subject::Cobra | Subject::CobraRollingIn(_) | Subject::Alia => {
+        Subject::Cobra | Subject::CobraRollingIn(_) | Subject::Alia | Subject::AliaWithRollI(_) => {
             let airframe = in_flight_quadplane(subject);
             let plant = QuadPlanePlant::clean(airframe);
             let lead: Box<dyn Commander> = Box::new(north_line(
@@ -349,7 +360,7 @@ fn step_test_plan(subject: Subject) -> [StagePlan<PlaneSide>; 4] {
         let PlaneMethod::StepTest(step_test) = &mut plan.method else {
             unreachable!("a step test's plan");
         };
-        if let (Subject::Alia, PlaneLoop::Pitch) = (subject, target) {
+        if let (Subject::Alia | Subject::AliaWithRollI(_), PlaneLoop::Pitch) = (subject, target) {
             step_test.step.amplitude = ALIA_PITCH_STEP_RAD;
         }
         plan
@@ -459,10 +470,10 @@ fn design_plan(subject: Subject, config: &PlaneStabilizerConfig) -> [StagePlan<P
             unreachable!("a design's plan");
         };
         match (subject, target) {
-            (Subject::Alia, PlaneLoop::Roll) => {
+            (Subject::Alia | Subject::AliaWithRollI(_), PlaneLoop::Roll) => {
                 design.design.max_overshoot = ALIA_MAX_ROLL_OVERSHOOT;
             }
-            (Subject::Alia, PlaneLoop::Pitch) => {
+            (Subject::Alia | Subject::AliaWithRollI(_), PlaneLoop::Pitch) => {
                 design.verify.amplitude = ALIA_PITCH_STEP_RAD;
                 design.design.amplitude_rad = ALIA_PITCH_STEP_RAD;
             }
@@ -492,7 +503,7 @@ fn spec_misses(subject: Subject, config: PlaneStabilizerConfig) -> Vec<String> {
         ..ROLL_STEP
     };
     let (pitch, max_overshoot) = match subject {
-        Subject::Alia => (
+        Subject::Alia | Subject::AliaWithRollI(_) => (
             StepConfig {
                 amplitude: ALIA_PITCH_STEP_RAD,
                 ..PITCH_STEP
@@ -513,7 +524,7 @@ fn spec_misses(subject: Subject, config: PlaneStabilizerConfig) -> Vec<String> {
             airframe.stabilizer.plane = config;
             misses_on(&TailsitterPlant::clean(airframe), steps, max_overshoot)
         }
-        Subject::Cobra | Subject::CobraRollingIn(_) | Subject::Alia => {
+        Subject::Cobra | Subject::CobraRollingIn(_) | Subject::Alia | Subject::AliaWithRollI(_) => {
             let mut airframe = in_flight_quadplane(subject);
             airframe.stabilizer.plane = config;
             misses_on(&QuadPlanePlant::clean(airframe), steps, max_overshoot)
@@ -525,7 +536,7 @@ fn spec_misses(subject: Subject, config: PlaneStabilizerConfig) -> Vec<String> {
 /// there, so the transition's floors are off; the envelope guards height instead.
 fn in_flight_quadplane(subject: Subject) -> airframes::QuadPlaneAirframe {
     let mut airframe = match subject {
-        Subject::Alia => airframes::alia250(),
+        Subject::Alia | Subject::AliaWithRollI(_) => subject.alia(),
         _ => airframes::quadplane(),
     };
     if let Subject::CobraRollingIn(scale) = subject {
@@ -651,6 +662,20 @@ fn the_alia_250s_pitch_design_converges_whatever_its_roll_design() {
         );
         let misses = spec_misses(subject, run.config.0);
         check!(misses.is_empty(), "roll clip {clip_s} s: {misses:?}");
+    }
+}
+
+/// The Alia 250's roll rate I the step spec allows (`alia250_meets_the_plane_step_spec` needs
+/// 1.0 or more at its τ 0.7 s): its ends and middle. Above 1.0 the ×3 pitch design's first
+/// pair ends 0.982 and 0.917, close together but short, with a clip (#698).
+const ALIA_ROLL_RATE_IS: [f32; 3] = [1.0, 2.0, 3.0];
+
+/// The Alia's design tunes it to the spec from each start whatever its roll rate I, which
+/// changes only the flight state its pitch stage starts from.
+#[test]
+fn the_design_tunes_the_alia_250_whatever_its_roll_rate_i() {
+    for roll_i in ALIA_ROLL_RATE_IS {
+        design_converges(Subject::AliaWithRollI(roll_i));
     }
 }
 

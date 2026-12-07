@@ -317,6 +317,120 @@ fn a_missed_pair_nudges_the_candidate() {
     }
 }
 
+/// A step at `final_value` of its target that otherwise meets every target at `tau_s`.
+fn ending_at(final_value: f32, tau_s: f32) -> StepMetrics {
+    StepMetrics {
+        final_value,
+        ..good_step(tau_s)
+    }
+}
+
+/// A pair whose steps end close together but either short of the target by more than
+/// `ENDS_SHORT_SHARE` of the settle band raises I by half, ahead of a clip's time constant
+/// and a slow rise's P: the sim Alia 250's ×3 pitch pairs ended 0.982 and 0.917 with a clip,
+/// then 0.895–0.943 both ways while P and the time constant rose (#698). A pair short by less
+/// is judged as before.
+#[test]
+fn a_pair_that_ends_short_raises_i() {
+    let raised_i: Nudge = |gains| PlaneAxisGains {
+        rate: RateGains {
+            i: (gains.rate.i * SAG_I_FACTOR).max(MIN_SAG_I),
+            ..gains.rate
+        },
+        ..gains
+    };
+    let raised_p: Nudge = |gains| PlaneAxisGains {
+        rate: RateGains {
+            p: gains.rate.p * SLOW_P_FACTOR,
+            ..gains.rate
+        },
+        ..gains
+    };
+    let slower: Nudge = |gains| PlaneAxisGains {
+        time_constant_s: gains.time_constant_s * OVERSHOOT_TAU_FACTOR,
+        ..gains
+    };
+    // (row, the first step, the second, the candidate change). The settle band is 0.1, so a
+    // step is short below 0.925 and a pair apart past 0.075.
+    let rows: [(&str, SecondStep, SecondStep, Nudge); 6] = [
+        (
+            "both short, one clips",
+            |tau_s| StepMetrics {
+                saturated_s: 0.08,
+                ..ending_at(0.91, tau_s)
+            },
+            |tau_s| ending_at(0.90, tau_s),
+            raised_i,
+        ),
+        (
+            "both short, rising slowly",
+            |tau_s| StepMetrics {
+                rise_time_s: Some(3.0 * tau_s),
+                ..ending_at(0.91, tau_s)
+            },
+            |tau_s| StepMetrics {
+                rise_time_s: Some(3.0 * tau_s),
+                ..ending_at(0.90, tau_s)
+            },
+            raised_i,
+        ),
+        (
+            "the second short, the first clipping",
+            |tau_s| StepMetrics {
+                saturated_s: 0.08,
+                ..ending_at(0.96, tau_s)
+            },
+            |tau_s| ending_at(0.90, tau_s),
+            raised_i,
+        ),
+        (
+            "the first short, the second rising slowly",
+            |tau_s| ending_at(0.90, tau_s),
+            |tau_s| StepMetrics {
+                rise_time_s: Some(3.0 * tau_s),
+                ..ending_at(0.96, tau_s)
+            },
+            raised_i,
+        ),
+        (
+            "both close, one clips",
+            |tau_s| StepMetrics {
+                saturated_s: 0.08,
+                ..ending_at(0.95, tau_s)
+            },
+            |tau_s| ending_at(0.94, tau_s),
+            slower,
+        ),
+        (
+            "both close, rising slowly",
+            |tau_s| StepMetrics {
+                rise_time_s: Some(3.0 * tau_s),
+                ..ending_at(0.95, tau_s)
+            },
+            |tau_s| StepMetrics {
+                rise_time_s: Some(3.0 * tau_s),
+                ..ending_at(0.94, tau_s)
+            },
+            raised_p,
+        ),
+    ];
+    for (row, first, second, nudged) in rows {
+        let mut design = PlaneDesign::new(plan());
+        let candidate = designed(&mut design);
+        let tau_s = candidate.time_constant_s;
+        design.next(Decide::Held { settled: true });
+        design.next(stepped(first(tau_s)));
+        design.next(Decide::Held { settled: true });
+        let next = design.next(stepped(second(tau_s)));
+        check!(
+            next == Action::Hold {
+                gains: nudged(candidate)
+            },
+            "{row}"
+        );
+    }
+}
+
 /// A candidate that won't settle on its hold, runs away, or leaves the envelope flies its
 /// next pair slower.
 #[test]

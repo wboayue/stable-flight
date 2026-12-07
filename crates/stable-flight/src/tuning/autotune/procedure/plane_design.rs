@@ -59,6 +59,17 @@ const END_PAST_SHARE: f32 = 0.5;
 /// band (#688).
 const ENDS_APART_SHARE: f32 = 0.75;
 
+/// How far short of its target, as a share of the verify step's settle band, a step may end
+/// before the pair raises I by [`SAG_I_FACTOR`], as steps that end apart do: a step held short
+/// inside the band settles, so it isn't a sag, but it rises to 90% slowly or its partner clips,
+/// and a higher P or a slower time constant leaves the shortfall. Lower raises I on smaller
+/// shortfalls. From three times its gains the sim Alia 250's first 5° pitch pair ends 0.982
+/// and 0.917 (0.065 apart, under [`ENDS_APART_SHARE`]) with a clip; raising P and the time
+/// constant, its pairs ended 0.895–0.943 both ways through all eight. At 0.25–0.9 of the band
+/// it converges whatever the Alia's roll rate I from 1.0 to 3.0, and the other subjects'
+/// pairs are judged as before (#698).
+const ENDS_SHORT_SHARE: f32 = 0.75;
+
 /// What a pair that overshoots or clips multiplies the time constant by: a slower attitude loop
 /// asks for less rate, so less overshoot and less deflection (#533).
 const OVERSHOOT_TAU_FACTOR: f32 = 1.15;
@@ -70,7 +81,7 @@ const SLOW_P_FACTOR: f32 = 1.66;
 /// A [`PlaneDesignPlan`] as a pure state machine: a wing fit of the stage's axis, gains
 /// designed on it over several updates, then attitude pairs flown on the candidate until one
 /// meets the targets, each miss nudging the candidate (a sag, a hold past the target, or steps
-/// that end apart raise I, a slow rise P, an overshoot or clip the time constant, both I and
+/// that end apart or short raise I, a slow rise P, an overshoot or clip the time constant, both I and
 /// the time constant an overshoot that swings back but ends past the target).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::tuning::autotune) struct PlaneDesign {
@@ -269,9 +280,9 @@ impl PlaneDesign {
     /// much more I for a step that holds past its target (overshoots and gives little of it
     /// back), more I for a sag (a step that doesn't settle), much more I and a slower time
     /// constant for an overshoot that swings back but still ends past the target, more I for
-    /// steps that end apart (a steady moment the fit didn't see), more P for a step that
-    /// settles but rises too slowly (the rate loop lags its target), else (an overshoot that
-    /// swings back to it, or a clip) a slower time constant.
+    /// steps that end apart or short of the target (a steady moment the fit didn't see), more
+    /// P for a step that settles but rises too slowly (the rate loop lags its target), else (an
+    /// overshoot that swings back to it, or a clip) a slower time constant.
     /// A slower time constant doesn't speed a slow rise: the airplane's roll rose in 2.0, 2.5,
     /// 3.0, and 3.5 time constants at 0.56, 0.64, 0.74, and 0.85 s (#534).
     fn judge(
@@ -300,7 +311,8 @@ impl PlaneDesign {
         let sags = steps.iter().any(|m| m.settling_time_s.is_none());
         let holds = steps.iter().any(|m| holds_past(m, design));
         let ends_past = steps.iter().any(|m| swings_and_ends_past(m, design));
-        let apart = ends_apart(&steps, self.plan.verify.settle_band);
+        let settle_band = self.plan.verify.settle_band;
+        let held_off = ends_apart(&steps, settle_band) || ends_short(&steps, settle_band);
         let max_rise_s = design.rise_per_time_constant * tau_s;
         let slow = steps
             .iter()
@@ -316,7 +328,7 @@ impl PlaneDesign {
         } else if ends_past {
             next.rate.i = (candidate.rate.i * HOLD_PAST_I_FACTOR).max(MIN_SAG_I);
             next = slower(next, &self.plan);
-        } else if apart {
+        } else if held_off {
             next.rate.i = (candidate.rate.i * SAG_I_FACTOR).max(MIN_SAG_I);
         } else if slow && !wide {
             next.rate.p = candidate.rate.p * SLOW_P_FACTOR;
@@ -348,6 +360,15 @@ fn swings_and_ends_past(metrics: &StepMetrics, design: &WingDesignConfig) -> boo
 fn ends_apart(steps: &[StepMetrics; 2], settle_band: f32) -> bool {
     let [first, second] = steps;
     (first.final_value - second.final_value).abs() > ENDS_APART_SHARE * settle_band
+}
+
+/// Whether either of a pair's steps ends short of its target by more than
+/// [`ENDS_SHORT_SHARE`] of `settle_band`, as a share of its own step: a steady moment holds
+/// it off, in one direction or both.
+fn ends_short(steps: &[StepMetrics; 2], settle_band: f32) -> bool {
+    steps
+        .iter()
+        .any(|m| 1.0 - m.final_value > ENDS_SHORT_SHARE * settle_band)
 }
 
 /// `candidate` with its time constant raised by [`OVERSHOOT_TAU_FACTOR`], up to the plan's
