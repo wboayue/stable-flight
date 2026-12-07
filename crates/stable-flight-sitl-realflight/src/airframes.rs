@@ -54,8 +54,9 @@ pub struct Airframe<G, S, M> {
 /// in RealFlight.
 ///
 /// The stabilizer gains are hand-tuned in attitude mode on the squared thrust curve. They carry
-/// over to core's square-root curve, which linearizes this model's quadratic props (#360),
-/// since the hover motor command (0.606), and with it the moment authority, is unchanged.
+/// over to core's square-root curve, which linearizes this model's quadratic props
+/// (`docs/findings/quadcopterx-thrust.md`), since the hover motor command (0.606), and with it
+/// the moment authority, is unchanged.
 /// Guidance uses the core defaults (lateral gains and the tilt cap are flight-checked on this
 /// model) with this model's measured hover thrust and 4× core's altitude gains. The QuadCopterX
 /// examples fly this set. The model is four motors on channels 0–3; its other channels drive

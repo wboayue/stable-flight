@@ -1,6 +1,6 @@
 # The QuadCopterX's thrust goes as motor command^1.85
 
-**Measured:** 2026-12-07, RealFlight, QuadCopterX, Evergreen, calm, six open-loop
+**Measured:** 2026-12-07, RealFlight, QuadCopterX, Evergreen, six open-loop
 `channel-sweep-realflight --script` runs. **Data:** #360.
 
 Each run spun all four motors to 0.5 on the ground for 1 s, then stepped them together to a
@@ -21,5 +21,6 @@ closed-loop ones: mean motor 0.606 (`airframes::quadcopter_x`) and 0.584 over #7
 The eXplora differs: its takeoff reads about linear ([explora-thrust.md](explora-thrust.md)).
 
 **So:** the QuadCopterX's props are quadratic, and the `thrust_curve_exponent` that linearizes
-them is 0.5 (core's default). The same liftoff-window method measures another airframe's curve
-(#759).
+them is 0.5
+([`DEFAULT_THRUST_CURVE_EXPONENT`](../../crates/stable-flight/src/stabilizers/copter.rs)). The
+same liftoff-window method measures another airframe's curve (#759).
