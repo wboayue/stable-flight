@@ -25,7 +25,10 @@ use stable_flight::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander
 use stable_flight::guidance::vtol::QuadPlaneGuidance;
 use stable_flight::stabilizers::vtol::QuadPlaneStabilizer;
 use stable_flight::{Commander, FailsafeState, FlightLoop};
+use std::time::Duration;
+
 use stable_flight_link::fc::{FcLink, FcLinkConfig};
+use stable_flight_link::publisher::LinkPublisherConfig;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_xplane::xplane_bridge::{DatarefSource, XPlaneUdpBridge};
@@ -43,6 +46,10 @@ struct Args {
     /// The companion's link address.
     #[arg(long, default_value = DEFAULT_BRIDGE_ADDR)]
     link_peer: String,
+    /// Send a full telemetry record (`Downlink::Record`) every this many ms, for a companion's
+    /// flight log (`link_pilot --log`); none without it.
+    #[arg(long)]
+    record_interval_ms: Option<u64>,
 }
 
 fn main() {
@@ -68,9 +75,15 @@ fn main() {
     let (link_rx, link_tx) = UdpLink::bind(&args.link_bind, &args.link_peer)
         .expect("failed to open link socket")
         .into_halves();
+    let link_config = FcLinkConfig {
+        publisher: LinkPublisherConfig {
+            record_interval: args.record_interval_ms.map(Duration::from_millis),
+            ..LinkPublisherConfig::default()
+        },
+        ..FcLinkConfig::default()
+    };
     let mut fc_link = FcLink::<32, 16>::new();
-    let (mut poller, link, link_commander) =
-        fc_link.wire_linked(link_rx, link_tx, FcLinkConfig::default());
+    let (mut poller, link, link_commander) = fc_link.wire_linked(link_rx, link_tx, link_config);
 
     // Hold position after 1 s without a message; hand back after 1 s of messages.
     let commander = FailsafeCommander::new(

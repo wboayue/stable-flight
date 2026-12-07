@@ -20,6 +20,11 @@
 //! the flight controller's failsafe holds position. Started again, it takes the vehicle's
 //! position at that moment as home and flies the script from there.
 //!
+//! `--log <path>` saves everything the flight controller sends as a flight log
+//! (`stable_flight_link::flight_log`), which `log_to_csv` turns into a CSV. The records in it
+//! come at the flight controller's record interval (`--record-interval-ms` on the companion
+//! examples).
+//!
 //! It binds the bridge's link address, so run it instead of the bridge.
 //!
 //! ```text
@@ -27,14 +32,19 @@
 //! cargo run --bin link_pilot
 //! cargo run --bin link_pilot -- --altitude 8 --distance 20
 //! cargo run --bin link_pilot -- --autotune
+//! cargo run --bin link_pilot -- --log flight.log
 //! ```
 
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Parser;
 use stable_flight::{Command, ControlInput, LandCommand, Vec2, Vec3, WaypointCommand};
 use stable_flight_link::autotune::{AutotuneProgress, AutotuneRequest};
+use stable_flight_link::flight_log::{LogHeader, LogWriter};
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_link::{Control, Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 
@@ -64,6 +74,10 @@ struct Args {
     /// After the hover, autotune there instead of flying north, then land.
     #[arg(long)]
     autotune: bool,
+    /// Save everything the flight controller sends to this flight log
+    /// (`stable_flight_link::flight_log`; `log_to_csv` reads it).
+    #[arg(long)]
+    log: Option<PathBuf>,
 }
 
 /// Where an `--autotune` flight stands.
@@ -142,6 +156,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.link_peer, args.link_bind
     );
 
+    let mut log = args
+        .log
+        .as_ref()
+        .map(|path| -> Result<_, Box<dyn std::error::Error>> {
+            let file = File::create(path)
+                .map_err(|e| format!("failed to create log {}: {e}", path.display()))?;
+            let header = LogHeader::now(&format!("link_pilot {}", stable_flight_sitl::BUILD));
+            println!("logging to {}", path.display());
+            Ok(LogWriter::new(BufWriter::new(file), &header)?)
+        })
+        .transpose()?;
+
     let mut buf = [0u8; MAX_FRAME_LEN];
     let mut home: Option<(Vec3, Instant)> = None;
     let mut last_report = None;
@@ -149,6 +175,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Read everything waiting; note home from the first state.
         let mut latest = None;
         while let Some(msg) = link.recv_message::<Downlink>(&mut buf)? {
+            if let Some(log) = &mut log {
+                log.write(&msg)?;
+            }
             match msg {
                 Downlink::State(state) => latest = Some(state.position_m),
                 Downlink::Heartbeat { armed, link_ok, .. }
@@ -170,6 +199,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 _ => {}
             }
+        }
+        // Flushed every pass: Ctrl-C ends the process without unwinding, and a log loses only
+        // what arrived since.
+        if let Some(log) = &mut log {
+            log.flush()?;
         }
         if home.is_none()
             && let Some(position_m) = latest.filter(|p| p.z.is_finite())

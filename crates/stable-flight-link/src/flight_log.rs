@@ -72,6 +72,21 @@ impl LogHeader {
     }
 }
 
+#[cfg(feature = "std")]
+impl LogHeader {
+    /// A header naming `writer`, started now by the system clock (0 if the clock reads before
+    /// the epoch).
+    pub fn now(writer: &str) -> Self {
+        let since_epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        Self::new(
+            writer,
+            u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX),
+        )
+    }
+}
+
 impl Sealed for LogHeader {}
 impl Message for LogHeader {}
 
