@@ -32,6 +32,7 @@ extern crate std;
 pub mod autotune;
 pub mod commander;
 pub mod fc;
+pub mod flight_log;
 mod frame;
 mod io;
 mod link;
