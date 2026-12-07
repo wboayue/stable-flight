@@ -283,7 +283,8 @@ fn cuts_the_thrust_once_still_and_reads_down_when_the_cut_moves_nothing() {
         ),
         (
             "a jolt in the cut: still down",
-            join(&[still(1.05), jolt(-7.0), readings(0.0, 0.0, 0.25)]),
+            // Past the 0.06 s fall window, so one tick could end the cut.
+            join(&[still(1.05), still(0.1), jolt(-7.0), still(0.15)]),
             false,
             true,
         ),
