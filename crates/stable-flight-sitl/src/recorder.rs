@@ -63,7 +63,7 @@ use stable_flight::{
 /// assert_eq!(
 ///     csv,
 ///     b"wall_s,elapsed_s,failsafe,sat_tilt,sat_thrust,sat_moment_x,sat_moment_y,sat_moment_z,\
-///       sat_mixer_thrust,sat_mixer_moments,altitude,thrust\n"
+///       sat_mixer_thrust,sat_mixer_moments,dt_s,altitude,thrust\n"
 /// );
 /// ```
 pub trait Columns {
@@ -94,6 +94,7 @@ pub trait Columns {
 /// - `sat_tilt`, `sat_thrust`, `sat_moment_x`/`sat_moment_y`/`sat_moment_z` (roll, pitch, yaw),
 ///   `sat_mixer_thrust`, `sat_mixer_moments`: the tick's merged [`Saturation`] flags, 1 for
 ///   saturated (all 0 while disarmed).
+/// - `dt_s`: the nominal loop period ([`TelemetryRecord::dt`]).
 ///
 /// A failed write loses diagnostics, not flight: it is ignored, never panics, and later ticks
 /// still try to write. Rows are buffered by `W` and flushed when it drops.
@@ -207,7 +208,7 @@ impl<C: Columns, W: Write> TelemetryPublisher for CsvRecorder<C, W> {
 }
 
 /// The loop fields [`CsvRecorder`] writes after `wall_s`, before a [`Columns`] set's.
-const LOOP_HEADER: &str = "elapsed_s,failsafe,sat_tilt,sat_thrust,sat_moment_x,sat_moment_y,sat_moment_z,sat_mixer_thrust,sat_mixer_moments";
+const LOOP_HEADER: &str = "elapsed_s,failsafe,sat_tilt,sat_thrust,sat_moment_x,sat_moment_y,sat_moment_z,sat_mixer_thrust,sat_mixer_moments,dt_s";
 
 /// Writes [`LOOP_HEADER`]'s fields, each followed by a comma.
 fn write_loop_fields(out: &mut impl Write, record: &TelemetryRecord) -> io::Result<()> {
@@ -223,7 +224,7 @@ fn write_loop_fields(out: &mut impl Write, record: &TelemetryRecord) -> io::Resu
     } = record.saturation;
     write!(
         out,
-        "{:.5},{},{},{},{},{},{},{},{},",
+        "{:.5},{},{},{},{},{},{},{},{},{:.5},",
         record.elapsed.as_secs_f32(),
         failsafe_code(record.failsafe),
         u8::from(tilt),
@@ -233,6 +234,7 @@ fn write_loop_fields(out: &mut impl Write, record: &TelemetryRecord) -> io::Resu
         u8::from(moments[2]),
         u8::from(mixer_thrust),
         u8::from(mixer_moments),
+        record.dt.as_secs_f32(),
     )
 }
 
@@ -253,13 +255,15 @@ fn failsafe_code(failsafe: Option<FailsafeState>) -> f32 {
 /// thrust curve), the attitude setpoint (rad; NaN for other setpoints), the stick yaw (`yaw` of
 /// attitude sticks, `yaw_rate` of rate sticks; NaN for other inputs), and the horizontal
 /// position and ground velocity (`north_m`, `east_m`, `vel_north_mps`, `vel_east_mps`), the
-/// wind estimate (`wind_*`; see [`TailsitterColumns`]), and the stick throttle
-/// (`stick_throttle`, as [`TailsitterColumns`]': in altitude hold, the climb stick).
+/// wind estimate (`wind_*`; see [`TailsitterColumns`]), the stick throttle (`stick_throttle`,
+/// as [`TailsitterColumns`]': in altitude hold, the climb stick), the body-rate setpoint
+/// (`sp_p`/`sp_q`/`sp_r`, rad/s; NaN for other setpoints), and the eight motor slots
+/// (`motor_0`..`motor_7`, in [0, 1]; a quad's mixer uses the first four).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CopterColumns;
 
 impl Columns for CopterColumns {
-    const HEADER: &'static str = "armed,mode,roll_rate,pitch_rate,yaw_rate,roll,pitch,heading,altitude,moment_x,moment_y,moment_z,thrust,sp_roll,sp_pitch,sp_heading,stick_yaw,north_m,east_m,vel_north_mps,vel_east_mps,wind_north_mps,wind_east_mps,wind_sd_north_mps,wind_sd_east_mps,stick_throttle";
+    const HEADER: &'static str = "armed,mode,roll_rate,pitch_rate,yaw_rate,roll,pitch,heading,altitude,moment_x,moment_y,moment_z,thrust,sp_roll,sp_pitch,sp_heading,stick_yaw,north_m,east_m,vel_north_mps,vel_east_mps,wind_north_mps,wind_east_mps,wind_sd_north_mps,wind_sd_east_mps,stick_throttle,sp_p,sp_q,sp_r,motor_0,motor_1,motor_2,motor_3,motor_4,motor_5,motor_6,motor_7";
 
     fn write_row(&mut self, out: &mut impl Write, record: &TelemetryRecord) -> io::Result<()> {
         let state = record.state;
@@ -307,7 +311,13 @@ impl Columns for CopterColumns {
             wind.2,
             wind.3,
             stick_throttle(&record.command.input),
-        )
+        )?;
+        let (.., sp_p, sp_q, sp_r) = setpoint_fields(record.setpoint);
+        write!(out, ",{sp_p:.4},{sp_q:.4},{sp_r:.4}")?;
+        for motor in record.actuators.motors {
+            write!(out, ",{motor:.4}")?;
+        }
+        Ok(())
     }
 }
 
