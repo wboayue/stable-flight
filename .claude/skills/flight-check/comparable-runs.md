@@ -4,7 +4,8 @@
 
 - Change one knob per run, fly the same script with `--record` (transitions:
   `flights/explora_transition_lap.csv --end land`), and report each run as a row against the
-  earlier ones.
+  earlier ones. Confirm the one knob from the runs' metadata:
+  `jq -c '{build, args, params}' run-*.meta.json`.
 - To tell whether a behavior predates a change, fly the parent commit in a throwaway worktree.
 - Before crediting a fix with a flight behavior, fly main on the same route too, with the
   heading relative to the wind held and reported
