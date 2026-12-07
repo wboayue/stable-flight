@@ -302,6 +302,42 @@ fn cuts_the_thrust_once_still_and_reads_down_when_the_cut_moves_nothing() {
     }
 }
 
+/// A vehicle still on the accelerometer and gyros but moving on its ground speed or airspeed
+/// (on wings, or through a back transition) isn't still, and its speed ends a cut; an unknown
+/// speed doesn't count. One row per reading, at the defaults (1.5 m/s ground speed, 6 m/s
+/// airspeed): whether it's cutting after 1.05 s, and down after a further 0.3 s.
+#[test]
+fn a_known_speed_is_not_still() {
+    let moving_state = |ground_speed_mps: f32, airspeed_mps: Option<f32>| VehicleState {
+        velocity_mps: crate::Vec3::new(ground_speed_mps, 0.0, f32::NAN),
+        airspeed_mps,
+        ..Default::default()
+    };
+    // (name, ground speed m/s, airspeed m/s, cutting after the hold, down after the cut)
+    let cases = [
+        ("slow over the ground", 1.0, None, true, true),
+        ("fast over the ground", 2.0, None, false, false),
+        ("unknown ground speed", f32::NAN, None, true, true),
+        ("slow through the air", 0.0, Some(4.0), true, true),
+        ("fast through the air", 0.0, Some(8.0), false, false),
+        ("unusable airspeed", 0.0, Some(f32::NAN), true, true),
+    ];
+    for (name, ground_speed_mps, airspeed_mps, cutting, down) in cases {
+        let state = moving_state(ground_speed_mps, airspeed_mps);
+        let mut detector = DescendTouchdown::default();
+        check!(
+            detector.update(1.05, &state).cut_thrust == cutting,
+            "{name}"
+        );
+        check!(detector.update(0.3, &state).touched_down == down, "{name}");
+    }
+    // Speed during the cut ends it as a fall does.
+    let mut detector = DescendTouchdown::default();
+    check!(detector.update(1.05, &moving_state(0.0, None)).cut_thrust);
+    let step = detector.update(0.3, &moving_state(5.0, None));
+    check!(!step.cut_thrust && !step.touched_down, "speed in the cut");
+}
+
 #[test]
 fn descend_touchdown_latches_until_reset() {
     let config = DescendTouchdownConfig {
@@ -338,6 +374,20 @@ fn rejects_each_descend_touchdown_field_out_of_range() {
             "max_rotation_radps",
             DescendTouchdownConfig {
                 max_rotation_radps: f32::NAN,
+                ..base
+            },
+        ),
+        (
+            "max_ground_speed_mps",
+            DescendTouchdownConfig {
+                max_ground_speed_mps: 0.0,
+                ..base
+            },
+        ),
+        (
+            "max_airspeed_mps",
+            DescendTouchdownConfig {
+                max_airspeed_mps: f32::NAN,
                 ..base
             },
         ),
