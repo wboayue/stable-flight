@@ -41,14 +41,15 @@ Cobra), #537 (X-Plane Alia), #540 (Alia hover).
         settle_s: .settling_time_s.mean, final: .final_value.mean, not_settled})' run-N.autotune.jsonl
    ```
 3. **Pick:** each gain's median over the runs that completed (the middle two averaged when
-   an even number completed):
+   an even number completed, rounded to 6 decimals so the binary noise of the sum doesn't
+   reach `airframes`):
    ```bash
    jq -s -c '[.[] | select(.event == "complete") | .tuned[]] | group_by(.target)[]
      | . as $runs | {target: $runs[0].target, runs: length,
        median: ($runs[0].gains | keys_unsorted
          | map(. as $f | {($f): ($runs | map(.gains[$f]) | sort
              | if length % 2 == 1 then .[length / 2 | floor]
-               else (.[length / 2 - 1] + .[length / 2]) / 2 end)})
+               else (.[length / 2 - 1] + .[length / 2]) / 2 * 1e6 | round / 1e6 end)})
          | add)}' \
      run-*.autotune.jsonl
    ```
