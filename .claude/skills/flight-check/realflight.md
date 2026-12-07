@@ -10,7 +10,9 @@
 - **Wind:** reset to the setting the script assumes (the wind scripts expect 5 km/h from about
   37°; [finding](../../../docs/findings/realflight-wind.md)).
 - **Not connected:** "Failed to create bridge: connection timed out" means RealFlight isn't
-  running or its link isn't enabled: ask the person at the simulator.
+  running or its link isn't enabled: ask the person at the simulator. So does "no response from
+  simulator within 150ms" on the first reset of a run; the same message mid-run is a dropped
+  exchange, and a rerun usually flies clean.
 - **Watchdog limits** (`watch_run`): eXplora and Titan Cobra plane autotune, `--floor-m 12
   --radius-m 1500 --timeout-s 720`.
 - **Stopping:** a kill instead of SIGTERM leaves RC with the example, so the next run fails on

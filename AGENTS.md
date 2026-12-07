@@ -65,6 +65,7 @@ just embedded                                 # no_std check on thumbv7em-none-e
 just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash
 just cover                                    # line + branch coverage (cargo-llvm-cov, pinned nightly) → target/llvm-cov/html
 cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml); CARGO_TARGET_DIR unset
+cargo mutants -p <crate> --test-package <crate> --all-features --in-diff <(git diff origin/main...)  # any other crate: without --test-package only core + sim tests run, and every mutant reads missed
 just bridge                                   # native link ⇄ MAVLink for QGC (--link-bind/--link-peer/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle/--log)
 just fly-manual | fly-auto | fly-autotune      # RealFlight QuadCopterX: joystick, waypoint script, autotune (--airframe titan-cobra)
 just fly-companion | link-pilot                # copter flown from the link; link_pilot plays the companion (or just bridge + QGC)
@@ -374,8 +375,8 @@ file takes the level of its row; a new file takes its module's.
   - `docs/tuning/`: how to tune an airframe type (order, knobs and params, symptoms, a worked
     example); the airframe code holds the values and the flights behind them;
   - `docs/findings/`: measured simulator and flight facts, one per file, with their data;
-  - `.claude/skills/`: procedures run on demand (flight checks, airframe autotune, verifying,
-    merging, releasing);
+  - `.claude/skills/`: procedures run on demand (flight checks, airframe autotune, building an
+    issue, verifying, merging, releasing);
   - core rustdoc: the frame contract (`VehicleState`) and timing contract (`Vehicle`).
 - **Status claims match what has flown.** When that changes (a new airframe, simulator, board,
   or published crate), update in the same PR: the root README **Status** and its tables, the
@@ -451,6 +452,8 @@ on it, and builds the firmware (no test runs it).
 
 - **Builder:** plans, implements, writes the tests, runs the **Pre-PR checklist**, opens the PR,
   and supplies the evidence behind every number in it. The verifier doesn't replace its own checks.
+  A builder spawned as an agent, alone or beside others, follows
+  [`.claude/skills/build-issue`](.claude/skills/build-issue/SKILL.md).
 - **Verifier:** a fresh agent with none of the builder's context. It reports and the builder
   fixes: it pushes nothing, edits only throwaway code in its own worktree, and launches no
   simulator flights.

@@ -14,6 +14,9 @@ Merge only when told to. Squash vs rebase, and the `main` ruleset, are in AGENTS
    `gh run list --commit $(gh pr view <n> --json headRefOid -q .headRefOid)`.
    `gh pr checks --watch` returns at once if GitHub hasn't registered the checks yet, so don't
    rely on it right after a push.
+   - No run at all minutes after a push: look for a GitHub Actions incident
+     (`curl -s https://www.githubstatus.com/api/v2/incidents/unresolved.json`). Events dropped
+     during one aren't replayed: once it clears, close and reopen the PR to start a run.
 2. **Confirm the verified commit** in the PR body's **Validation** section covers the head
    (AGENTS.md, **Builder and verifier**). If it is the head, it does. Otherwise
    `git fetch origin main <verified-sha> <head-sha>`, then
