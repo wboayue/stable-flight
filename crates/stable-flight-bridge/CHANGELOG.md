@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EXTENDED_SYS_STATE`'s landed state follows the flight controller's ground reading from
   its heartbeat (#395), so an armed landing above home reads on the ground; without one, the
   height above home, as before.
-- **Breaking:** speaks link `PROTOCOL_VERSION` 12 (#307, #395); pair it with flight
+- **Breaking:** speaks link `PROTOCOL_VERSION` 16 (#307, #395, #722); pair it with flight
   controllers built on the same link release.
 
 ### Fixed
@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A bridge restarted in flight keeps home (#722): `HOME_POSITION` and relative altitude come
   from the flight controller's home, kept since its arming and sent in its heartbeat, instead of
   a latch of the bridge's own, which set home to wherever the vehicle was when the bridge came
-  back (QGC read 0 m in a 10 m hover). Speaks link `PROTOCOL_VERSION` 16.
+  back (QGC read 0 m in a 10 m hover).
 
 ## [0.3.0] - 2026-11-12
 
