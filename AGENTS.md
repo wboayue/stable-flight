@@ -278,8 +278,9 @@ Related code sits together, so a reviewer reads one behavior in one place.
 - Numbers in a PR come from the code it ships: after changing a default the numbers rest on,
   rerun the probes and sweeps behind them (#725's restart numbers came from a probe at a
   velocity σ the code didn't ship).
-- Keep time-based rows clear of `f32` rounding at thresholds (three 0.1 s ticks may not reach
-  0.3 s: use a 0.35 s timeout).
+- Keep each row's values clear of the thresholds they test, so `f32` rounding can't decide the
+  row: three 0.1 s ticks may not reach 0.3 s (use a 0.35 s timeout), and an input whose
+  windowed mean lands on a limit passes or fails by rounding (move the input until it clears).
 - A test that raises a process-wide signal gets its own `tests/*.rs` binary, one signal each.
 - `proptest` and `criterion` aren't dependencies; add one only with a test or benchmark using it.
 - A new `ParamTable` gets a `ParamMetadata` table in the same file and a row in core

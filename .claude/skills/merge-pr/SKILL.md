@@ -30,7 +30,9 @@ Merge only when told to. Squash vs rebase, and the `main` ruleset, are in AGENTS
    - Anything listed as not verified: report it and wait for the maintainer's go, unless they
      already accepted it.
 3. Merge: `gh pr merge <n> --squash --delete-branch` for a single change (subject
-   `<PR title> (#id)`), `--rebase` when the PR has follow-up commits.
+   `<PR title> (#id)`), `--rebase` when the PR has follow-up commits. First remove any local
+   worktree that has the PR branch checked out (`git worktree list`): otherwise `--delete-branch`
+   can't delete the local branch. GitHub deletes the remote branch on merge.
 4. Pull `main` and report the merge commit.
 
 ## A PR stack
