@@ -280,6 +280,13 @@ fn disarmed_tick_holds_the_motors_off_and_skips_guidance_stabilizer_and_mixer() 
                 "publish dt=0.004 arm=false throttle=0.25 setpoint_thrust=0 setpoint_heading=1 heading=1 thrust=0 motor0=0",
             ]
     );
+    // Flagged idle, so a setpoint read off the loop says the motors were held off.
+    let idle_setpoint = AttitudeSetpoint {
+        heading_rad: 1.0,
+        idle: true,
+        ..Default::default()
+    };
+    check!(*flight_loop.setpoint() == Setpoint::Attitude(idle_setpoint));
 }
 
 /// Guidance and the stabilizer are re-primed on each disarmed → armed edge, and only then.
