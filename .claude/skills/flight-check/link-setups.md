@@ -14,5 +14,6 @@ For flights through the companion link (QGC, `link_pilot`, offboard MAVLink).
 - **Flight logs:** start the companion example with `--record-interval-ms 100` (records at
   10 Hz) and `link_pilot` or the bridge with `--log <scratch>/run-N.log`, then
   `./target/release/log_to_csv <scratch>/run-N.log <scratch>/run-N-log.csv --json`. The summary
-  gives the records, the interval in ticks, and the records lost; with `--record` on the example
-  too, the log's rows match the recording's at the same ticks (`wall_s` aside).
+  gives the records, the record interval in s, and the records lost (from time gaps); with
+  `--record` on the example too, the log's rows match the recording's at the same ticks (`wall_s`
+  aside).

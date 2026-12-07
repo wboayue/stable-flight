@@ -53,13 +53,16 @@ and its start, then every downlink message as the link framed it. The records in
 the loop's tick number and its time since the first tick, so a log has its own timestamps and a
 time gap past the interval shows the records lost. Time, not ticks: the publisher paces records
 on measured time, and a loop catching up after a stall packs more ticks into one interval (a
-RealFlight run's 39-tick gap held no lost record). A full-rate log is the board's SD card's job
-([#408](https://github.com/wboayue/stable-flight/issues/408)), in the same format.
+RealFlight run's 39-tick gap held no lost record,
+[#751](https://github.com/wboayue/stable-flight/pull/751)). A full-rate log is the board's SD
+card's job ([#408](https://github.com/wboayue/stable-flight/issues/408)), in the same format.
 
 * **Link frames on disk.** The COBS delimiter resyncs at the next frame and the CRC catches a
-  flipped bit, so damage costs one frame. PX4's ULog has no checksum and resyncs on a magic
-  marker written every 500 ms (its logger's sync message); ArduPilot's DataFlash has no
-  checksum and resyncs on two header bytes (`AP_Logger`, pymavlink's `DFReader`).
+  flipped bit, so damage costs one frame. Each frame follows a `0x00` of its own, so a write
+  torn mid-log ends there and doesn't take the next frame with it. PX4's ULog has no checksum
+  and resyncs on a magic marker written every 500 ms (its logger's sync message); ArduPilot's
+  DataFlash has no checksum and resyncs on two header bytes (`AP_Logger`, pymavlink's
+  `DFReader`).
 * **Version-locked, not self-describing.** A log decodes only under the `PROTOCOL_VERSION` that
   wrote it, and its header names the build that reads it. A schema in the file, as ULog's
   format messages and DataFlash's `FMT` describe their records, was rejected for now: the
