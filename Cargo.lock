@@ -1591,6 +1591,8 @@ dependencies = [
  "approx",
  "assert2",
  "clap",
+ "cobs 0.5.1",
+ "crc",
  "plotters",
  "serde_json",
  "stable-flight",
