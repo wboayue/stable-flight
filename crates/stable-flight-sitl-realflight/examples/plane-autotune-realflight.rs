@@ -76,7 +76,9 @@ use stable_flight_sitl::autotune::{
 };
 use stable_flight_sitl::cli::parse_param;
 use stable_flight_sitl::commanders::ScriptCommander;
-use stable_flight_sitl::recorder::{Columns, CsvRecorder, QuadPlaneColumns, TailsitterColumns};
+use stable_flight_sitl::recorder::{
+    Columns, CsvRecorder, ParamSnapshot, QuadPlaneColumns, RunMeta, TailsitterColumns,
+};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::airframes::{self, Airframe};
 use stable_flight_sitl_realflight::realflight_bridge::{RealFlightBridge, RealFlightRemoteBridge};
@@ -181,6 +183,14 @@ enum Model {
 }
 
 impl Model {
+    /// The model's `airframes` function, for the run metadata.
+    fn name(self) -> &'static str {
+        match self {
+            Model::Explora => "explora_vtol",
+            Model::TitanCobra => "titan_cobra",
+        }
+    }
+
     /// The default script into plane flight.
     fn script(self) -> &'static str {
         match self {
@@ -354,6 +364,7 @@ where
         pipeline.mixer,
         (link, (recorder, ModeLog::default())),
     );
+    let defaults = ParamSnapshot::of(&flight_loop);
     for (name, value) in &args.params {
         if let Err(e) = flight_loop.set_param(name, *value) {
             eprintln!("--param {name}={value}: {e:?}");
@@ -361,6 +372,14 @@ where
         }
         info!("param {name} = {value}");
     }
+    // What flew, beside the recording (`<stem>.meta.json`): the params as `--param` changed them.
+    RunMeta::new(
+        env!("CARGO_BIN_NAME"),
+        args.airframe.name(),
+        std::env::args().skip(1),
+    )
+    .with_params(defaults.changes(&flight_loop))
+    .write_beside(args.record.as_deref());
 
     // The hold, plan, and envelope read the plane side as the params left it.
     let plane = *SideConfig::<PlaneSide>::side(flight_loop.stabilizer().config());

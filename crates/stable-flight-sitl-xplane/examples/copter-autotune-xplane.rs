@@ -67,7 +67,7 @@ use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::autotune::{HostTiming, ThenLand, format_brief, is_inverted, log_event};
 use stable_flight_sitl::cli::parse_param;
 use stable_flight_sitl::commanders::ScriptCommander;
-use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder};
+use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, ParamSnapshot, RunMeta};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_xplane::xplane_bridge::{DatarefSource, XPlaneUdpBridge};
 use stable_flight_sitl_xplane::{XPlaneConfiguration, XPlaneVehicle, airframes};
@@ -227,6 +227,7 @@ fn main() -> ExitCode {
     let mut flight_loop =
         FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, telemetry);
 
+    let defaults = ParamSnapshot::of(&flight_loop);
     for (name, value) in &args.params {
         if let Err(e) = flight_loop.set_param(name, *value) {
             eprintln!("--param {name}={value}: {e:?}");
@@ -234,6 +235,10 @@ fn main() -> ExitCode {
         }
         info!("param {name} = {value}");
     }
+    // What flew, beside the recording (`<stem>.meta.json`): the params as `--param` changed them.
+    RunMeta::new(env!("CARGO_BIN_NAME"), "alia250", std::env::args().skip(1))
+        .with_params(defaults.changes(&flight_loop))
+        .write_beside(args.record.as_deref());
 
     let mut autotune = Autotune::new(&plan, Envelope::large_copter()).expect("valid autotune plan");
 
