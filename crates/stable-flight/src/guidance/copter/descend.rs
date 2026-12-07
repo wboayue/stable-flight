@@ -32,9 +32,9 @@ pub const DEFAULT_DESCEND_MAX_ACCEL_MPS2: f32 = 2.0;
 /// `hover_thrust` trimmed by its integral.
 ///
 /// PX4 descends without a vertical velocity on thrust alone, 0.3 m/s² below hover
-/// (`FlightTaskDescend`); on the sim quad that touched down at 3.4–9 m/s. A band topped at hover
-/// fails the same way with little drag: a hover estimate a little low, or a thrust cut in the
-/// air, speeds the sink up for good (#736).
+/// (`FlightTaskDescend`); on the sim quad that touched down at 2.8–3.8 m/s, and 3.9–8.2 m/s
+/// without drag. A band topped at hover fails the same way with little drag: it can't take back
+/// the sink each thrust cut in the air adds, and touched down at 1.7–3.9 m/s (#736).
 ///
 /// Its limit is the climb rate's drift: the vehicle sinks at `speed_mps` less the drift, so a
 /// drift as large as the sink rate holds it up, and one the other way doubles its sink. On the
