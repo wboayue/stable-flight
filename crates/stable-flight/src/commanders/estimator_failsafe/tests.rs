@@ -447,8 +447,19 @@ fn descending() -> (EstimatorFailsafe<Scripted>, Rc<Script>) {
         LOST_TICKS,
     );
     assert!(failsafe.is_descending());
+    // Falling on into the descend, so its touchdown's low-pass reads the fall: it takes two
+    // ticks to shed it once the vehicle holds still.
+    run(
+        &mut failsafe,
+        losing(|h| h.vertical = false),
+        &falling(),
+        FALL_TICKS,
+    );
     (failsafe, script)
 }
+
+/// Ticks of `DT` a descend falls on for, past its start.
+const FALL_TICKS: usize = 3;
 
 /// Ticks of `DT` the default still time takes, clear of rounding.
 const STILL_TICKS: usize = 11;
@@ -457,12 +468,14 @@ const STILL_TICKS: usize = 11;
 fn the_descend_cuts_the_thrust_once_still_and_flies_on_when_the_vehicle_falls() {
     let (mut failsafe, _) = descending();
     let no_height = losing(|h| h.vertical = false);
-    let command = run(&mut failsafe, no_height, &sinking(), STILL_TICKS - 2);
+    // The low-pass sheds the fall in a tick, then the 1 s hold runs.
+    let command = run(&mut failsafe, no_height, &sinking(), STILL_TICKS - 1);
     check!(command.input == descend(), "still, but not for long enough");
     let command = run(&mut failsafe, no_height, &sinking(), 2);
     let cut = ControlInput::Descend(DescendCommand { cut_thrust: true });
     check!(command.arm && command.input == cut);
-    let command = run(&mut failsafe, no_height, &falling(), 1);
+    // The cut's 0.2 s, falling: its mean reads the air.
+    let command = run(&mut failsafe, no_height, &falling(), 2);
     check!(
         command.arm && command.input == descend(),
         "fell: in the air"
