@@ -81,7 +81,7 @@ impl EstimatorFailsafeConfig {
 ///
 ///   | Untrusted | Reaction |
 ///   |---|---|
-///   | `horizontal` (position), flying a [`ControlInput::Waypoint`] to a position | land, without a position |
+///   | `horizontal` (position), flying a [`ControlInput::Waypoint`] or [`ControlInput::Land`] to a position | land, without a position |
 ///   | `vertical` (height and climb rate) | none yet: a land flies the height it lost |
 ///   | `tilt` | none: a land can't fly without one either |
 ///   | `heading` | none: a copter holds its height and level without one |
@@ -91,8 +91,8 @@ impl EstimatorFailsafeConfig {
 ///   estimate, and neither does this.
 /// - **The land** runs until it touches down, whatever the health does meanwhile, as ArduPilot's
 ///   does, unless the pilot takes over: an input that needs no position (attitude, an altitude
-///   hold, a waypoint at no position) ends it, as ArduPilot's `Copter::set_mode` still enters a
-///   mode that needs no position after its EKF failsafe. Only the pilot's input does: while the
+///   hold, a waypoint or a land at no position) ends it, as ArduPilot's `Copter::set_mode` still
+///   enters a mode that needs no position after its EKF failsafe. Only the pilot's input does: while the
 ///   inner commander reports its fallback flying ([`FailsafeState::Fallback`] or
 ///   [`AwaitingSticks`](FailsafeState::AwaitingSticks)), a hold without a position lands on. A
 ///   disarm from the inner commander is honored at any time. On touchdown the vehicle disarms,
@@ -243,7 +243,6 @@ impl<C: Commander> EstimatorFailsafe<C> {
         if self.land.is_some() && self.pilot_flies() && !needs_position(&command.input) {
             // The pilot took over in a mode the estimate can fly.
             self.land = None;
-            self.lost_s = 0.0;
         }
         if self.land.is_none() && self.last.arm {
             self.lost_s = if self.needs_what_is_lost(&command.input) {
@@ -300,9 +299,13 @@ impl<C: Commander> Commander for EstimatorFailsafe<C> {
     }
 }
 
-/// Whether flying `input` needs a horizontal position: a waypoint to one. A waypoint at a NaN
-/// position holds the altitude, level, and needs none.
+/// Whether flying `input` needs a horizontal position: a waypoint or a land at one. At a NaN
+/// position, a waypoint holds the altitude, level, and a land descends level: neither needs one.
 fn needs_position(input: &ControlInput) -> bool {
-    matches!(input, ControlInput::Waypoint(waypoint)
-        if waypoint.position_m.iter().any(|m| m.is_finite()))
+    let position_m = match input {
+        ControlInput::Waypoint(waypoint) => waypoint.position_m,
+        ControlInput::Land(land) => land.position_m,
+        _ => return false,
+    };
+    position_m.iter().any(|m| m.is_finite())
 }

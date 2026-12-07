@@ -55,7 +55,7 @@ supplies pacing.
   and arming once trusted (the bridge had already told QGC the arm failed, so the vehicle armed
   on its own later). A link latches its request, so the application syncs it to disarmed while
   the failsafe holds (`holds_disarmed`), and the ground station's next arm counts. A
-  waypoint to a position that has gone 1 s without a trusted one lands without a position, as
+  waypoint or land to a position that has gone 1 s without a trusted one lands without one, as
   ArduPilot's EKF failsafe lands after 1 s of bad estimates (`Copter::ekf_check`,
   `FS_EKF_ACTION` 1). The land runs to touchdown unless the pilot takes over in an input that
   needs no position, as ArduPilot's `Copter::set_mode` still enters such a mode after its EKF
