@@ -52,7 +52,7 @@ use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::commanders::{Extreme3DCommander, SpektrumCommander};
 use stable_flight_sitl::estimation::{EstimatorChoice, RecordedSensed};
-use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder};
+use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
 use stable_flight_sitl_realflight::{
@@ -197,6 +197,14 @@ fn fly(commander: impl Commander, args: &Args) {
         mixer,
         (link, recorder),
     );
+
+    // What flew, beside the recording (`<stem>.meta.json`).
+    RunMeta::new(
+        env!("CARGO_BIN_NAME"),
+        "quadcopter_x",
+        std::env::args().skip(1),
+    )
+    .write_beside(args.record.as_deref());
 
     // Ctrl-C stops the loop cleanly (RealFlightVehicle re-enables RC control on drop).
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");

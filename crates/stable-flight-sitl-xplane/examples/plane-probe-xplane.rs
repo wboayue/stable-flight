@@ -48,7 +48,7 @@ use stable_flight::{
     TelemetryPublisher, TelemetryRecord, Vec3,
 };
 use stable_flight_sitl::commanders::ScriptCommander;
-use stable_flight_sitl::recorder::{CsvRecorder, QuadPlaneColumns};
+use stable_flight_sitl::recorder::{CsvRecorder, QuadPlaneColumns, RunMeta};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_xplane::xplane_bridge::XPlaneUdpBridge;
 use stable_flight_sitl_xplane::{XPlaneConfiguration, XPlaneVehicle, airframes};
@@ -161,6 +161,10 @@ fn main() {
         mixer,
         (recorder, ProbeLog(probe.clone())),
     );
+
+    // What flew, beside the recording (`<stem>.meta.json`).
+    RunMeta::new(env!("CARGO_BIN_NAME"), "alia250", std::env::args().skip(1))
+        .write_beside(args.record.as_deref());
 
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz

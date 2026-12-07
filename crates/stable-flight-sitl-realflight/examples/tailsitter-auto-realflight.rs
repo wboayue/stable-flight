@@ -62,7 +62,9 @@ use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::cli::parse_param;
 use stable_flight_sitl::commanders::ScriptCommander;
-use stable_flight_sitl::recorder::{Columns, CsvRecorder, TailsitterColumns};
+use stable_flight_sitl::recorder::{
+    Columns, CsvRecorder, ParamSnapshot, RunMeta, TailsitterColumns,
+};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
 use stable_flight_sitl_realflight::{
@@ -184,6 +186,7 @@ fn main() {
         (telemetry, (recorder, ModeLog::default())),
     );
 
+    let defaults = ParamSnapshot::of(&flight_loop);
     for (name, value) in &args.params {
         if let Err(e) = flight_loop.set_param(name, *value) {
             eprintln!("--param {name}={value}: {e:?}");
@@ -191,6 +194,14 @@ fn main() {
         }
         info!("param {name} = {value}");
     }
+    // What flew, beside the recording (`<stem>.meta.json`): the params as `--param` changed them.
+    RunMeta::new(
+        env!("CARGO_BIN_NAME"),
+        "explora_vtol",
+        std::env::args().skip(1),
+    )
+    .with_params(defaults.changes(&flight_loop))
+    .write_beside(args.record.as_deref());
 
     // Ctrl-C stops the loop cleanly (RealFlightVehicle re-enables RC control on drop).
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
