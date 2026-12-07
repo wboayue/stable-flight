@@ -1,4 +1,4 @@
-//! An autotune's results as data: the `autotune.jsonl` sidecar ([`sidecar`](crate::sidecar)),
+//! An autotune's results as data: the `autotune.jsonl` sidecar ([`sidecar`]),
 //! one [`AutotuneRecord`] per [`AutotuneEvent`], for reading a run's fits, judged gains, and
 //! tuned gains without scraping its log.
 
@@ -125,7 +125,7 @@ impl<W: Write> AutotuneLog<W> {
 /// A loop (`target`) and a failure (`reason`) are named as the log names them (`RollRate`,
 /// `NotSettled`). Measured times are in s, step responses in fractions of the step, all rounded
 /// to 3 decimals, `null` where there is none; gains are written exactly
-/// ([`sidecar`](crate::sidecar)).
+/// ([`sidecar`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 #[expect(
