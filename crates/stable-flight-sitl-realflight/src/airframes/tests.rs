@@ -90,6 +90,7 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
             landing_radius_m: 1.0,
             max_horizontal_mps: 1.5,
         },
+        // The core defaults, flown on the in-repo sim only; not yet on the QuadCopterX (#736).
         descend: DescendConfig {
             speed_mps: 1.0,
             max_accel_mps2: 2.0,
