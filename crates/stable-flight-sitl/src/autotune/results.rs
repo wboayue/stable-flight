@@ -345,31 +345,44 @@ impl AutotuneRecord {
 }
 
 /// One loop's gains, as its stabilizer config holds them. Written exactly, so the gains read
-/// back are the ones flown.
+/// back are the ones flown; a gain that isn't finite is written `null` and reads back as NaN.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum LoopGains {
     /// A copter loop's PID gains ([`Gains`]).
     Pid {
         /// Proportional gain.
+        #[serde(deserialize_with = "nan_if_null")]
         p: f32,
         /// Integral gain.
+        #[serde(deserialize_with = "nan_if_null")]
         i: f32,
         /// Derivative gain.
+        #[serde(deserialize_with = "nan_if_null")]
         d: f32,
     },
     /// A plane axis: its rate loop's gains and its attitude loop's time constant
     /// ([`PlaneAxisGains`]).
     Plane {
         /// Rate loop proportional gain.
+        #[serde(deserialize_with = "nan_if_null")]
         p: f32,
         /// Rate loop integral gain.
+        #[serde(deserialize_with = "nan_if_null")]
         i: f32,
         /// Rate loop feedforward gain.
+        #[serde(deserialize_with = "nan_if_null")]
         ff: f32,
         /// The attitude loop's time constant, in s.
+        #[serde(deserialize_with = "nan_if_null")]
         time_constant_s: f32,
     },
+}
+
+/// A gain read back: `null`, which serde_json writes for a NaN or infinite `f32`, as NaN. The
+/// field must still be present, so a copter's gains never read as a plane's.
+fn nan_if_null<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    Ok(Option::<f32>::deserialize(deserializer)?.unwrap_or(f32::NAN))
 }
 
 impl From<&Gains> for LoopGains {

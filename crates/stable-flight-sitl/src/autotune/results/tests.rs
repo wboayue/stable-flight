@@ -84,11 +84,14 @@ fn reads_back_each_copter_event() {
         d: 0.0056,
     };
     let model = RateModel {
-        rate_weights: [1.0, 0.0],
+        // A pole at 0.9: a 38 ms lag, which the sidecar rounds.
+        rate_weights: [1.9, -0.9],
         moment_weights: [0.1, 0.0, 0.0],
         delay_ticks: 3,
         dt_s: 0.004,
     };
+    let lag_s = model.lag_s().expect("a lag");
+    check!(lag_s > 0.0 && rounded(lag_s) != Some(f64::from(lag_s)));
     let step = StepMetrics {
         amplitude: -0.5,
         peak: 1.04,
@@ -386,6 +389,32 @@ fn gains_are_written_exactly() {
     };
     let json = serde_json::to_string(&gains).expect("serializes");
     check!(json == r#"{"p":0.1234,"i":0.0012,"d":0.0}"#);
+}
+
+/// A gain that isn't finite is written `null` and reads back as NaN, the rest of the line
+/// intact.
+#[test]
+fn a_nan_gain_reads_back_as_nan() {
+    let gains = Gains {
+        p: f32::NAN,
+        i: 0.5,
+        d: f32::INFINITY,
+    };
+    let event = AutotuneEvent::Lowered {
+        target: TunedLoop::RollRate,
+        gains,
+    };
+    let records = written(&[event], &CopterStabilizerConfig::default());
+    let AutotuneRecord::Lowered {
+        gains: LoopGains::Pid { p, i, d },
+        ..
+    } = records[1]
+    else {
+        panic!("not lowered PID gains: {:?}", records[1]);
+    };
+    check!(p.is_nan());
+    check!(i == 0.5);
+    check!(d.is_nan());
 }
 
 /// Without a recording the log writes nothing and keeps going.
