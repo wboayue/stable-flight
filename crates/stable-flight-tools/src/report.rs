@@ -4,8 +4,8 @@
 //! CSV and JSON carry the same columns: `run` (the CSV's file stem), then the tool's
 //! [`Fields`], named with their unit suffix (`peak_sink_mps`, `tilt_rms_deg`). A figure with no
 //! value (markdown's "—") is an empty CSV cell and a JSON `null`, and so is a non-finite one
-//! (markdown's `NaN`). Numbers are rounded to 3 decimals. CSV prints its header once, above the first row; JSON prints one object per line,
-//! keys in name order.
+//! (markdown's `NaN`). Numbers are rounded to 3 decimals. CSV prints its header once, above
+//! the first row; JSON prints one object per line, keys in name order.
 //!
 //! # Examples
 //!
