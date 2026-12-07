@@ -175,6 +175,8 @@ fn args(pid: u32, csv: &Path, limits: Limits) -> Args {
         csv: csv.to_path_buf(),
         limits,
         disarm_grace_s: 0.0,
+        // Unreaped, a signaled `sleep` stays a zombie that `kill -0` finds.
+        exit_wait_s: 0.0,
         json: false,
     }
 }
@@ -286,6 +288,49 @@ fn reports_a_landing_whose_example_exits_in_the_grace() {
     check!(outcome.max_height_m == 200.0);
     let status = reaper.join().expect("reaper joined").expect("sleep reaped");
     check!(status.success());
+    std::fs::remove_dir_all(&dir).expect("cleaned up");
+}
+
+/// After SIGTERM, `watch_run` returns once the example has exited (its run summary written),
+/// not at once and not after the whole wait.
+#[test]
+fn waits_for_the_signaled_example_to_exit() {
+    const EXIT_DELAY: Duration = Duration::from_millis(300);
+    let dir = temp_dir("exit_wait");
+    let csv = dir.join("never.csv");
+    // Takes 0.3 s to exit on SIGTERM, as an example writing its summary would.
+    let mut run = Command::new("sh")
+        .args([
+            "-c",
+            "trap 'sleep 0.3; exit 0' TERM; while :; do sleep 0.02; done",
+        ])
+        .spawn()
+        .expect("sh runs");
+    let pid = run.id();
+    // Reaped as it exits, so `kill -0` stops finding it.
+    let reaper = thread::spawn(move || run.wait());
+    let args = Args {
+        exit_wait_s: 5.0,
+        ..args(
+            pid,
+            &csv,
+            Limits {
+                timeout_s: Some(0.05),
+                ..Limits::default()
+            },
+        )
+    };
+
+    let start = Instant::now();
+    let outcome = watch(&args, Duration::from_millis(10));
+    let waited = start.elapsed();
+
+    check!(
+        outcome.ok().map(|o| o.ending) == Some(Ending::Stopped(Stop::Timeout { timeout_s: 0.05 }))
+    );
+    check!(waited >= EXIT_DELAY, "returned before the example exited");
+    check!(waited < Duration::from_secs(3), "waited past the exit");
+    reaper.join().expect("reaper joined").expect("sh reaped");
     std::fs::remove_dir_all(&dir).expect("cleaned up");
 }
 

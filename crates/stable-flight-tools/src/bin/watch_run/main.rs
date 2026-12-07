@@ -10,7 +10,9 @@
 //!
 //! Disarming (an armed row, then a disarmed one: the landing) always stops the run, after
 //! `--disarm-grace-s` for the example to log its summary. SIGTERM, never a kill, lets the
-//! example hand control back to the simulator.
+//! example hand control back to the simulator. After signaling, `watch_run` waits up to
+//! `--exit-wait-s` for the example to exit, so its run summary (`<stem>.summary.json`) is on disk
+//! when `watch_run` ends.
 //!
 //! It prints how the run ended, how long it ran, and its highest point (`--json`: one JSON
 //! object), and exits with a status per ending, so a script or agent can tell a landing from a
@@ -68,6 +70,10 @@ struct Args {
     /// Wait after disarming before stopping, in s, for the example's exit summary.
     #[arg(long, default_value_t = 2.0)]
     disarm_grace_s: f32,
+    /// Wait after SIGTERM, at most this long in s, for the example to exit and write its run
+    /// summary.
+    #[arg(long, default_value_t = 5.0)]
+    exit_wait_s: f32,
     /// Print the ending as one JSON object rather than a sentence.
     #[arg(long)]
     json: bool,
@@ -328,8 +334,9 @@ fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
     }
 }
 
-/// SIGTERMs the example for `stop`, after the disarm grace when it landed. An example that
-/// exits by itself in the grace is stopped all the same.
+/// SIGTERMs the example for `stop`, after the disarm grace when it landed, then waits up to
+/// `--exit-wait-s` for it to exit. An example that exits by itself in the grace is stopped all
+/// the same.
 fn stop_run(args: &Args, stop: Stop) -> Result<(), WatchError> {
     if let Stop::Disarmed { .. } = stop {
         thread::sleep(Duration::from_secs_f32(args.disarm_grace_s.max(0.0)));
@@ -337,8 +344,16 @@ fn stop_run(args: &Args, stop: Stop) -> Result<(), WatchError> {
     if !kill(&["-TERM", &args.pid.to_string()]) && alive(args.pid) {
         return Err(WatchError::Signal(args.pid));
     }
+    let deadline = Instant::now() + Duration::from_secs_f32(args.exit_wait_s.max(0.0));
+    while alive(args.pid) && Instant::now() < deadline {
+        thread::sleep(EXIT_POLL);
+    }
     Ok(())
 }
+
+/// How often a signaled example is checked for having exited: the examples exit within a few
+/// ticks of SIGTERM.
+const EXIT_POLL: Duration = Duration::from_millis(20);
 
 /// Whether `pid` is a running process (`kill -0`).
 fn alive(pid: u32) -> bool {
