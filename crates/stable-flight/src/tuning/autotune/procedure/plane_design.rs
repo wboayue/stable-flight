@@ -4,10 +4,10 @@ use super::{Action, MAX_MEASURE_STOPS};
 use crate::stabilizers::plane::PlaneAxisGains;
 use crate::tuning::autotune::side::Decide;
 use crate::tuning::autotune::{AutotuneAbort, Outcome, PlaneDesignPlan};
-use crate::tuning::wing::design::meets_targets;
+use crate::tuning::wing::design::{meets_targets, rate_step_feedforward};
 use crate::tuning::{
     DesignError, Measurement, ProbeAbort, ProbeConfig, StepMetrics, StepSummary, WingDesign,
-    WingDesignConfig, WingDesignStatus,
+    WingDesignConfig, WingDesignStatus, WingModel,
 };
 
 #[cfg(test)]
@@ -101,10 +101,11 @@ pub(in crate::tuning::autotune) struct PlaneDesign {
 enum Step {
     Fitting,
     Designing(WingDesign),
-    /// Flying pair `pair` (from 0) on `candidate`; `first` is the pair's first step, once
-    /// measured.
+    /// Flying pair `pair` (from 0) on `candidate`, designed on `model` (as the design read
+    /// it, [`WingDesign::model`]); `first` is the pair's first step, once measured.
     Verifying {
         candidate: PlaneAxisGains,
+        model: WingModel,
         pair: usize,
         first: Option<StepMetrics>,
     },
@@ -154,7 +155,7 @@ impl PlaneDesign {
                         self.step = Step::Designing(design);
                         Action::Compute
                     }
-                    WingDesignStatus::Done(candidate) => self.verify(candidate, 0),
+                    WingDesignStatus::Done(candidate) => self.verify(candidate, design.model(), 0),
                     WingDesignStatus::Failed => {
                         self.refit(AutotuneAbort::Design(DesignError::NoWingDesign))
                     }
@@ -175,6 +176,7 @@ impl PlaneDesign {
             (
                 Step::Verifying {
                     candidate,
+                    model,
                     pair,
                     first,
                 },
@@ -191,12 +193,13 @@ impl PlaneDesign {
                     None => {
                         self.step = Step::Verifying {
                             candidate,
+                            model,
                             pair,
                             first: Some(metrics),
                         };
                         Action::Hold { gains: candidate }
                     }
-                    Some(first) => self.judge(candidate, pair, [first, metrics]),
+                    Some(first) => self.judge(candidate, model, pair, [first, metrics]),
                 }
             }
             (Step::Verifying { candidate, .. }, Decide::Stalled) => {
@@ -206,14 +209,17 @@ impl PlaneDesign {
             // much: slower.
             (
                 Step::Verifying {
-                    candidate, pair, ..
+                    candidate,
+                    model,
+                    pair,
+                    ..
                 },
                 Decide::Held { settled: false }
                 | Decide::Aborted {
                     abort: ProbeAbort::Step(_),
                 }
                 | Decide::Breached { .. },
-            ) => self.verify(slower(candidate, &self.plan), pair + 1),
+            ) => self.verify(slower(candidate, &self.plan), model, pair + 1),
             (_, Decide::Breached { reason }) => Action::Fail(reason),
             (_, Decide::Unsettled) => Action::Fail(AutotuneAbort::NotSettled),
             (_, Decide::Aborted { abort }) => Action::Fail(AutotuneAbort::Probe(abort)),
@@ -257,12 +263,18 @@ impl PlaneDesign {
     /// the step. From three times its gains, the airplane's committed roll loop settled with
     /// an I term its candidate's tenth-as-large I took seconds to unwind, and every pair's
     /// second step rose in 3.6 s against the first's 1.1 (#534).
-    fn verify(&mut self, candidate: PlaneAxisGains, pair: usize) -> Action<PlaneAxisGains> {
+    fn verify(
+        &mut self,
+        candidate: PlaneAxisGains,
+        model: WingModel,
+        pair: usize,
+    ) -> Action<PlaneAxisGains> {
         if pair >= self.plan.max_verify_pairs {
             return Action::Fail(AutotuneAbort::Unverified);
         }
         self.step = Step::Verifying {
             candidate,
+            model,
             pair,
             first: None,
         };
@@ -284,10 +296,14 @@ impl PlaneDesign {
     /// P for a step that settles but rises too slowly (the rate loop lags its target), else (an
     /// overshoot that swings back to it, or a clip) a slower time constant.
     /// A slower time constant doesn't speed a slow rise: the airplane's roll rose in 2.0, 2.5,
-    /// 3.0, and 3.5 time constants at 0.56, 0.64, 0.74, and 0.85 s (#534).
+    /// 3.0, and 3.5 time constants at 0.56, 0.64, 0.74, and 0.85 s (#534). The next candidate
+    /// takes the feedforward that ends `model`'s rate step on target at its P and I, as the
+    /// design does ([`WingDesign`]): a higher I speeds the step on a wing that rolls into its
+    /// turns.
     fn judge(
         &mut self,
         candidate: PlaneAxisGains,
+        model: WingModel,
         pair: usize,
         steps: [StepMetrics; 2],
     ) -> Action<PlaneAxisGains> {
@@ -335,7 +351,8 @@ impl PlaneDesign {
         } else {
             next = slower(candidate, &self.plan);
         }
-        self.verify(next, pair + 1)
+        next.rate.ff = rate_step_feedforward(&model, next.rate.p, next.rate.i, &self.plan.design);
+        self.verify(next, model, pair + 1)
     }
 }
 

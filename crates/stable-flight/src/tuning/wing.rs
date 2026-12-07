@@ -26,27 +26,36 @@ const LAGS_S: [f32; 12] = [
 /// Longest delay the fit tries, in samples: 40 ms, past the sim's 25 ms actuator delay.
 const MAX_DELAY_SAMPLES: usize = 5;
 
-/// Terms of the fit: angle of attack, rate, lagged moment, and a constant for the trim.
+/// Terms of the fit: an angle (angle of attack in pitch, bank in roll), rate, lagged moment,
+/// and a constant for the trim.
 const TERMS: usize = 4;
 
-/// An angle of attack that varies by less than this over the window, in rad, isn't fitted:
-/// a roll axis, whose host reports none.
-const MIN_ALPHA_SPREAD_RAD: f32 = 1e-4;
+/// An angle that varies by less than this over the window, in rad, isn't fitted: an angle of
+/// attack that doesn't vary is a roll axis, whose host reports none, and a bank that doesn't
+/// vary leaves the roll-in unseen.
+const MIN_ANGLE_SPREAD_RAD: f32 = 1e-4;
 
 /// A wing axis's response to its moment command, fitted in flight: how the moment, through the
 /// surfaces' lag and a delay, accelerates the axis against its damping and, in pitch, the
-/// wing's stiffness in angle of attack.
+/// wing's stiffness in angle of attack; in roll, how the bank rolls it further in.
 ///
-/// `rate′ = −stiffness·α − damping·rate + control·surface`, with `rate` the body rate in rad/s,
-/// `α` the angle of attack off its trim in rad, and `surface` the normalized moment command
-/// through a first-order lag of `lag_s`, `delay_s` late. A stable wing has positive stiffness
-/// and damping. In pitch the flight path turns with angle of attack, `γ′ = path_turn·α`, so a
-/// held pitch settles back to the trim angle of attack over `1 / path_turn` seconds.
+/// `rate′ = −stiffness·α + roll_in·φ − damping·rate + control·surface`, with `rate` the body
+/// rate in rad/s, `α` the angle of attack off its trim in rad, `φ` the bank in rad, and
+/// `surface` the normalized moment command through a first-order lag of `lag_s`, `delay_s`
+/// late. A stable wing has positive stiffness and damping. In pitch the flight path turns with
+/// angle of attack, `γ′ = path_turn·α`, so a held pitch settles back to the trim angle of
+/// attack over `1 / path_turn` seconds. In roll a banked wing turns, and the turn's yaw rate
+/// rolls it further in (the outer wing flies faster): a moment that grows with the bank, which
+/// the rate loop's feedforward doesn't hold against, so a held roll rate runs fast and keeps
+/// speeding up (#640).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WingModel {
     /// Pitch acceleration per rad of angle of attack, nose down for a positive one, in 1/s²; 0
     /// on a roll axis.
     pub stiffness_per_s2: f32,
+    /// Roll acceleration per rad of bank, toward the bank, in 1/s²: positive on a wing that
+    /// rolls into its turns, negative on one that rolls out of them; 0 on a pitch axis.
+    pub roll_in_per_s2: f32,
     /// Rate acceleration per rad/s of body rate, against the rate, in 1/s.
     pub damping_per_s: f32,
     /// Rate acceleration per unit moment at full surface, in rad/s².
@@ -64,8 +73,9 @@ pub struct WingModel {
 }
 
 impl WingModel {
-    /// The moment per rad/s of body rate that holds a rate against the damping: the rate
-    /// loop's feedforward, `damping / control`.
+    /// The moment per rad/s of body rate that holds a rate against the damping, `damping /
+    /// control`: the rate loop's feedforward on a wing that doesn't roll into its turns
+    /// ([`WingDesign`](design::WingDesign) lowers it on one that does).
     ///
     /// # Examples
     ///
@@ -74,6 +84,7 @@ impl WingModel {
     ///
     /// let model = WingModel {
     ///     stiffness_per_s2: 0.0,
+    ///     roll_in_per_s2: 0.0,
     ///     damping_per_s: 7.0,
     ///     control_radps2: 14.0,
     ///     lag_s: 0.0,
@@ -111,15 +122,19 @@ pub enum WingStatus {
 /// setpoint. Every loop stays closed.
 ///
 /// The fit is least squares on every second tick: the rate's change against the angle of
-/// attack, the rate, the moment through each surface lag in a grid from 0 to 0.3 s and each
-/// delay up to 40 ms, and a constant for the trim, keeping the lag and delay that leave the
-/// least residual. On an axis fitted without angle of attack (roll) the damping and control are
-/// then refined to the rate itself, simulated from the moments: a noisy rate biases the fit on
-/// its change, which fitted the X-Plane Alia 250's three recorded roll windows' feedforward at
-/// 2.09 to 3.12, against 2.80 to 3.17 refined (#694). The flight path's turn is fitted apart:
-/// the climb angle (pitch less angle of attack) changes at `rate − α′`, regressed on α. A wing's pitch damping and stiffness both
-/// change the moment a held rate needs, so a fit on rate and moment alone misreads the
-/// feedforward (0.53 against the Alia 250's 0.907 on the sim, #533).
+/// attack (pitch) or the bank (roll: the rate summed over the window, from its start), the
+/// rate, the moment through each surface lag in a grid from 0 to 0.3 s and each delay up to
+/// 40 ms, and a constant for the trim, keeping the lag and delay that leave the least
+/// residual. On an axis fitted without angle of attack (roll) the roll-in, damping, and
+/// control are then refined to the rate itself, simulated from the moments and bank: a noisy
+/// rate biases the fit on its change, which fitted the X-Plane Alia 250's three recorded roll
+/// windows' feedforward at 2.09 to 3.12, against 2.80 to 3.17 refined (#694). Without the
+/// bank the fit lays a roll-in on the damping: the sim quadplane at 4 and 6 times its yaw
+/// rate's roll moment fitted damping 7.4 and 6.9/s, against 7.7 and 7.6/s with it (#640). The
+/// flight path's turn is fitted apart: the climb angle (pitch less angle of attack) changes at
+/// `rate − α′`, regressed on α. A wing's pitch damping and stiffness both change the moment a
+/// held rate needs, so a fit on rate and moment alone misreads the feedforward (0.53 against
+/// the Alia 250's 0.907 on the sim, #533).
 ///
 /// The window holds 750 samples (9 KB) and is fitted on the tick the excitation ends: 12 lags
 /// × 6 delays over it and, without angle of attack, up to 21 simulations: about 0.25 ms on a
@@ -182,7 +197,7 @@ impl WingIdentifyProbe {
         self.status = if elapsed_s < self.duration_s {
             WingStatus::Running { elapsed_s }
         } else {
-            match fit(&self.window) {
+            match fit(&mut self.window) {
                 Some(model) => WingStatus::Done(model),
                 None => WingStatus::Aborted(IdentifyAbort::Unexcited),
             }
@@ -203,7 +218,9 @@ impl WingIdentifyProbe {
 struct Window {
     rates_radps: [f32; WINDOW_CAPACITY],
     moments: [f32; WINDOW_CAPACITY],
-    alphas_rad: [f32; WINDOW_CAPACITY],
+    /// The angle of attack; on a roll axis, which reports none, the fit replaces it with the
+    /// bank ([`Window::fill_bank`]).
+    angles_rad: [f32; WINDOW_CAPACITY],
     len: usize,
     /// Ticks seen, recorded or not.
     ticks: usize,
@@ -220,7 +237,7 @@ impl Window {
         Self {
             rates_radps: [0.0; WINDOW_CAPACITY],
             moments: [0.0; WINDOW_CAPACITY],
-            alphas_rad: [0.0; WINDOW_CAPACITY],
+            angles_rad: [0.0; WINDOW_CAPACITY],
             len: 0,
             ticks: 0,
             duration_s: 0.0,
@@ -253,7 +270,7 @@ impl Window {
         }
         self.rates_radps[self.len] = rate_radps;
         self.moments[self.len] = self.moment_sum / DECIMATION as f32;
-        self.alphas_rad[self.len] = alpha_rad;
+        self.angles_rad[self.len] = alpha_rad;
         self.moment_sum = 0.0;
         self.len += 1;
     }
@@ -263,16 +280,38 @@ impl Window {
         self.duration_s / self.ticks.max(1) as f32 * DECIMATION as f32
     }
 
-    /// Whether the angle of attack varied enough to fit the wing's stiffness on.
-    fn has_alpha(&self) -> bool {
-        let alphas = &self.alphas_rad[..self.len];
-        let (low, high) = alphas
+    /// Whether the angle varied enough to fit its term on: the stiffness in angle of attack,
+    /// or the roll-in once [`fill_bank`](Self::fill_bank) has put the bank there.
+    fn angle_varies(&self) -> bool {
+        let angles = &self.angles_rad[..self.len];
+        let (low, high) = angles
             .iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), &alpha| {
-                (low.min(alpha), high.max(alpha))
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), &angle| {
+                (low.min(angle), high.max(angle))
             });
-        high - low > MIN_ALPHA_SPREAD_RAD
+        high - low > MIN_ANGLE_SPREAD_RAD
     }
+
+    /// Replaces the angles with the bank from the window's start, in rad: each sample's rate
+    /// summed over the samples before it. Near level the body roll rate is the bank's rate.
+    fn fill_bank(&mut self, sample_s: f32) {
+        let mut bank_rad = 0.0;
+        for (angle, &rate_radps) in self.angles_rad[..self.len]
+            .iter_mut()
+            .zip(&self.rates_radps[..self.len])
+        {
+            *angle = bank_rad;
+            bank_rad += rate_radps * sample_s;
+        }
+    }
+}
+
+/// What a window's angle is: the angle of attack, or (on a roll axis, which reports none) the
+/// bank.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Angle {
+    Attack,
+    Bank,
 }
 
 /// One lag and delay's least squares: the terms and the RMS residual of the rate's change, in
@@ -283,16 +322,23 @@ struct Fit {
 }
 
 /// The [`WingModel`] fitted to `window` (see [`WingIdentifyProbe`]); `None` when no lag and
-/// delay solve.
-fn fit(window: &Window) -> Option<WingModel> {
+/// delay solve. On a roll axis, the window's angles become the bank.
+fn fit(window: &mut Window) -> Option<WingModel> {
     let sample_s = window.sample_s();
-    let with_alpha = window.has_alpha();
+    let angle = if window.angle_varies() {
+        Angle::Attack
+    } else {
+        window.fill_bank(sample_s);
+        Angle::Bank
+    };
+    let with_angle = window.angle_varies();
+    let window = &*window;
     let mut best: Option<(Fit, f32, usize)> = None;
     let mut surface = [0.0f32; WINDOW_CAPACITY];
     for lag_s in LAGS_S {
         lag_through(window, lag_s, sample_s, &mut surface);
         for delay in 0..=MAX_DELAY_SAMPLES {
-            let Some(fit) = fit_at(window, &surface, delay, sample_s, with_alpha) else {
+            let Some(fit) = fit_at(window, &surface, delay, sample_s, with_angle) else {
                 continue;
             };
             if best
@@ -304,23 +350,24 @@ fn fit(window: &Window) -> Option<WingModel> {
         }
     }
     let (mut fit, lag_s, delay) = best?;
-    if !with_alpha {
+    if angle == Angle::Bank {
         // The sweep left `surface` at the last lag: rebuild the best one's.
         lag_through(window, lag_s, sample_s, &mut surface);
         let refined = refine_roll_terms(window, &surface, delay, sample_s, &fit);
         // The constant and starting rate only absorb the trim and the window's first rate.
+        fit.terms[0] = refined.roll_in_per_s2;
         fit.terms[1] = -refined.damping_per_s;
         fit.terms[2] = refined.control_radps2;
     }
     let moments = &window.moments[..window.len];
     let trim_moment = moments.iter().sum::<f32>() / moments.len() as f32;
-    let path_turn_per_s = if with_alpha {
-        fit_path_turn(window, sample_s)?
-    } else {
-        0.0
+    let (stiffness_per_s2, roll_in_per_s2, path_turn_per_s) = match angle {
+        Angle::Attack => (-fit.terms[0] as f32, 0.0, fit_path_turn(window, sample_s)?),
+        Angle::Bank => (0.0, fit.terms[0] as f32, 0.0),
     };
     Some(WingModel {
-        stiffness_per_s2: -fit.terms[0] as f32,
+        stiffness_per_s2,
+        roll_in_per_s2,
         damping_per_s: -fit.terms[1] as f32,
         control_radps2: fit.terms[2] as f32,
         lag_s,
@@ -342,15 +389,15 @@ fn lag_through(window: &Window, lag_s: f32, sample_s: f32, surface: &mut [f32; W
 }
 
 /// The least squares of the rate's change per second from sample `k − 1` to `k` on the angle
-/// of attack (when `with_alpha`) and the rate between them, `surface` `delay` samples before
-/// `k` (the moments that moved the rate), and a constant. `None` when it doesn't solve or the
-/// window is too short.
+/// (when `with_angle`) and the rate between them, `surface` `delay` samples before `k` (the
+/// moments that moved the rate), and a constant. `None` when it doesn't solve or the window is
+/// too short.
 fn fit_at(
     window: &Window,
     surface: &[f32; WINDOW_CAPACITY],
     delay: usize,
     sample_s: f32,
-    with_alpha: bool,
+    with_angle: bool,
 ) -> Option<Fit> {
     let len = window.len;
     if len < delay + TERMS + 2 {
@@ -358,13 +405,13 @@ fn fit_at(
     }
     let between = |values: &[f32; WINDOW_CAPACITY], k: usize| 0.5 * (values[k] + values[k - 1]);
     let regressors = |k: usize| {
-        let alpha = if with_alpha {
-            between(&window.alphas_rad, k)
+        let angle = if with_angle {
+            between(&window.angles_rad, k)
         } else {
             0.0
         };
         SVector::<f64, TERMS>::new(
-            f64::from(alpha),
+            f64::from(angle),
             f64::from(between(&window.rates_radps, k)),
             f64::from(surface[k - delay]),
             1.0,
@@ -382,8 +429,8 @@ fn fit_at(
         moment += x * y;
         accel_squares += y * y;
     }
-    if !with_alpha {
-        // No stiffness term: its row and column are empty, so pin its weight to 0.
+    if !with_angle {
+        // No angle term: its row and column are empty, so pin its weight to 0.
         normal[(0, 0)] = 1.0;
     }
     let terms = normal.lu().solve(&moment)?;
@@ -397,10 +444,11 @@ fn fit_at(
     })
 }
 
-/// A roll axis's terms, simulated: `rate′ = −damping·rate + control·surface + constant` from
-/// `start_radps` on the sample before the fit's first.
+/// A roll axis's terms, simulated: `rate′ = roll_in·bank − damping·rate + control·surface +
+/// constant` from `start_radps` on the sample before the fit's first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RollTerms {
+    roll_in_per_s2: f64,
     damping_per_s: f64,
     control_radps2: f64,
     constant_radps2: f64,
@@ -411,6 +459,7 @@ impl RollTerms {
     /// The terms of a least squares `fit` at `delay`, starting from the window's rate.
     fn from_fit(fit: &Fit, window: &Window, delay: usize) -> Self {
         Self {
+            roll_in_per_s2: fit.terms[0],
             damping_per_s: -fit.terms[1],
             control_radps2: fit.terms[2],
             constant_radps2: fit.terms[3],
@@ -419,26 +468,29 @@ impl RollTerms {
     }
 
     fn as_vector(&self) -> SVector<f64, ROLL_TERMS> {
-        SVector::<f64, ROLL_TERMS>::new(
+        SVector::<f64, ROLL_TERMS>::from([
+            self.roll_in_per_s2,
             self.damping_per_s,
             self.control_radps2,
             self.constant_radps2,
             self.start_radps,
-        )
+        ])
     }
 
     fn from_vector(terms: &SVector<f64, ROLL_TERMS>) -> Self {
         Self {
-            damping_per_s: terms[0],
-            control_radps2: terms[1],
-            constant_radps2: terms[2],
-            start_radps: terms[3],
+            roll_in_per_s2: terms[0],
+            damping_per_s: terms[1],
+            control_radps2: terms[2],
+            constant_radps2: terms[3],
+            start_radps: terms[4],
         }
     }
 }
 
-/// Terms of a roll axis's simulated fit: damping, control, a constant, and the starting rate.
-const ROLL_TERMS: usize = 4;
+/// Terms of a roll axis's simulated fit: roll-in, damping, control, a constant, and the
+/// starting rate.
+const ROLL_TERMS: usize = 5;
 
 /// Most refinement steps.
 const MAX_REFINE_STEPS: usize = 20;
@@ -514,10 +566,11 @@ impl Slopes {
 }
 
 /// The RMS difference, in rad/s, between the window's rate and the rate `terms` simulate from
-/// `surface` `delay` samples late, over the samples [`fit_at`] fits; with `slopes`, also each
-/// term's effect on it. Each step takes the rate between two samples, as the least squares
-/// does: `rate_k = rate_(k−1) + sample·(−damping·(rate_k + rate_(k−1))/2 +
-/// control·surface + constant)`. Infinite when the simulation runs away.
+/// `surface` `delay` samples late and the window's bank, over the samples [`fit_at`] fits;
+/// with `slopes`, also each term's effect on it. Each step takes the rate and bank between two
+/// samples, as the least squares does: `rate_k = rate_(k−1) + sample·(roll_in·bank −
+/// damping·(rate_k + rate_(k−1))/2 + control·surface + constant)`. Infinite when the
+/// simulation runs away.
 fn simulate(
     window: &Window,
     surface: &[f32; WINDOW_CAPACITY],
@@ -536,18 +589,21 @@ fn simulate(
     let gain_per_damping = -0.5 * h * h / ((1.0 + half_damping) * (1.0 + half_damping));
     let first = delay + 1;
     let mut rate = terms.start_radps;
-    // The simulated rate's slope in damping, control, constant, and starting rate.
-    let mut effect = SVector::<f64, ROLL_TERMS>::new(0.0, 0.0, 0.0, 1.0);
+    // The simulated rate's slope in roll-in, damping, control, constant, and starting rate.
+    let mut effect = SVector::<f64, ROLL_TERMS>::from([0.0, 0.0, 0.0, 0.0, 1.0]);
     let mut sum_squares = 0.0f64;
     for k in first..window.len {
         let moment = f64::from(surface[k - delay]);
-        let push = terms.control_radps2 * moment + terms.constant_radps2;
-        effect = SVector::<f64, ROLL_TERMS>::new(
-            carry * effect[0] + carry_per_damping * rate + gain_per_damping * push,
-            carry * effect[1] + gain * moment,
-            carry * effect[2] + gain,
-            carry * effect[3],
-        );
+        let bank_rad = f64::from(0.5 * (window.angles_rad[k] + window.angles_rad[k - 1]));
+        let push =
+            terms.roll_in_per_s2 * bank_rad + terms.control_radps2 * moment + terms.constant_radps2;
+        effect = SVector::<f64, ROLL_TERMS>::from([
+            carry * effect[0] + gain * bank_rad,
+            carry * effect[1] + carry_per_damping * rate + gain_per_damping * push,
+            carry * effect[2] + gain * moment,
+            carry * effect[3] + gain,
+            carry * effect[4],
+        ]);
         rate = carry * rate + gain * push;
         let error = f64::from(window.rates_radps[k]) - rate;
         sum_squares += error * error;
@@ -571,7 +627,7 @@ fn simulate(
 fn fit_path_turn(window: &Window, sample_s: f32) -> Option<f32> {
     let (mut sxx, mut sx, mut sxy, mut sy, mut n) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
     for k in 1..window.len {
-        let (alphas, rates) = (&window.alphas_rad, &window.rates_radps);
+        let (alphas, rates) = (&window.angles_rad, &window.rates_radps);
         let alpha = f64::from(0.5 * (alphas[k] + alphas[k - 1]));
         let alpha_rate = (alphas[k] - alphas[k - 1]) / sample_s;
         let path_rate = f64::from(0.5 * (rates[k] + rates[k - 1]) - alpha_rate);

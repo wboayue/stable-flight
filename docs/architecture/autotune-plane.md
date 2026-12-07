@@ -35,10 +35,16 @@ Part of the [architecture overview](../../architecture.md).
   * **Model** (`WingIdentifyProbe`, `WingModel`): the identification's square wave on the
     rate setpoint, 6 s, fitted to how the surfaces turn the aircraft: a roll rate dies away
     against the wing's damping, and a pitch rate also meets its
-    [stiffness](../../docs/glossary.md), which grows with the angle of attack α. The fit is: rate
-    acceleration = stiffness × α + damping × rate + control × moment, the moment through a
-    fitted surface lag and delay, every second tick (9 KB). FF is damping over control: the
-    moment that holds a rate. α is the pitch less the climb angle through the air (climb over
+    [stiffness](../../docs/glossary.md), which grows with the angle of attack α, and a roll
+    rate its [roll-in](../../docs/glossary.md), which grows with the bank φ. The fit is: rate
+    acceleration = stiffness × α + roll-in × φ + damping × rate + control × moment, the moment
+    through a fitted surface lag and delay, every second tick (9 KB); φ is the roll rate summed
+    over the window. FF is damping over control: the moment that holds a rate on a wing with no
+    roll-in. Without φ the fit lays the roll-in on the damping and control: the sim quadplane at
+    four and six times its yaw-rate roll moment read damping 7.4 and 6.9/s against 7.7 and
+    7.6/s with it, FF within 2% of the model's either way (#640). The square wave's banks are short, so the
+    roll-in is what a second-long rate step feels, not a steady turn's: the sim and X-Plane
+    Alias, which hold opposite aileron in a steady bank, fit −1.2 and −1.3 to −3.7/s². α is the pitch less the climb angle through the air (climb over
     airspeed): from the ground track, an 8 m/s crosswind halved the eXplora's ground speed
     against its airspeed, its fit lost the stiffness, and all its wind rows failed (#534). A
     stiff wing's α follows its rate, so stiffness and damping trade off in the fit with
@@ -51,7 +57,17 @@ Part of the [architecture overview](../../architecture.md).
     one window's damping and control a third of the others' (#694).
   * **Design** (`WingDesign`): the spec's attitude step flown on the fitted model, a candidate
     passing when it overshoots by no more than 5%, settles, rises within 2.2τ, and clips no
-    longer than a step may. τ is bisected to the quickest at which some P and I on a 16 × 12
+    longer than a step may. On a wing that rolls into its turns (roll-in above 0), FF is lowered
+    for each P and I until the model's 8°/s rate step (the step test's) ends no more than 5%
+    past its target, and a candidate whose step ends further past even so fails: the bank a
+    held rate builds rolls the wing further in, which FF at damping over control doesn't hold
+    against. On it the sim quadplane at four to six times its yaw-rate roll moment ended 8°/s
+    steps 1.15–1.33, and RealFlight's Titan Cobra 1.25–1.27; with it the sim's end 1.04–1.07
+    from its own gains, a third, and three times them. Trimming FF on the model after the design
+    held the rate step but overshot 30° steps 0.07–0.27 at the I the design had picked; trimming
+    it on flown rate steps needed two to five trims and overshot the same way; a higher P
+    held the step only past P 1 and clipped the attitude steps (#640). A negative roll-in (a
+    wing that rolls out) is designed as none. τ is bisected to the quickest at which some P and I on a 16 × 12
     grid pass, raised 15%, and the passing cell deepest inside what passes taken, its depth
     along P plus its depth along I. A depth that needs every direction at once tied along the
     X-Plane Alia's roll, which passes P 0.005–2.21 in two or three I cells, and took the
@@ -72,7 +88,8 @@ Part of the [architecture overview](../../architecture.md).
     at the bare limit the X-Plane Alia's pitch failed pairs at 2.21τ, 2.36τ, and 2.22τ while P
     went from 0.8 to 3.66 and the rise didn't change (#694). A sag raises I by half, a slow
     rise P a grid step (a slower τ rose slower still: 2.0τ to 3.5τ from 0.56 to 0.85 s), an
-    overshoot or clip τ by 15%; eight pairs, then the stage fails. An overshoot that keeps
+    overshoot or clip τ by 15%; eight pairs, then the stage fails. Each nudged candidate takes
+    the FF for its P and I as the design does. An overshoot that keeps
     more than half of itself to the step's end holds past the target rather than swinging past it, and
     raises I: a wing that rolls into its turns needs a steady aileron in a bank
     the fit from level flight doesn't see, and a slower τ only widens the error that holds it
