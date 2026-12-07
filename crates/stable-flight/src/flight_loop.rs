@@ -92,6 +92,10 @@ pub struct FlightLoop<C, V, G, S, M, T> {
     /// The setpoint the last tick flew (or recorded, disarmed), for an autotune to settle to
     /// between ticks ([`FlightLoop::setpoint`]).
     setpoint: Setpoint,
+    /// The next tick's [`TelemetryRecord::tick`].
+    next_tick: u32,
+    /// The previous tick's [`TelemetryRecord::time`]; `None` before the first tick.
+    time: Option<Duration>,
 }
 
 impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T>
@@ -125,6 +129,8 @@ where
                 idle: true,
                 ..Default::default()
             }),
+            next_tick: 0,
+            time: None,
         }
     }
 
@@ -160,7 +166,8 @@ where
     /// Runs one tick with loop period `dt`, as [`step`](Self::step) does, and records `elapsed`
     /// as [`TelemetryRecord::elapsed`]: the measured time since the previous tick started. A
     /// real-time caller passes it so publishers pacing their streams keep their rates when the
-    /// loop overruns; the pipeline itself still steps by the nominal `dt`.
+    /// loop overruns, and [`TelemetryRecord::time`] adds it up; the pipeline itself still steps
+    /// by the nominal `dt`.
     ///
     /// # Examples
     ///
@@ -195,6 +202,12 @@ where
     /// As [`step`](Self::step).
     pub fn step_timed(&mut self, dt: Duration, elapsed: Duration) {
         let dt_secs = dt.as_secs_f32();
+        let tick = self.next_tick;
+        self.next_tick = tick.wrapping_add(1);
+        let time = self
+            .time
+            .map_or(Duration::ZERO, |previous| previous.saturating_add(elapsed));
+        self.time = Some(time);
 
         let command = self.commander.next_command(dt_secs, &self.state);
         self.state = self.vehicle.state(dt);
@@ -236,6 +249,8 @@ where
         self.vehicle.actuate(&actuators);
 
         self.telemetry.publish(&TelemetryRecord {
+            tick,
+            time,
             dt,
             elapsed,
             armed: self.armed,

@@ -18,6 +18,8 @@ use super::{
 /// A level, armed tick with `setpoint` and `input`.
 fn tick(setpoint: Setpoint, input: ControlInput) -> RecordedTick {
     RecordedTick {
+        tick: 0,
+        time: Duration::ZERO,
         dt: Duration::from_millis(4),
         elapsed: Duration::from_millis(4),
         armed: true,

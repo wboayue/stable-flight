@@ -15,6 +15,8 @@ fn record_with_thrust(thrust: f32) -> RecordedTick {
     };
     let actuators = ActuatorCommand::default();
     RecordedTick::from(&TelemetryRecord {
+        tick: 0,
+        time: Duration::ZERO,
         dt: Duration::from_millis(4),
         elapsed: Duration::from_millis(4),
         armed: false,

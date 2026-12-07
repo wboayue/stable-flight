@@ -109,6 +109,8 @@ fn tuple_publisher_fans_out_to_every_sink() {
 
     for thrust in [0.1, 0.2] {
         sinks.publish(&TelemetryRecord {
+            tick: 0,
+            time: Duration::ZERO,
             dt: Duration::from_millis(4),
             elapsed: Duration::from_millis(4),
             armed: false,

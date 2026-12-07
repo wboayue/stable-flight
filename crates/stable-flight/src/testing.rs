@@ -147,6 +147,8 @@ impl Commander for ConstantCommander {
 #[derive(Debug, Clone)]
 #[allow(missing_docs)]
 pub struct RecordedTick {
+    pub tick: u32,
+    pub time: Duration,
     pub dt: Duration,
     pub elapsed: Duration,
     pub armed: bool,
@@ -166,6 +168,8 @@ impl RecordedTick {
     /// Borrows this tick as a [`TelemetryRecord`], e.g. to replay it into another sink.
     pub fn as_record(&self) -> TelemetryRecord<'_> {
         TelemetryRecord {
+            tick: self.tick,
+            time: self.time,
             dt: self.dt,
             elapsed: self.elapsed,
             armed: self.armed,
@@ -186,6 +190,8 @@ impl RecordedTick {
 impl From<&TelemetryRecord<'_>> for RecordedTick {
     fn from(record: &TelemetryRecord<'_>) -> Self {
         RecordedTick {
+            tick: record.tick,
+            time: record.time,
             dt: record.dt,
             elapsed: record.elapsed,
             armed: record.armed,
@@ -223,6 +229,8 @@ impl From<&TelemetryRecord<'_>> for RecordedTick {
 /// let mut telemetry = RecordingTelemetry::<2>::new();
 /// for thrust in [0.1, 0.2, 0.3] {
 ///     telemetry.publish(&TelemetryRecord {
+///         tick: 0,
+///         time: Duration::ZERO,
 ///         dt: Duration::from_millis(4),
 ///         elapsed: Duration::from_millis(4),
 ///         armed: false,

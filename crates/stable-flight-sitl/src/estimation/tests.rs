@@ -73,6 +73,8 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
 
         let flown = vehicle.state(Duration::ZERO);
         let tick = RecordedTick {
+            tick: 0,
+            time: Duration::ZERO,
             landed: None,
             dt: Duration::from_millis(4),
             elapsed: Duration::from_millis(4),

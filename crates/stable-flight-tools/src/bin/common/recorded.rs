@@ -18,6 +18,8 @@ pub fn tick(mode: FlightMode, position_m: Vec3) -> RecordedTick {
     let mut saturation = Saturation::default();
     saturation.moments[1] = true;
     RecordedTick {
+        tick: 0,
+        time: Duration::ZERO,
         dt: Duration::from_millis(4),
         elapsed: Duration::from_millis(7),
         armed: true,
