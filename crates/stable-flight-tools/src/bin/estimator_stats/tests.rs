@@ -3,6 +3,9 @@ use assert2::check;
 
 use super::*;
 
+#[path = "../common/recorded.rs"]
+mod recorded;
+
 const HEADER: &str = "wall_s,armed,true_heading,true_altitude,true_climb_mps,est_heading,est_altitude,est_climb_mps,tilt_error_deg,est_tilt_ok,est_heading_ok,est_vertical_ok,est_horizontal_ok";
 
 /// Tick spacing of the synthetic runs, in s: 10 rows per wall-clock second.
@@ -484,4 +487,28 @@ fn prints_markdown_by_default() {
         let parsed = Args::try_parse_from(args).ok().map(|args| args.format);
         check!(parsed == format, "{flags:?}");
     }
+}
+
+/// An estimator recorded beside the truth (`EstimationColumns` after `CopterColumns`), loop
+/// fields and all, has every column the figures read, in rows of the header's width.
+#[test]
+fn reads_the_recorders_estimation_columns() {
+    use stable_flight::estimation::complementary::ComplementaryFilter;
+    use stable_flight::estimation::synthetic::SensorModel;
+    use stable_flight::testing::NullVehicle;
+    use stable_flight::{FlightMode, FlyOn, Sensed, Vec3};
+    use stable_flight_sitl::estimation::RecordedSensed;
+    use stable_flight_sitl::recorder::CopterColumns;
+
+    let vehicle = RecordedSensed::new(Sensed::new(
+        NullVehicle::new(),
+        SensorModel::default(),
+        ComplementaryFilter::default(),
+        FlyOn::Truth,
+    ));
+    let ticks: [_; 3] = std::array::from_fn(|_| recorded::tick(FlightMode::Copter, Vec3::zeros()));
+    let csv = recorded::csv(vehicle.columns(CopterColumns), &ticks);
+    let recording = Recording::parse(&csv).expect("a recording");
+    check!(recording.rows().len() == ticks.len());
+    check!(let Ok(_) = Columns::of(&recording));
 }

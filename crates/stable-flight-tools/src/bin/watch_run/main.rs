@@ -3,8 +3,8 @@
 //!
 //! Heights and distances are from the first recorded row. The limits, each off unless given:
 //!
-//! - `--floor-m`: plane flight (`mode` 1) below this height; never without a `mode` column
-//!   (`CopterColumns`).
+//! - `--floor-m`: plane flight (`mode` 1) below this height; never without a `mode` column, or
+//!   in a copter's recording (`mode` 0).
 //! - `--radius-m`: horizontally further than this from the start.
 //! - `--timeout-s`: this long since `watch_run` started.
 //!

@@ -5,6 +5,9 @@ use assert2::check;
 
 use super::*;
 
+#[path = "../common/recorded.rs"]
+mod recorded;
+
 const HEADER: &str = "wall_s,armed,mode,altitude,north_m,east_m";
 
 /// Armed on the ground at 10 m altitude, then a climb to 200 m above it in copter mode.
@@ -88,7 +91,7 @@ fn stops_on_each_row_limit() {
     }
 }
 
-/// Without a mode column (`CopterColumns`) there's no plane flight to hold above the floor.
+/// Without a `mode` column there's no plane flight to hold above the floor.
 #[test]
 fn skips_the_floor_without_a_mode_column() {
     let header = Header::parse("wall_s,armed,altitude,north_m,east_m").expect("a header");
@@ -422,4 +425,24 @@ fn reports_a_nan_as_null() {
         parsed(&report.json)
             == parsed(r#"{"outcome":"exited","signaled":false,"after_s":1.0,"max_height_m":null}"#)
     );
+}
+
+/// A copter recording (`CopterColumns`, `mode` 0), loop fields and all, never trips the plane
+/// floor, and its landing stops the run.
+#[test]
+fn watches_a_copter_recording() {
+    use stable_flight::{FlightMode, Vec3};
+    use stable_flight_sitl::recorder::CopterColumns;
+
+    let altitude = |altitude_m| recorded::tick(FlightMode::Copter, Vec3::new(0.0, 0.0, altitude_m));
+    let mut landed = altitude(10.0);
+    landed.armed = false;
+    // Up 200 m, down to 90 m (under the 100 m floor), landed.
+    let ticks = [altitude(10.0), altitude(210.0), altitude(100.0), landed];
+    let csv = recorded::csv(CopterColumns, &ticks);
+    let mut lines = csv.lines();
+    let header = Header::parse(lines.next().expect("a header")).expect("a header");
+    let mut watchdog = Watchdog::new(ALL_LIMITS, &header).expect("a watchdog");
+    let stop = lines.find_map(|line| watchdog.observe(&header.row(line).expect("a whole row")));
+    check!(let Some(Stop::Disarmed { .. }) = stop);
 }
