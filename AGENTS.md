@@ -64,7 +64,7 @@ cargo fmt --all
 just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), sim; then fw-build
 just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash
 just cover                                    # line + branch coverage (cargo-llvm-cov, pinned nightly) → target/llvm-cov/html
-cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml)
+cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml); CARGO_TARGET_DIR unset
 just bridge                                   # native link ⇄ MAVLink for QGC (--link-bind/--link-peer/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle/--log)
 just fly-manual | fly-auto | fly-autotune      # RealFlight QuadCopterX: joystick, waypoint script, autotune (--airframe titan-cobra)
 just fly-companion | link-pilot                # copter flown from the link; link_pilot plays the companion (or just bridge + QGC)
@@ -353,6 +353,9 @@ file takes the level of its row; a new file takes its module's.
   explicit go only.
 - Merging, including the bottom of a PR stack (CI runs only on PRs based on `main`):
   [`.claude/skills/merge-pr`](.claude/skills/merge-pr/SKILL.md).
+- A PR that changes a workflow running only on `main` (`coverage`) runs it on its branch first
+  (`gh workflow run <workflow> --ref <branch>`) and links the run in the PR: otherwise its first
+  run is the merge.
 - Pass PR bodies to `gh pr create`/`edit` with `--body-file` (inline heredocs in `$(…)` break on
   apostrophes).
 - **Docs follow the code in the same PR.** Each fact has one home; others link to it:

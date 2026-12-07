@@ -11,20 +11,23 @@ maintainer's agent: don't verify the PR yourself.
 
 ## Builder: brief the verifier
 
-1. Spawn a fresh agent, not a fork of your session. Its brief is only:
+1. Confirm the PR can run CI: `gh pr view <n> --json mergeable,statusCheckRollup` shows
+   `MERGEABLE` and the checks registered. GitHub runs no checks on a conflicting PR, so rebase
+   onto `main` first; a rebase after verification needs a recheck.
+2. Spawn a fresh agent, not a fork of your session. Its brief is only:
    - "You are the verifier: load the `verify-pr` skill and follow it";
    - the PR number, the repo path, and the issue if there is one;
    - the evidence behind every number in the PR: the sweep test (a patch or scratch branch) and
      recorder CSV paths;
    - while simulator runs are still to fly: build nothing until told the batch is done
      ([flight-check](../flight-check/comparable-runs.md#tick-rate)).
-2. Leave out the plan, the rationale, and what you think is risky or already ruled out. The PR
+3. Leave out the plan, the rationale, and what you think is risky or already ruled out. The PR
    body is the only builder's account it reads.
-3. Pass its findings to the maintainer unedited, and put any disagreement in a separate note.
+4. Pass its findings to the maintainer unedited, and put any disagreement in a separate note.
    The maintainer settles disputes.
-4. Fix in follow-up commits, then have the same verifier recheck its findings and the new
+5. Fix in follow-up commits, then have the same verifier recheck its findings and the new
    commits. A redesign gets a fresh verifier.
-5. Fill in the PR's **Validation** lines from its report: the verified commit and its base (full
+6. Fill in the PR's **Validation** lines from its report: the verified commit and its base (full
    SHAs), what was rerun, and what wasn't verified. Commits pushed after that need a recheck.
 
 ## Verifier
@@ -44,7 +47,9 @@ only.
    one target dir fail to compile doctests, which counts as caught), and `just cover --lcov
    --output-path cov.lcov` for the changed lines' uncovered branches (`BRDA` entries with `-` or
    `0`). Each survivor or uncovered branch in a High file is a finding unless the PR names it with
-   why; in a Medium file, list them for the builder.
+   why; in a Medium file, list them for the builder. A mutant counts as caught only when a test
+   fails on its behavior: read the log of any you cite, since a build or doctest failure for
+   another reason also reports as caught.
 4. **Numbers:** rerun the sim measurements behind a tuned value or band. For a flight, recompute
    the figures from the recorder CSV. Evidence the builder didn't supply is a finding.
 5. **Gaps:** try the boundary and error cases the tests skip (NaN, saturation, link loss, mode
