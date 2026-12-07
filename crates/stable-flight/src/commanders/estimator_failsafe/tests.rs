@@ -57,6 +57,20 @@ fn hold_altitude() -> ControlInput {
     })
 }
 
+/// A land at (3, 4).
+fn land_at_a_position() -> ControlInput {
+    ControlInput::Land(LandCommand {
+        position_m: Vec2::new(3.0, 4.0),
+    })
+}
+
+/// A land where the vehicle is, level.
+fn land_level() -> ControlInput {
+    ControlInput::Land(LandCommand {
+        position_m: Vec2::repeat(f32::NAN),
+    })
+}
+
 /// A failsafe over a commander asking to arm and fly `input`, and the script to change it.
 fn failsafe_over(input: ControlInput) -> (EstimatorFailsafe<Scripted>, Rc<Script>) {
     let script = Rc::new(Script {
@@ -161,9 +175,7 @@ fn an_arm_request_before_the_estimate_is_trusted_is_refused_until_asked_again() 
 
 #[test]
 fn lands_once_a_waypoint_has_lost_its_position() {
-    let without_a_position = ControlInput::Land(LandCommand {
-        position_m: Vec2::repeat(f32::NAN),
-    });
+    let without_a_position = land_level();
     // (what, input, health, what it flies after the loss)
     let rows = [
         ("height", hover(), losing(|h| h.vertical = false), hover()),
@@ -176,6 +188,12 @@ fn lands_once_a_waypoint_has_lost_its_position() {
         (
             "position, on a waypoint",
             waypoint(),
+            losing(|h| h.horizontal = false),
+            without_a_position,
+        ),
+        (
+            "position, on a land at one",
+            land_at_a_position(),
             losing(|h| h.horizontal = false),
             without_a_position,
         ),
@@ -270,7 +288,9 @@ fn the_pilot_ends_the_land_in_a_mode_that_needs_no_position() {
         ("an altitude hold", primary, hover(), true),
         ("a waypoint at no position", primary, hold_altitude(), true),
         ("attitude, no failsafe", None, attitude, true),
+        ("a land at no position", primary, land_level(), true),
         ("a waypoint to a position", primary, waypoint(), false),
+        ("a land at a position", primary, land_at_a_position(), false),
         (
             "the fallback's hold at no position",
             Some(FailsafeState::Fallback),
@@ -295,10 +315,7 @@ fn the_pilot_ends_the_land_in_a_mode_that_needs_no_position() {
         let command = run(&mut failsafe, no_position, &hovering(), 1);
         check!(command.arm, "{what}");
         check!(failsafe.is_landing() == !ends, "{what}");
-        let land = ControlInput::Land(LandCommand {
-            position_m: Vec2::repeat(f32::NAN),
-        });
-        let flies = if ends { input } else { land };
+        let flies = if ends { input } else { land_level() };
         // Debug, since NaN never equals itself.
         check!(
             format!("{:?}", command.input) == format!("{flies:?}"),
