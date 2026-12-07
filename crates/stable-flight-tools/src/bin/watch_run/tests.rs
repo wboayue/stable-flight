@@ -126,6 +126,55 @@ fn needs_position_and_arming_columns() {
     check!(let Err(WatchError::Recording(RecordingError::MissingColumn("north_m"))) = Watchdog::new(ALL_LIMITS, &header));
 }
 
+/// A run flown on an estimate without a horizontal position records NaN `north_m`/`east_m`: the
+/// radius reads the truth recorded beside it, and the flown columns only without both true ones
+/// (#723).
+#[test]
+fn measures_the_radius_on_the_true_position_when_recorded() {
+    let rows: [(&str, &str, [&str; 3], Option<Stop>); 3] = [
+        (
+            "true position, flown NaN",
+            "wall_s,armed,altitude,north_m,east_m,true_north_m,true_east_m",
+            [
+                "0.0,1,10,NaN,NaN,0,0",
+                "1.0,1,210,NaN,NaN,0,0",
+                "2.0,1,210,NaN,NaN,300,400",
+            ],
+            Some(Stop::Radius {
+                distance_m: 500.0,
+                radius_m: 499.0,
+            }),
+        ),
+        (
+            "true position inside, flown past",
+            "wall_s,armed,altitude,north_m,east_m,true_north_m,true_east_m",
+            [
+                "0.0,1,10,0,0,0,0",
+                "1.0,1,210,0,0,0,0",
+                "2.0,1,210,300,400,30,40",
+            ],
+            None,
+        ),
+        (
+            "true north only: flown columns",
+            "wall_s,armed,altitude,north_m,east_m,true_north_m",
+            ["0.0,1,10,0,0,0", "1.0,1,210,0,0,0", "2.0,1,210,300,400,0"],
+            Some(Stop::Radius {
+                distance_m: 500.0,
+                radius_m: 499.0,
+            }),
+        ),
+    ];
+    for (name, header, lines, expected) in rows {
+        let header = Header::parse(header).expect("a header");
+        let mut watchdog = Watchdog::new(ALL_LIMITS, &header).expect("a watchdog");
+        let stop = lines
+            .iter()
+            .find_map(|line| watchdog.observe(&header.row(line).expect("a whole row")));
+        check!(stop == expected, "{name}");
+    }
+}
+
 /// The timeout trips once the elapsed time passes it, and never without one.
 #[test]
 fn times_out() {

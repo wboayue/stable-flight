@@ -5,7 +5,9 @@
 //!
 //! - `--floor-m`: plane flight (`mode` 1) below this height; never without a `mode` column, or
 //!   in a copter's recording (`mode` 0).
-//! - `--radius-m`: horizontally further than this from the start.
+//! - `--radius-m`: horizontally further than this from the start, on the true position
+//!   (`true_north_m`, `true_east_m`) when the recording has it, else on `north_m`/`east_m` (the
+//!   flown state, NaN on an estimate without a horizontal position).
 //! - `--timeout-s`: this long since `watch_run` started.
 //!
 //! Disarming (an armed row, then a disarmed one: the landing) always stops the run, after
@@ -421,7 +423,8 @@ impl PartialLines {
 struct Watchdog {
     limits: Limits,
     columns: ColumnIndices,
-    /// The first row's north, east, and altitude, in m.
+    /// The first row's north, east, and altitude, in m (north and east from the position
+    /// columns [`ColumnIndices`] picks).
     origin: Option<(f32, f32, f32)>,
     was_armed: bool,
     max_height_m: f32,
@@ -433,19 +436,22 @@ struct ColumnIndices {
     armed: usize,
     mode: Option<usize>,
     altitude: usize,
+    /// The true position's north (`true_north_m`) when recorded, else the flown state's.
     north: usize,
+    /// East, from the same source as `north`.
     east: usize,
 }
 
 impl Watchdog {
     fn new(limits: Limits, header: &Header) -> Result<Self, WatchError> {
         let column = |name| header.require(name);
+        let (north, east) = position_columns(header)?;
         let columns = ColumnIndices {
             armed: column("armed")?,
             mode: header.column("mode"),
             altitude: column("altitude")?,
-            north: column("north_m")?,
-            east: column("east_m")?,
+            north,
+            east,
         };
         Ok(Self {
             limits,
@@ -483,4 +489,15 @@ impl Watchdog {
         self.was_armed |= armed;
         None
     }
+}
+
+/// The north and east columns distances are measured on: the truth a run flown on an estimate
+/// records beside it (`true_north_m`, `true_east_m`), whose flown `north_m`/`east_m` are NaN
+/// without a horizontal position; otherwise `north_m`/`east_m`.
+fn position_columns(header: &Header) -> Result<(usize, usize), RecordingError> {
+    if let (Some(north), Some(east)) = (header.column("true_north_m"), header.column("true_east_m"))
+    {
+        return Ok((north, east));
+    }
+    Ok((header.require("north_m")?, header.require("east_m")?))
 }
