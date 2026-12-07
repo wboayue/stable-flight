@@ -25,10 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the params set away from their defaults), written beside it as `<stem>.meta.json` and
   read back with `RunMeta::read_beside`. `recorder::ParamSnapshot` finds the changed params
   (`recorder::ParamChange`).
-- Every recording ends its loop fields with `dt_s`, the nominal period, and `CopterColumns`
-  ends with the body-rate setpoint (`sp_p`, `sp_q`, `sp_r`) and the eight motor slots
-  (`motor_0`..`motor_7`) (#407), so a copter's rate loops and mixer can be read from a
-  recording or a flight log.
 - `CsvRecorder::on_loop_time` (#407): `wall_s` from each record's `TelemetryRecord::time`
   rather than the host clock, for records replayed after the flight (`log_to_csv`).
 - `autotune::HostTiming` (#705): passes the runner's timing to an autotune supervisor each
@@ -58,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `RunStats` gains `slow_stretches` and `slow_time` (#741), the host's slow
   stretches so far and the time spent in them: a `RunStats` struct literal needs them or
   `..Default::default()`.
+- **Breaking:** every recording ends its loop fields with `dt_s`, the nominal period, which
+  moves each `Columns` set's columns one to the right; `CopterColumns` ends with the body-rate
+  setpoint (`sp_p`, `sp_q`, `sp_r`) and the eight motor slots (`motor_0`..`motor_7`) (#407), so
+  a copter's rate loops and mixer can be read from a recording or a flight log. Readers by
+  column name are unaffected.
 - `RealTimeRunner` steps the loop with `FlightLoop::step_timed`, passing the measured time since
   the previous step (#81).
 - The recorders' `armed` column reads the loop's arm gate (`TelemetryRecord::armed`), not the
