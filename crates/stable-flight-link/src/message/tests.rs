@@ -1,12 +1,12 @@
 use core::time::Duration;
 
 use assert2::check;
-use stable_flight::nalgebra::UnitQuaternion;
+use stable_flight::nalgebra::{Matrix2, UnitQuaternion};
 use stable_flight::{
     AbsoluteAttitudeCommand, ActuatorCommand, AttitudeCommand, AttitudeSetpoint, BlendSetpoint,
     Command, ControlInput, ControlMode, ControlOutput, CruiseOutput, FailsafeState, FlightMode,
     FlightModeReport, FlightRegime, LandCommand, ModeRefusal, RateCommand, RateSetpoint,
-    Saturation, Setpoint, TelemetryRecord, Vec2, Vec3, VehicleState, WaypointCommand,
+    Saturation, Setpoint, TelemetryRecord, Vec2, Vec3, VehicleState, WaypointCommand, WindEstimate,
 };
 
 use super::*;
@@ -29,6 +29,8 @@ fn worst_case_record() -> Record {
     let mut saturation = Saturation::default();
     saturation.tilt = true;
     Record {
+        tick: u32::MAX,
+        time: Duration::new(u64::MAX, 999_999_999),
         dt: Duration::new(u64::MAX, 999_999_999),
         elapsed: Duration::new(u64::MAX, 999_999_999),
         armed: true,
@@ -76,6 +78,11 @@ fn worst_case_record() -> Record {
             mode: FlightMode::ToCopter,
             refusal: Some(ModeRefusal::TransitionTimeout),
         },
+        wind: Some(WindEstimate {
+            velocity_mps: Vec2::new(3.0, -4.0),
+            covariance_m2ps2: Matrix2::new(0.5, 0.1, 0.1, 0.6),
+        }),
+        landed: Some(false),
     }
 }
 

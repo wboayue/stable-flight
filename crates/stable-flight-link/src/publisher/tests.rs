@@ -15,6 +15,8 @@ const MS: fn(u64) -> Duration = Duration::from_millis;
 /// commanded.
 fn tick(dt: Duration, arm: bool) -> Record {
     Record {
+        tick: 0,
+        time: Duration::ZERO,
         dt,
         elapsed: dt,
         armed: arm,
@@ -29,6 +31,8 @@ fn tick(dt: Duration, arm: bool) -> Record {
         saturation: Saturation::default(),
         failsafe: None,
         flight_mode: FlightModeReport::default(),
+        wind: None,
+        landed: None,
     }
 }
 

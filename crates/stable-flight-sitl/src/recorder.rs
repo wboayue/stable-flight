@@ -105,6 +105,8 @@ pub trait Columns {
 /// # use stable_flight::*;
 /// # use std::time::Duration;
 /// # let tick = RecordedTick {
+/// #     tick: 0,
+/// #     time: Duration::ZERO,
 /// #     dt: Duration::from_millis(4),
 /// #     elapsed: Duration::from_millis(4),
 /// #     armed: false,

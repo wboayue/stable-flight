@@ -1963,6 +1963,8 @@ pub trait TelemetryPublisher {
 /// let actuators = ActuatorCommand::default();
 ///
 /// ThrustLogger.publish(&TelemetryRecord {
+///     tick: 0,
+///     time: Duration::ZERO,
 ///     dt: Duration::from_millis(4),
 ///     elapsed: Duration::from_millis(4),
 ///     armed: false,
@@ -1980,6 +1982,14 @@ pub trait TelemetryPublisher {
 /// ```
 #[derive(Debug, Clone, Copy)]
 pub struct TelemetryRecord<'a> {
+    /// This tick's number: 0 on the loop's first [`step`](FlightLoop::step), one more each tick
+    /// after, wrapping at `u32::MAX` (about 49 days at 1 kHz). A gap between two records a sink
+    /// kept counts the ticks it dropped.
+    pub tick: u32,
+    /// When this tick started, from the first tick's start: zero on the first tick, then the
+    /// sum of each later tick's [`elapsed`](Self::elapsed). A log's timestamp; saturates at
+    /// `Duration::MAX`.
+    pub time: Duration,
     /// Nominal loop period (`1 / target frequency`), not measured elapsed time.
     pub dt: Duration,
     /// Measured time since the previous tick started, as the caller reported it to

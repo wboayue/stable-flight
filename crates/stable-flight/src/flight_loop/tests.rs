@@ -377,6 +377,80 @@ fn record_carries_the_measured_elapsed_time_and_the_loops_armed_state() {
     }
 }
 
+/// Each record numbers its tick and times its start from the first tick's: the first tick's
+/// elapsed is ignored, each later tick's adds up, armed or not.
+#[test]
+fn record_numbers_each_tick_and_times_it_from_the_first() {
+    use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
+    use crate::mixers::TableMixer;
+    use crate::testing::{ConstantCommander, NullVehicle, RecordingTelemetry};
+
+    const DT: Duration = Duration::from_millis(4);
+    let ms = Duration::from_millis;
+    // (measured time passed to `step_timed`, or `None` for `step`; expected tick and time)
+    let ticks = [
+        (Some(ms(7)), 0, ms(0)),
+        (Some(ms(40)), 1, ms(40)),
+        (None, 2, ms(44)),
+        (Some(ms(3)), 3, ms(47)),
+    ];
+    for arm in [false, true] {
+        let mut flight_loop = FlightLoop::new(
+            ConstantCommander::new(Command::new(arm, ControlInput::default())),
+            NullVehicle::new(),
+            CopterGuidance::new(CopterGuidanceConfig::default()),
+            Flagged(Saturation::default()),
+            TableMixer::quad_x(),
+            RecordingTelemetry::<4>::new(),
+        );
+        flight_loop.prime();
+        for (measured, ..) in ticks {
+            match measured {
+                Some(elapsed) => flight_loop.step_timed(DT, elapsed),
+                None => flight_loop.step(DT),
+            }
+        }
+
+        let (.., telemetry) = flight_loop.into_parts();
+        let recorded: Vec<_> = telemetry
+            .iter()
+            .map(|tick| (tick.tick, tick.time))
+            .collect();
+        let expected: Vec<_> = ticks.iter().map(|&(_, tick, time)| (tick, time)).collect();
+        check!(recorded == expected, "armed {arm}");
+    }
+}
+
+/// The tick number wraps past `u32::MAX` and the time saturates at `Duration::MAX`, rather than
+/// panicking in a long run.
+#[test]
+fn tick_wraps_and_time_saturates() {
+    use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
+    use crate::mixers::TableMixer;
+    use crate::testing::{ConstantCommander, NullVehicle, RecordingTelemetry};
+
+    let mut flight_loop = FlightLoop::new(
+        ConstantCommander::new(Command::default()),
+        NullVehicle::new(),
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        Flagged(Saturation::default()),
+        TableMixer::quad_x(),
+        RecordingTelemetry::<2>::new(),
+    );
+    flight_loop.prime();
+    flight_loop.next_tick = u32::MAX;
+    flight_loop.time = Some(Duration::MAX - Duration::from_millis(1));
+    flight_loop.step(Duration::from_millis(4));
+    flight_loop.step(Duration::from_millis(4));
+
+    let (.., telemetry) = flight_loop.into_parts();
+    let recorded: Vec<_> = telemetry
+        .iter()
+        .map(|tick| (tick.tick, tick.time))
+        .collect();
+    check!(recorded == [(u32::MAX, Duration::MAX), (0, Duration::MAX)]);
+}
+
 /// The probe calls reach a `Tunable` stabilizer between ticks: a probe started between ticks
 /// runs on the next one, and stopping it returns its status.
 #[test]

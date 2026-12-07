@@ -5,7 +5,7 @@ use core::time::Duration;
 use serde::{Deserialize, Serialize};
 use stable_flight::{
     ActuatorCommand, Command, ControlMode, ControlOutput, FailsafeState, FlightModeReport,
-    FlightRegime, Saturation, Setpoint, TelemetryRecord, VehicleState, params,
+    FlightRegime, Saturation, Setpoint, TelemetryRecord, VehicleState, WindEstimate, params,
 };
 
 use crate::autotune::{AutotuneReport, AutotuneRequest};
@@ -207,6 +207,8 @@ pub struct Output {
 /// let setpoint = Setpoint::Attitude(Default::default());
 /// let (control, actuators) = (ControlOutput::default(), ActuatorCommand::default());
 /// let telemetry = TelemetryRecord {
+///     tick: 0,
+///     time: Duration::ZERO,
 ///     dt: Duration::from_millis(4),
 ///     elapsed: Duration::from_millis(4),
 ///     armed: false,
@@ -227,6 +229,10 @@ pub struct Output {
 /// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
+    /// This tick's number ([`TelemetryRecord::tick`]); a gap counts the ticks not sent.
+    pub tick: u32,
+    /// When this tick started, from the first tick's start ([`TelemetryRecord::time`]).
+    pub time: Duration,
     /// Nominal loop period.
     pub dt: Duration,
     /// Measured time since the previous tick started ([`TelemetryRecord::elapsed`]).
@@ -249,6 +255,10 @@ pub struct Record {
     pub failsafe: Option<FailsafeState>,
     /// The flight mode guidance flew, and why it isn't the requested regime.
     pub flight_mode: FlightModeReport,
+    /// Guidance's wind estimate ([`TelemetryRecord::wind`]); `None` without one.
+    pub wind: Option<WindEstimate>,
+    /// Whether guidance reads the vehicle on the ground ([`TelemetryRecord::landed`]).
+    pub landed: Option<bool>,
 }
 
 impl Record {
@@ -256,6 +266,8 @@ impl Record {
     /// `TelemetryPublisher`.
     pub fn telemetry(&self) -> TelemetryRecord<'_> {
         TelemetryRecord {
+            tick: self.tick,
+            time: self.time,
             dt: self.dt,
             elapsed: self.elapsed,
             armed: self.armed,
@@ -267,10 +279,8 @@ impl Record {
             saturation: self.saturation,
             failsafe: self.failsafe,
             flight_mode: self.flight_mode,
-            // The link doesn't carry the wind estimate; the ground reading rides on
-            // `Downlink::Heartbeat`.
-            wind: None,
-            landed: None,
+            wind: self.wind,
+            landed: self.landed,
         }
     }
 }
@@ -278,6 +288,8 @@ impl Record {
 impl From<&TelemetryRecord<'_>> for Record {
     fn from(record: &TelemetryRecord<'_>) -> Self {
         Self {
+            tick: record.tick,
+            time: record.time,
             dt: record.dt,
             elapsed: record.elapsed,
             armed: record.armed,
@@ -289,6 +301,8 @@ impl From<&TelemetryRecord<'_>> for Record {
             saturation: record.saturation,
             failsafe: record.failsafe,
             flight_mode: record.flight_mode,
+            wind: record.wind,
+            landed: record.landed,
         }
     }
 }
