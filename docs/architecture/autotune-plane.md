@@ -89,7 +89,15 @@ Part of the [architecture overview](../../architecture.md).
     by half ahead of a slow rise's P or an overshoot's τ: the sim Alia's nose-down pitch steps
     ended 0.90 against the nose-up's 1.005 and crept in over 3 s whatever P, and raising P on
     them clipped the nose-up steps until all eight pairs ran out; it converges on every
-    subject from half the band to the whole (#688).
+    subject from half the band to the whole (#688). A pair with either step ending more than
+    three quarters of the band short of its target raises I the same way, though its steps
+    end close: from ×3 gains the sim Alia's first pitch pair ended 0.982 and 0.917, 0.065
+    apart, with the nose-up step clipped, and slowing τ and raising P left every later pair
+    0.90–0.94 both ways until the eight ran out; whether a pair read as apart or clipped
+    turned on the flight state the stage started from, set by its roll rate I. With the
+    shortfall it converges from roll I 1.0 to 3.0 at a quarter of the band to nine tenths,
+    on the second pair at three quarters, and no other subject's pair is judged differently
+    (#698).
   * On the sim it tunes the airplane, the eXplora, the Titan Cobra, and the Alia 250 to the
     plane spec (`tests/common/plane_spec.rs`) from their own gains, a third, and three times
     them: 42–60 s on the airplane and eXplora, 70–90 s on the Cobra, 434–512 s on the Alia,
