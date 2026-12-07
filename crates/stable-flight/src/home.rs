@@ -1,6 +1,6 @@
 //! Where home is: see [`HomeTracker`].
 
-use stable_flight::{Vec2, Vec3};
+use crate::{Vec2, Vec3};
 
 #[cfg(test)]
 mod tests;
@@ -17,7 +17,7 @@ mod tests;
 /// # Examples
 ///
 /// ```
-/// use stable_flight_mavlink::HomeTracker;
+/// use stable_flight::home::HomeTracker;
 ///
 /// let mut home = HomeTracker::default();
 /// assert!(home.update(false, [0.0, 0.0, 5.0].into())); // first finite position

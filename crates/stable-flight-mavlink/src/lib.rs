@@ -16,7 +16,7 @@
 //!
 //! What the state messages need beyond one `VehicleState` lives here too, so both callers derive
 //! it the same way: a [`GeodeticOrigin`] and its [`FlatEarth`] projection for global position,
-//! [`HomeTracker`] for home, [`LandDetector`] for the landed state, and [`GroundTracker`]
+//! [`HomeTracker`](stable_flight::home::HomeTracker) for home, [`LandDetector`] for the landed state, and [`GroundTracker`]
 //! combining the two. They hold state across updates but, like the builders, no clock or I/O.
 //!
 //! # Examples
@@ -38,7 +38,6 @@ pub use mavlink;
 
 mod geo;
 mod ground;
-mod home;
 mod land_detector;
 mod saturation;
 mod state;
@@ -49,7 +48,6 @@ mod tests;
 
 pub use geo::{DEFAULT_ORIGIN, FlatEarth, GeodeticOrigin, InvalidOrigin};
 pub use ground::{GroundChanges, GroundTracker};
-pub use home::HomeTracker;
 pub use land_detector::LandDetector;
 pub use saturation::{SATURATION_FLAGS, saturation};
 pub use state::{

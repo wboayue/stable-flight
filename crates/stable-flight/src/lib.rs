@@ -25,6 +25,7 @@ pub mod controllers;
 pub mod estimation;
 pub mod flight_loop;
 pub mod guidance;
+pub mod home;
 mod math;
 pub mod mixers;
 pub mod params;
