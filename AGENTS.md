@@ -35,7 +35,7 @@ README owns its usage.
 | `stable-flight-sitl-realflight` | RealFlight backend: `RealFlightVehicle`, `ActuatorMapping`, `airframes`, `capture`, and the RealFlight examples | core, `realflight-bridge`; sitl and link as dev-dependencies |
 | `stable-flight-sitl-xplane` | X-Plane backend: `XPlaneVehicle`, `LocalOrigin`, `ActuatorMapping`, `airframes`, `sweep`, `capture`, and the X-Plane examples | core, `xplane-bridge`; sitl as a dev-dependency |
 | `stable-flight-sim` | Unpublished `no_std` deterministic simulator: copter, plane, tailsitter, and quadplane models (lockstep `StateSource` + `Actuator`), wind, perturbations, `airframes`; closed-loop tests in `tests/` (wiring in `tests/common`) | core, `libm`, `thiserror` |
-| `stable-flight-tools` | Unpublished dev binaries: `plot_flight`, `generate_figure_eight`, `link_pilot`, `check_frames`, `watch_run`, `lap_stats`, `estimator_stats`; `recording` (recorder CSV reader), `stats` | core, sitl, link, sitl-realflight, sitl-xplane, `plotters`, `clap` |
+| `stable-flight-tools` | Unpublished dev binaries: `plot_flight`, `generate_figure_eight`, `link_pilot`, `check_frames`, `watch_run`, `lap_stats`, `estimator_stats`; `recording` (recorder CSV reader), `report` (`--format` output), `stats` | core, sitl, link, sitl-realflight, sitl-xplane, `plotters`, `clap` |
 
 - Other crates use core's `nalgebra` re-export (`stable_flight::nalgebra`) and `Vec2`/`Vec3`
   aliases. sitl re-exports only the core crate (`stable_flight_sitl::stable_flight`); import core
