@@ -47,8 +47,8 @@ pub struct Airframe {
 ///
 /// Roll and pitch rate and angle gains are a sim autotune's step search (#347); yaw rate and
 /// heading are hand-tuned on the sim's step responses
-/// (`tests/step_response.rs`). Guidance uses the core defaults, with the hover thrust worked
-/// out from the model rather than measured.
+/// (`tests/step_response.rs`). Guidance uses the core defaults but for 4× core's altitude gains,
+/// with the hover thrust worked out from the model rather than measured.
 ///
 /// # Examples
 ///
