@@ -676,51 +676,92 @@ fn a_dropout_while_waiting_restarts_the_stick_reference() {
 
 #[test]
 fn stick_movement_counts_any_axis_and_a_change_of_kind() {
-    let hold =
-        |climb: f32, roll: f32| ControlInput::AltitudeHold(altitude_hold_sticks(climb, roll));
-    let rate = |throttle: f32, yaw_rate: f32| {
-        ControlInput::Rate(RateCommand {
-            throttle,
-            yaw_rate,
-            ..Default::default()
-        })
-    };
+    let centered = [0.5, 0.0, 0.0, 0.0];
     // (case, reference, now, moved)
-    let cases = [
-        ("same", sticks(0.5, 0.0), sticks(0.5, 0.0), false),
+    let mut cases = vec![
         (
-            "throttle within delta",
-            sticks(0.5, 0.0),
-            sticks(0.55, 0.0),
-            false,
-        ),
-        ("roll past delta", sticks(0.5, 0.0), sticks(0.5, -0.2), true),
-        ("rate yaw past delta", rate(0.5, 0.0), rate(0.5, 0.3), true),
-        ("attitude to rate", sticks(0.5, 0.0), rate(0.5, 0.0), true),
-        ("climb within delta", hold(0.0, 0.0), hold(0.05, 0.0), false),
-        ("climb past delta", hold(0.0, 0.0), hold(0.3, 0.0), true),
-        (
-            "altitude hold roll past delta",
-            hold(0.0, 0.0),
-            hold(0.0, 0.2),
+            "attitude to rate".to_string(),
+            attitude(centered),
+            rate(centered),
             true,
         ),
         (
-            "attitude to altitude hold",
-            sticks(0.5, 0.0),
-            hold(0.0, 0.0),
+            "attitude to altitude hold".to_string(),
+            attitude(centered),
+            hold(centered),
             true,
         ),
         (
-            "NaN never moves",
-            sticks(f32::NAN, 0.0),
-            sticks(f32::NAN, 0.0),
+            "rate to attitude".to_string(),
+            rate(centered),
+            attitude(centered),
+            true,
+        ),
+        (
+            "NaN never moves".to_string(),
+            attitude([f32::NAN, 0.0, 0.0, 0.0]),
+            attitude([f32::NAN, 0.0, 0.0, 0.0]),
             false,
         ),
     ];
+    // Each axis of each kind alone: unmoved, within the 0.1 delta, past it.
+    type Sticks = fn([f32; 4]) -> ControlInput;
+    let kinds: [(&str, Sticks); 3] = [
+        ("attitude", attitude),
+        ("altitude hold", hold),
+        ("rate", rate),
+    ];
+    for (kind, input) in kinds {
+        for axis in 0..4 {
+            for (offset, moved) in [(0.0, false), (0.05, false), (0.3, true)] {
+                let mut now = centered;
+                now[axis] += offset;
+                let case = format!("{kind} axis {axis} by {offset}");
+                cases.push((case, input(centered), input(now), moved));
+            }
+        }
+    }
     for (case, reference, now, moved) in cases {
         check!(sticks_moved(&reference, &now, 0.1) == moved, "{case}");
     }
+}
+
+#[test]
+fn a_stick_move_of_exactly_the_delta_doesnt_count() {
+    // 0.5 → 0.75 is exactly 0.25 in f32, so only the comparison decides.
+    let reference = attitude([0.5, 0.0, 0.0, 0.0]);
+    let now = attitude([0.75, 0.0, 0.0, 0.0]);
+    assert!(!sticks_moved(&reference, &now, 0.25));
+}
+
+/// Attitude sticks: throttle, roll, pitch, yaw.
+fn attitude([throttle, roll, pitch, yaw]: [f32; 4]) -> ControlInput {
+    ControlInput::Attitude(AttitudeCommand {
+        throttle,
+        roll,
+        pitch,
+        yaw,
+    })
+}
+
+/// Altitude-hold sticks: climb, roll, pitch, yaw.
+fn hold([climb, roll, pitch, yaw]: [f32; 4]) -> ControlInput {
+    ControlInput::AltitudeHold(crate::AltitudeHoldCommand {
+        climb,
+        roll,
+        pitch,
+        yaw,
+    })
+}
+
+/// Rate sticks: throttle, roll rate, pitch rate, yaw rate.
+fn rate([throttle, roll_rate, pitch_rate, yaw_rate]: [f32; 4]) -> ControlInput {
+    ControlInput::Rate(RateCommand {
+        throttle,
+        roll_rate,
+        pitch_rate,
+        yaw_rate,
+    })
 }
 
 fn land() -> ControlInput {
@@ -973,13 +1014,5 @@ fn the_hold_finishes_a_land_the_link_dropped() {
             link.synced.get() == Some(false),
             "{scenario}: the primary synced"
         );
-    }
-}
-
-fn altitude_hold_sticks(climb: f32, roll: f32) -> crate::AltitudeHoldCommand {
-    crate::AltitudeHoldCommand {
-        climb,
-        roll,
-        ..Default::default()
     }
 }

@@ -601,25 +601,31 @@ mod tests {
     /// grows as usual.
     #[test]
     fn clipped_moment_stops_the_integral_growing() {
-        let start = 0.5;
-        // (case, p, error, expected integral after one 0.1 s tick at I 0.1)
+        // (case, integral before, p, error, expected integral after one 0.1 s tick at I 0.1)
         let rows = [
-            ("unclipped grows", 0.1, 1.0, start + 0.01),
-            ("clipped toward the error holds", 2.0, 1.0, start),
-            (
-                "clipped against the integral shrinks",
-                2.0,
-                -1.0,
-                start - 0.01,
-            ),
+            ("unclipped grows", 0.5, 0.1, 1.0, 0.51),
+            ("clipped toward the error holds", 0.5, 2.0, 1.0, 0.5),
+            // P alone (0.6) is inside ±1; P plus the integral clips.
+            ("clipped by P and I together holds", 0.5, 0.6, 1.0, 0.5),
+            ("clipped against the integral shrinks", 0.5, 2.0, -1.0, 0.49),
             (
                 "clipped, error crossing zero shrinks",
+                0.5,
                 2.0,
                 -0.6,
-                start - 0.006,
+                0.494,
+            ),
+            // Clamped at the 1.0 limit both ways: the same size, now pushing with P into the
+            // clip, so it is windup, not a shrink.
+            (
+                "clipped, flipping to the same size holds",
+                1.0,
+                2.0,
+                -300.0,
+                1.0,
             ),
         ];
-        for (case, p, error, expected) in rows {
+        for (case, start, p, error, expected) in rows {
             let cfg = config(p, 0.1, 0.0);
             let mut c = BodyRateController::default();
             c.axes[0].integral = start;

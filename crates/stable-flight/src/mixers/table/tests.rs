@@ -1016,7 +1016,7 @@ fn presets_are_valid_tables() {
 fn rejects_invalid_tables_and_configs() {
     let motor = |i| MixRow::motor(i, 1.0, 0.0, 0.0);
     let good = MixerConfig::default();
-    let cases: [([MixRow; 2], MixerConfig, MixerError); 10] = [
+    let cases: [([MixRow; 2], MixerConfig, MixerError); 11] = [
         (
             [motor(0), motor(2)],
             good,
@@ -1071,6 +1071,14 @@ fn rejects_invalid_tables_and_configs() {
         (
             [motor(0), motor(1)],
             MixerConfig {
+                thrust_factor: 0.0,
+                ..good
+            },
+            MixerError::ThrustFactor,
+        ),
+        (
+            [motor(0), motor(1)],
+            MixerConfig {
                 yaw_ratio: -0.5,
                 ..good
             },
@@ -1107,6 +1115,7 @@ fn config_sets_the_thrust_and_moment_split() {
     let mut mixer = TableMixer::quad_x()
         .with_config(config)
         .expect("valid config");
+    assert!(mixer.config() == config);
     let output = mixer.mix(&ControlOutput::new(0.5, Vec3::new(0.0, 0.0, 1.0)));
     // Collective 0.4; yaw 1 · headroom 0.2 · ratio 1.
     assert!(

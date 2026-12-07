@@ -8,4 +8,7 @@ profile = "release"
 # (about 20 s in all), so the floor keeps a healthy run from timing out.
 minimum_test_timeout = 120
 # Equivalent mutants (no test can tell them apart), one regex per mutant with why.
-exclude_re = []
+exclude_re = [
+    # The default body only discards its arguments, so it already is `()`.
+    'replace Fallback::engage with \(\)',
+]
