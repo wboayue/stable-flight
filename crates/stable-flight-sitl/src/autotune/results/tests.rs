@@ -423,3 +423,27 @@ fn a_failed_write_stops_the_file() {
     );
     check!(log.failed);
 }
+
+/// Beside a recording, the results go in `<stem>.autotune.jsonl`, each line in the file as soon
+/// as it's written.
+#[test]
+fn writes_beside_the_recording() {
+    let dir = std::env::temp_dir().join(format!("autotune-results-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir created");
+
+    let mut log = AutotuneLog::beside(Some(dir.join("run.csv")), "autotune-test");
+    log.write(
+        &AutotuneEvent::<TunedLoop, Gains>::Reverted,
+        &CopterStabilizerConfig::default(),
+    );
+    let json = std::fs::read_to_string(dir.join("run.autotune.jsonl")).expect("file readable");
+    drop(log);
+    std::fs::remove_dir_all(&dir).expect("dir removed");
+
+    let records: Vec<AutotuneRecord> = json
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a record"))
+        .collect();
+    check!(records.len() == 2);
+    check!(records[1] == AutotuneRecord::Reverted);
+}
