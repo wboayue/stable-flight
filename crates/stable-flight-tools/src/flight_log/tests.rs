@@ -24,22 +24,39 @@ impl TelemetryPublisher for Ticks {
     }
 }
 
+/// The interval is the median time between records; a gap counts the records it lost, read
+/// from time: a loop catching up after a stall packs more ticks into one interval, not fewer
+/// records.
 #[test]
 fn finds_the_record_interval_and_the_records_lost() {
-    // (case, record ticks, expected interval, expected lost)
-    let cases: [(&str, &[u32], Option<u32>, u32); 6] = [
+    // (case, record times in s, expected interval, expected lost)
+    let cases: [(&str, &[f64], Option<f64>, u32); 6] = [
         ("none", &[], None, 0),
-        ("one", &[7], None, 0),
-        ("steady, after the first", &[0, 4, 9, 14, 19], Some(5), 0),
-        ("one lost", &[0, 5, 10, 20, 25], Some(5), 1),
-        ("a tie takes the shorter", &[0, 5, 15, 30], Some(5), 3),
-        ("across the wrap", &[u32::MAX - 4, 0, 5, 15], Some(5), 1),
+        ("one", &[7.0], None, 0),
+        (
+            "steady, a short first",
+            &[0.0, 0.096, 0.196, 0.296, 0.396],
+            Some(0.1),
+            0,
+        ),
+        (
+            "jitter: the lower middle",
+            &[0.0, 0.1, 0.199, 0.302, 0.4],
+            Some(0.099),
+            0,
+        ),
+        ("one lost", &[0.0, 0.1, 0.2, 0.4, 0.5], Some(0.1), 1),
+        ("three lost", &[0.0, 0.1, 0.2, 0.3, 0.7, 0.8], Some(0.1), 3),
     ];
-    for (case, ticks, interval, lost) in cases {
-        let found = most_common_gap(ticks);
-        check!(found == interval, "{case}");
+    for (case, times, interval, lost) in cases {
+        let gaps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        let found = median(&gaps);
         check!(
-            found.map_or(0, |i| lost_records(ticks, i)) == lost,
+            found.map(|s| (s * 1e3).round()) == interval.map(|s| (s * 1e3).round()),
+            "{case}"
+        );
+        check!(
+            found.map_or(0, |i| lost_records(&gaps, i)) == lost,
             "{case}"
         );
     }

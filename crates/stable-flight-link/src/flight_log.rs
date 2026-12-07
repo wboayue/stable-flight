@@ -9,12 +9,13 @@
 //! The framing bounds the damage: a corrupted byte fails one frame's CRC, a torn write cuts
 //! one frame short, and the reader resumes at the next delimiter. A zero-filled gap (an SD
 //! card's unwritten block) reads as empty frames, which [`frames`] skips. A
-//! [`Record::tick`](crate::Record::tick) gap larger than the record interval counts the
-//! records lost.
+//! [`Record::time`](crate::Record::time) gap past the record interval shows records lost (the
+//! publisher paces records on measured time), and [`Record::tick`](crate::Record::tick) says
+//! which ticks they were.
 //!
-//! A log decodes only under the [`PROTOCOL_VERSION`](crate::PROTOCOL_VERSION) that wrote it: the record is postcard,
-//! which doesn't describe itself. [`DecodeError::Version`] names the version a log carries, and
-//! [`LogHeader::writer`] the build to check out to read it.
+//! A log decodes only under the [`PROTOCOL_VERSION`](crate::PROTOCOL_VERSION) that wrote it:
+//! the record is postcard, which doesn't describe itself. [`DecodeError::Version`] names the
+//! version a log carries, and [`LogHeader::writer`] the build to check out to read it.
 //!
 //! # Examples
 //!

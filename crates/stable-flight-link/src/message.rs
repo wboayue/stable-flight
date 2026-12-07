@@ -229,7 +229,7 @@ pub struct Output {
 /// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
-    /// This tick's number ([`TelemetryRecord::tick`]); a gap counts the ticks not sent.
+    /// This tick's number ([`TelemetryRecord::tick`]).
     pub tick: u32,
     /// When this tick started, from the first tick's start ([`TelemetryRecord::time`]).
     pub time: Duration,
