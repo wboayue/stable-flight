@@ -300,3 +300,64 @@ fn formats_a_table_row() {
         check!(line.matches('|').count() == table_row("d", &stats).matches('|').count());
     }
 }
+
+/// JSON's numbers rebuild the markdown row, a missing dip as null; CSV carries JSON's values
+/// (`report`'s tests).
+#[test]
+fn machine_formats_carry_the_table_numbers() {
+    let laid = LapStats {
+        plane_s: 426.2,
+        peak_sink_mps: 3.524,
+        handoff_dip_m: Some(4.04),
+        roll_rms_deg: 1.701,
+        pitch_rms_deg: 0.594,
+        peak_bank_deg: 22.24,
+        touchdown_m: 0.158,
+    };
+    let descent = LapStats {
+        handoff_dip_m: None,
+        ..laid
+    };
+    for stats in [laid, descent] {
+        let markdown = table_row("537-tB", &stats);
+        let mut output = Output::new(Format::Json, TABLE_HEADER);
+        let line = output.row("537-tB", &markdown, &stats.fields());
+        let values: serde_json::Value = serde_json::from_str(&line).expect("JSON");
+        check!(values["run"] == "537-tB");
+        check!(values["handoff_dip_m"].is_null() == stats.handoff_dip_m.is_none());
+        check!(
+            table_row("537-tB", &from_json(&values)) == markdown,
+            "{line}"
+        );
+    }
+}
+
+/// The metrics a JSON line holds, each by its column name.
+fn from_json(values: &serde_json::Value) -> LapStats {
+    let number = |name: &str| values[name].as_f64().map(|value| value as f32);
+    let required = |name: &str| number(name).expect(name);
+    LapStats {
+        plane_s: required("plane_s"),
+        peak_sink_mps: required("peak_sink_mps"),
+        handoff_dip_m: number("handoff_dip_m"),
+        roll_rms_deg: required("roll_rms_deg"),
+        pitch_rms_deg: required("pitch_rms_deg"),
+        peak_bank_deg: required("peak_bank_deg"),
+        touchdown_m: required("touchdown_m"),
+    }
+}
+
+/// Markdown unless `--format` says otherwise.
+#[test]
+fn prints_markdown_by_default() {
+    for (flags, format) in [
+        (&[][..], Some(Format::Markdown)),
+        (&["--format", "csv"][..], Some(Format::Csv)),
+        (&["--format", "json"][..], Some(Format::Json)),
+        (&["--format", "xml"][..], None),
+    ] {
+        let args = ["lap_stats", "a.csv"].iter().chain(flags);
+        let parsed = Args::try_parse_from(args).ok().map(|args| args.format);
+        check!(parsed == format, "{flags:?}");
+    }
+}

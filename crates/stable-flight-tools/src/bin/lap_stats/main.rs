@@ -1,5 +1,6 @@
 //! Plane-flight metrics of waypoint laps, from recorder CSVs (`--record` with
-//! `TailsitterColumns` or `QuadPlaneColumns`), as a markdown table to paste on an issue.
+//! `TailsitterColumns` or `QuadPlaneColumns`), as a markdown table to paste on an issue, or
+//! (`--format csv|json`) as data.
 //!
 //! Per CSV, over the rows in plane mode (`mode` 1):
 //!
@@ -19,8 +20,13 @@
 //! - **Peak bank:** the largest |roll|, in degrees.
 //! - **Touchdown:** horizontal distance from the first row to the last armed row, in m.
 //!
+//! CSV and JSON (`stable_flight_tools::report`) name them `run` (the file stem), `plane_s`,
+//! `peak_sink_mps`, `handoff_dip_m` (empty or `null` for none), `roll_rms_deg`,
+//! `pitch_rms_deg`, `peak_bank_deg`, and `touchdown_m`.
+//!
 //! ```text
 //! cargo run --release --bin lap_stats -- lap-branch.csv lap-main.csv
+//! cargo run --release --bin lap_stats -- --format json lap-*.csv
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -30,7 +36,7 @@ use clap::Parser;
 use thiserror::Error;
 
 use stable_flight_tools::recording::{PLANE_MODE, Recording, RecordingError};
-use stable_flight_tools::report::run_name;
+use stable_flight_tools::report::{Fields, Format, Output, json_number, run_name};
 use stable_flight_tools::stats::rms;
 
 #[cfg(test)]
@@ -50,6 +56,9 @@ struct Args {
     /// Recorder CSVs, one table row each.
     #[arg(required = true)]
     csvs: Vec<PathBuf>,
+    /// Output: a markdown table, CSV, or JSON lines.
+    #[arg(long, value_enum, default_value_t)]
+    format: Format,
 }
 
 /// Why a CSV has no lap metrics.
@@ -79,11 +88,20 @@ struct LapStats {
 
 fn main() {
     let args = Args::parse();
-    println!("{TABLE_HEADER}");
+    let mut output = Output::new(args.format, TABLE_HEADER);
+    if let Some(header) = output.header() {
+        println!("{header}");
+    }
     let mut failed = false;
     for path in &args.csvs {
         match read(path) {
-            Ok(stats) => println!("{}", table_row(&run_name(path), &stats)),
+            Ok(stats) => {
+                let name = run_name(path);
+                println!(
+                    "{}",
+                    output.row(&name, &table_row(&name, &stats), &stats.fields())
+                );
+            }
             Err(error) => {
                 eprintln!("{}: {error}", path.display());
                 failed = true;
@@ -119,6 +137,26 @@ fn table_row(name: &str, stats: &LapStats) -> String {
         stats.peak_bank_deg,
         stats.touchdown_m
     )
+}
+
+impl LapStats {
+    /// The metrics as CSV and JSON columns, in the table's order.
+    fn fields(&self) -> Fields {
+        let field = |name: &str, value: f32| (name.to_owned(), json_number(value));
+        vec![
+            field("plane_s", self.plane_s),
+            field("peak_sink_mps", self.peak_sink_mps),
+            (
+                "handoff_dip_m".to_owned(),
+                self.handoff_dip_m
+                    .map_or(serde_json::Value::Null, json_number),
+            ),
+            field("roll_rms_deg", self.roll_rms_deg),
+            field("pitch_rms_deg", self.pitch_rms_deg),
+            field("peak_bank_deg", self.peak_bank_deg),
+            field("touchdown_m", self.touchdown_m),
+        ]
+    }
 }
 
 /// The columns the metrics read, one row's worth.
