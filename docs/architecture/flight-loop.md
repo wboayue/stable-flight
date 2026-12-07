@@ -76,10 +76,10 @@ supplies pacing.
   last resort is flight termination); a land at the last position when the position was what
   was lost; for the descend
   ([#736](https://github.com/wboayue/stable-flight/issues/736)), PX4's thrust alone, 0.3 m/s²
-  below hover (`FlightTaskDescend`: on the sim it touched down at 3.4–9 m/s), a thrust band whose
-  top is hover (a hover estimate a little low or a cut in the air speeds the sink up for good with
-  little drag), and the land's `TouchdownDetector` (the drifting climb rate never reads
-  stopped). Its limit: once the climb rate has drifted as far as the sink rate, the descend
+  below hover (`FlightTaskDescend`: on the sim it touched down at 2.8–3.8 m/s, 3.9–8.2 m/s
+  without drag), a thrust band whose top is hover (with little drag it can't take back the sink
+  each thrust cut in the air adds: 1.7–3.9 m/s), and the land's `TouchdownDetector` (on the
+  ground the drifted climb rate reads 0.13–0.56 m/s, outside its 0.1 m/s band). Its limit: once the climb rate has drifted as far as the sink rate, the descend
   stalls (or doubles its speed, drifted the other way), about 75 s in at the sim's 0.013 m/s²
   drift.
 * **Guidance**: the outer loop. Turns a `ControlInput` into a `Setpoint` (attitude or rate) in
