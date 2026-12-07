@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Carries `ControlInput::Descend` (`DescendCommand`) and `ControlMode::Descend` (#736), in
-  `PROTOCOL_VERSION` 14.
+  `PROTOCOL_VERSION` 14. A link that goes quiet during a descend announces "Link quiet: landing".
 - Carries `ControlInput::AltitudeHold` and `ControlMode::AltitudeHold` (#441), in the same
   `PROTOCOL_VERSION` 11.
 - Autotune over the link (#307): `Uplink::Autotune(AutotuneRequest::{Start, Stop})` and

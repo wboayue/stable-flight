@@ -198,7 +198,10 @@ impl<T: LinkTx> TelemetryPublisher for LinkPublisher<'_, T> {
 /// What a ground station should tell the pilot when the failsafe enters `state`, flying `mode`.
 fn failsafe_status(state: FailsafeState, mode: ControlMode) -> Option<StatusText> {
     let text = match state {
-        FailsafeState::Fallback if mode == ControlMode::Land => "Link quiet: landing",
+        // A descend comes down without a height: the ground station shows it as a land.
+        FailsafeState::Fallback if matches!(mode, ControlMode::Land | ControlMode::Descend) => {
+            "Link quiet: landing"
+        }
         FailsafeState::Fallback => "Link quiet: holding position",
         FailsafeState::AwaitingSticks => "Link back: move the sticks to take control",
         FailsafeState::Primary => "Flying from the link",
