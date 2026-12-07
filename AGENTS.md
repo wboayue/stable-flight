@@ -80,7 +80,7 @@ cargo run -p stable-flight-sitl-realflight --example channel-sweep-realflight --
 cargo run -p stable-flight-sitl-realflight --example exchange-latency-realflight                           # time RealFlight exchanges alone
 cargo run -p stable-flight-sitl-realflight --example surface-probe-realflight                             # quadplane surface directions in flight (Cobra)
 cargo run --bin check_frames -- capture.csv   # capture vs the frame contract (--pitch-deg: body rotation, 90 for the eXplora; --sim xplane for X-Plane captures)
-cargo run --release --bin watch_run -- --pid <pid> --csv run.csv --floor-m 100 --radius-m 9000 --timeout-s 1800  # SIGTERM a run on a plane floor, radius, timeout, or disarm
+cargo run --release --bin watch_run -- --pid <pid> --csv run.csv --floor-m 100 --radius-m 9000 --timeout-s 1800 --json  # SIGTERM a run on a plane floor, radius, timeout, or disarm; exit status and JSON say which
 cargo run --release --bin lap_stats -- run.csv...  # plane lap metrics (peak sink, handoff dip, tracking RMS, bank, touchdown) as a markdown table
 cargo run --release --bin estimator_stats -- run.csv...  # estimator error (tilt, heading, height, climb), health, and worst airborne second as a markdown table
 cargo run --example extreme_3d_commander      # joystick smoke test (spektrum_commander: Spektrum mapping)

@@ -172,6 +172,7 @@ fn args(pid: u32, csv: &Path, limits: Limits) -> Args {
         csv: csv.to_path_buf(),
         limits,
         disarm_grace_s: 0.0,
+        json: false,
     }
 }
 
@@ -227,7 +228,10 @@ fn signals_the_run_on_each_trigger() {
         let mut run = Command::new("sleep").arg("30").spawn().expect("sleep runs");
         let outcome = watch(&args(run.id(), &csv, limits), Duration::from_millis(10));
         let status = run.wait().expect("sleep reaped");
-        check!(outcome.ok() == Some(Outcome::Stopped(expected)), "{name}");
+        check!(
+            outcome.ok().map(|o| o.ending) == Some(Ending::Stopped(expected)),
+            "{name}"
+        );
         check!(status.signal() == Some(15), "{name}");
     }
     std::fs::remove_dir_all(&dir).expect("cleaned up");
@@ -245,7 +249,9 @@ fn times_out_before_the_recording_appears() {
     let mut run = Command::new("sleep").arg("30").spawn().expect("sleep runs");
     let outcome = watch(&args(run.id(), &csv, limits), Duration::from_millis(10));
     let status = run.wait().expect("sleep reaped");
-    check!(outcome.ok() == Some(Outcome::Stopped(Stop::Timeout { timeout_s: 0.05 })));
+    let outcome = outcome.expect("a timeout");
+    check!(outcome.ending == Ending::Stopped(Stop::Timeout { timeout_s: 0.05 }));
+    check!(outcome.max_height_m == 0.0);
     check!(status.signal() == Some(15));
     std::fs::remove_dir_all(&dir).expect("cleaned up");
 }
@@ -272,14 +278,16 @@ fn reports_a_landing_whose_example_exits_in_the_grace() {
         ..args(pid, &csv, Limits::default())
     };
     let outcome = watch(&args, Duration::from_millis(10));
-    check!(outcome.ok() == Some(Outcome::Stopped(Stop::Disarmed { distance_m: 0.0 })));
+    let outcome = outcome.expect("a landing");
+    check!(outcome.ending == Ending::Stopped(Stop::Disarmed { distance_m: 0.0 }));
+    check!(outcome.max_height_m == 200.0);
     let status = reaper.join().expect("reaper joined").expect("sleep reaped");
     check!(status.success());
     std::fs::remove_dir_all(&dir).expect("cleaned up");
 }
 
-/// A run that ends by itself is reported, and one that ends before its CSV appears is an
-/// error.
+/// A run that ends by itself is reported with its highest point, one that recorded its landing
+/// first reports the landing, and one that ends before its CSV appears is an error.
 #[test]
 fn reports_a_run_that_exits_first() {
     let dir = temp_dir("exits");
@@ -293,6 +301,110 @@ fn reports_a_run_that_exits_first() {
 
     std::fs::write(&csv, format!("{HEADER}\n{}\n{}\n", CLIMB[0], CLIMB[1])).expect("written");
     let exited = watch(&args(ended.id(), &csv, ALL_LIMITS), poll);
-    check!(let Ok(Outcome::Exited { .. }) = exited);
+    let exited = exited.expect("an exit");
+    check!(exited.ending == Ending::Exited);
+    check!(exited.max_height_m == 200.0);
+
+    // Rows recorded before the exit are read first: a landing reports as one.
+    std::fs::write(
+        &csv,
+        format!("{HEADER}\n{}\n{}\n3.0,0,0,10,0,0\n", CLIMB[0], CLIMB[1]),
+    )
+    .expect("written");
+    let landed = watch(&args(ended.id(), &csv, ALL_LIMITS), poll).expect("a landing");
+    check!(landed.ending == Ending::Stopped(Stop::Disarmed { distance_m: 0.0 }));
     std::fs::remove_dir_all(&dir).expect("cleaned up");
+}
+
+/// `json` parsed, so a comparison ignores key order.
+fn parsed(json: &str) -> serde_json::Value {
+    serde_json::from_str(json).expect("valid JSON")
+}
+
+/// An ending: the outcome (or an error), the exit status, and the JSON report.
+type ReportCase = (&'static str, Result<Outcome, WatchError>, i32, &'static str);
+
+fn ran(ending: Ending) -> Result<Outcome, WatchError> {
+    Ok(Outcome {
+        ending,
+        after_s: 412.3,
+        max_height_m: 38.25,
+    })
+}
+
+/// Each ending exits with its own status and reports its fields as JSON: a landing succeeds, a
+/// limit, an exit on its own, or an error doesn't.
+#[test]
+fn reports_each_ending_with_its_own_status() {
+    let cases: [ReportCase; 6] = [
+        (
+            "disarmed",
+            ran(Ending::Stopped(Stop::Disarmed { distance_m: 0.164 })),
+            0,
+            r#"{"outcome":"disarmed","distance_m":0.164,"after_s":412.3,"max_height_m":38.25}"#,
+        ),
+        (
+            "floor",
+            ran(Ending::Stopped(Stop::Floor {
+                height_m: 87.25,
+                floor_m: 100.0,
+            })),
+            3,
+            r#"{"outcome":"floor","height_m":87.25,"floor_m":100.0,"after_s":412.3,"max_height_m":38.25}"#,
+        ),
+        (
+            "radius",
+            ran(Ending::Stopped(Stop::Radius {
+                distance_m: 9012.0,
+                radius_m: 9000.0,
+            })),
+            4,
+            r#"{"outcome":"radius","distance_m":9012.0,"radius_m":9000.0,"after_s":412.3,"max_height_m":38.25}"#,
+        ),
+        (
+            "timeout",
+            ran(Ending::Stopped(Stop::Timeout { timeout_s: 1800.0 })),
+            5,
+            r#"{"outcome":"timeout","timeout_s":1800.0,"after_s":412.3,"max_height_m":38.25}"#,
+        ),
+        (
+            "exited",
+            ran(Ending::Exited),
+            6,
+            r#"{"outcome":"exited","after_s":412.3,"max_height_m":38.25}"#,
+        ),
+        (
+            "error",
+            Err(WatchError::ExitedBeforeRecording),
+            1,
+            r#"{"outcome":"error","error":"the example exited before recording"}"#,
+        ),
+    ];
+    for (name, result, status, json) in cases {
+        let report = Report::new(&result);
+        check!(report.status == status, "{name}");
+        check!(parsed(&report.json) == parsed(json), "{name}");
+    }
+}
+
+/// The sentence stays as before: what tripped, or how long an exited run lasted.
+#[test]
+fn reports_each_ending_as_a_sentence() {
+    let landed = Report::new(&ran(Ending::Stopped(Stop::Disarmed { distance_m: 0.164 })));
+    check!(landed.sentence == "watch_run: disarmed 0.16 m from the start: SIGTERM");
+    let exited = Report::new(&ran(Ending::Exited));
+    check!(exited.sentence == "watch_run: example exited after 412 s (max height 38.2 m)");
+}
+
+/// A height that isn't a number is `null`, not an invalid JSON number.
+#[test]
+fn reports_a_nan_as_null() {
+    let report = Report::new(&Ok(Outcome {
+        ending: Ending::Exited,
+        after_s: 1.0,
+        max_height_m: f32::NAN,
+    }));
+    check!(
+        parsed(&report.json) == parsed(r#"{"outcome":"exited","after_s":1.0,"max_height_m":null}"#)
+    );
 }

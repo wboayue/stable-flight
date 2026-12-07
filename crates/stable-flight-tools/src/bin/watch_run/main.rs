@@ -10,12 +10,29 @@
 //!
 //! Disarming (an armed row, then a disarmed one: the landing) always stops the run, after
 //! `--disarm-grace-s` for the example to log its summary. SIGTERM, never a kill, lets the
-//! example hand control back to the simulator. If the example exits first, `watch_run` reports
-//! how long it ran and the highest point.
+//! example hand control back to the simulator.
+//!
+//! It prints how the run ended, how long it ran, and its highest point (`--json`: one JSON
+//! object), and exits with a status per ending, so a script or agent can tell a landing from a
+//! limit without reading the line:
+//!
+//! | Status | `outcome` | Ending | Extra JSON fields |
+//! |---|---|---|---|
+//! | 0 | `disarmed` | landed (armed, then disarmed) | `distance_m` |
+//! | 1 | `error` | couldn't watch (no CSV before the example exited, unreadable CSV, signal failed) | `error` |
+//! | 3 | `floor` | plane flight under `--floor-m` | `height_m`, `floor_m` |
+//! | 4 | `radius` | past `--radius-m` | `distance_m`, `radius_m` |
+//! | 5 | `timeout` | past `--timeout-s` | `timeout_s` |
+//! | 6 | `exited` | the example exited on its own: a scripted end or a crash, its log says which | |
+//!
+//! Rows the example recorded before exiting are read first, so a landing it recorded reports as
+//! `disarmed`. Every ending but `error` also has `after_s` (since `watch_run` started) and
+//! `max_height_m` (above the first row). Status 2 is a usage error. A value that isn't a number
+//! is `null`.
 //!
 //! ```text
 //! RUST_LOG=info ./target/release/examples/<example> ... --record run.csv > run.log 2>&1 &
-//! cargo run --release --bin watch_run -- --pid $! --csv run.csv --floor-m 100 --radius-m 9000 --timeout-s 1800 > run.watch &
+//! cargo run --release --bin watch_run -- --pid $! --csv run.csv --floor-m 100 --radius-m 9000 --timeout-s 1800 --json > run.watch &
 //! ```
 
 use std::fs::File;
@@ -50,6 +67,9 @@ struct Args {
     /// Wait after disarming before stopping, in s, for the example's exit summary.
     #[arg(long, default_value_t = 2.0)]
     disarm_grace_s: f32,
+    /// Print the ending as one JSON object rather than a sentence.
+    #[arg(long)]
+    json: bool,
 }
 
 /// The limits that stop a run, each off when `None`.
@@ -93,14 +113,60 @@ impl std::fmt::Display for Stop {
     }
 }
 
-/// How a watched run ended.
+impl Stop {
+    /// The exit status for this stop (module docs).
+    fn status(&self) -> i32 {
+        match self {
+            Self::Disarmed { .. } => 0,
+            Self::Floor { .. } => 3,
+            Self::Radius { .. } => 4,
+            Self::Timeout { .. } => 5,
+        }
+    }
+
+    /// The `outcome` name and this stop's own fields, for the JSON report.
+    fn json_fields(&self) -> (&'static str, Vec<(&'static str, f32)>) {
+        match *self {
+            Self::Floor { height_m, floor_m } => {
+                ("floor", vec![("height_m", height_m), ("floor_m", floor_m)])
+            }
+            Self::Radius {
+                distance_m,
+                radius_m,
+            } => (
+                "radius",
+                vec![("distance_m", distance_m), ("radius_m", radius_m)],
+            ),
+            Self::Timeout { timeout_s } => ("timeout", vec![("timeout_s", timeout_s)]),
+            Self::Disarmed { distance_m } => ("disarmed", vec![("distance_m", distance_m)]),
+        }
+    }
+}
+
+/// How a watched run ended, how long it ran, and its highest point.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Outcome {
+struct Outcome {
+    ending: Ending,
+    /// Since `watch_run` started, in s.
+    after_s: f32,
+    /// Above the first recorded row, in m; 0 before any row.
+    max_height_m: f32,
+}
+
+/// The way a watched run ended.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Ending {
     /// Stopped with SIGTERM.
     Stopped(Stop),
     /// The example exited on its own.
-    Exited { after_s: f32, max_height_m: f32 },
+    Exited,
 }
+
+/// Exit status for an example that exited on its own: neither a landing nor a limit, since a
+/// crash exits the same way.
+const EXITED_STATUS: i32 = 6;
+/// Exit status when the run couldn't be watched.
+const ERROR_STATUS: i32 = 1;
 
 /// Why a run couldn't be watched.
 #[derive(Debug, Error)]
@@ -117,31 +183,102 @@ enum WatchError {
 
 fn main() {
     let args = Args::parse();
-    match watch(&args, POLL) {
-        Ok(Outcome::Stopped(stop)) => println!("watch_run: {stop}: SIGTERM"),
-        Ok(Outcome::Exited {
+    let result = watch(&args, POLL);
+    let report = Report::new(&result);
+    let line = if args.json {
+        report.json
+    } else {
+        report.sentence
+    };
+    if result.is_err() && !args.json {
+        eprintln!("{line}");
+    } else {
+        println!("{line}");
+    }
+    process::exit(report.status);
+}
+
+/// What `main` prints and exits with for a watch's result.
+#[derive(Debug, PartialEq)]
+struct Report {
+    status: i32,
+    sentence: String,
+    json: String,
+}
+
+impl Report {
+    fn new(result: &Result<Outcome, WatchError>) -> Self {
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                return Self {
+                    status: ERROR_STATUS,
+                    sentence: format!("watch_run: {error}"),
+                    json: serde_json::json!({"outcome": "error", "error": error.to_string()})
+                        .to_string(),
+                };
+            }
+        };
+        let Outcome {
+            ending,
             after_s,
             max_height_m,
-        }) => println!(
-            "watch_run: example exited after {after_s:.0} s (max height {max_height_m:.1} m)"
-        ),
-        Err(error) => {
-            eprintln!("watch_run: {error}");
-            process::exit(1);
+        } = *outcome;
+        let (status, sentence, (name, mut fields)) = match ending {
+            Ending::Stopped(stop) => (
+                stop.status(),
+                format!("watch_run: {stop}: SIGTERM"),
+                stop.json_fields(),
+            ),
+            Ending::Exited => (
+                EXITED_STATUS,
+                format!(
+                    "watch_run: example exited after {after_s:.0} s (max height {max_height_m:.1} m)"
+                ),
+                ("exited", Vec::new()),
+            ),
+        };
+        fields.extend([("after_s", after_s), ("max_height_m", max_height_m)]);
+        let mut json = serde_json::Map::new();
+        json.insert("outcome".into(), name.into());
+        for (key, value) in fields {
+            json.insert(key.into(), json_number(value));
+        }
+        Self {
+            status,
+            sentence,
+            json: serde_json::Value::Object(json).to_string(),
         }
     }
+}
+
+/// `value` rounded to 3 decimals (mm, ms): an `f32` widened as is prints its binary error
+/// (412.29998779296875). Not a number is `null`.
+fn json_number(value: f32) -> serde_json::Value {
+    let rounded = (f64::from(value) * 1e3).round() / 1e3;
+    serde_json::Number::from_f64(rounded).map_or(serde_json::Value::Null, Into::into)
 }
 
 /// Watches `args.pid`'s CSV every `poll` until a limit trips (then SIGTERMs it) or it exits.
 fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
     let start = Instant::now();
     let elapsed_s = || start.elapsed().as_secs_f32();
+    let outcome = |ending, max_height_m| Outcome {
+        ending,
+        after_s: elapsed_s(),
+        max_height_m,
+    };
+    // The outcome is taken when the limit trips, before the disarm grace.
+    let stopped = |stop, max_height_m| {
+        let outcome = outcome(Ending::Stopped(stop), max_height_m);
+        stop_run(args, stop).map(|()| outcome)
+    };
     while !args.csv.exists() {
         if !alive(args.pid) {
             return Err(WatchError::ExitedBeforeRecording);
         }
         if let Some(stop) = args.limits.timed_out(elapsed_s()) {
-            return stop_run(args, stop);
+            return stopped(stop, 0.0);
         }
         thread::sleep(poll);
     }
@@ -150,15 +287,9 @@ fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
     let mut reader: Option<(Header, Watchdog)> = None;
     let mut chunk = Vec::new();
     loop {
-        if !alive(args.pid) {
-            return Ok(Outcome::Exited {
-                after_s: elapsed_s(),
-                max_height_m: reader.map_or(0.0, |(_, watchdog)| watchdog.max_height_m),
-            });
-        }
-        if let Some(stop) = args.limits.timed_out(elapsed_s()) {
-            return stop_run(args, stop);
-        }
+        // Checked before reading, so an example that exits has its last rows read: a landing
+        // it recorded before exiting reports as one.
+        let exited = !alive(args.pid);
         chunk.clear();
         file.read_to_end(&mut chunk)?;
         for line in lines.feed(&chunk) {
@@ -173,8 +304,17 @@ fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
                 continue;
             };
             if let Some(stop) = watchdog.observe(&row) {
-                return stop_run(args, stop);
+                return stopped(stop, watchdog.max_height_m);
             }
+        }
+        let max_height_m = reader
+            .as_ref()
+            .map_or(0.0, |(_, watchdog)| watchdog.max_height_m);
+        if exited {
+            return Ok(outcome(Ending::Exited, max_height_m));
+        }
+        if let Some(stop) = args.limits.timed_out(elapsed_s()) {
+            return stopped(stop, max_height_m);
         }
         thread::sleep(poll);
     }
@@ -182,14 +322,14 @@ fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
 
 /// SIGTERMs the example for `stop`, after the disarm grace when it landed. An example that
 /// exits by itself in the grace is stopped all the same.
-fn stop_run(args: &Args, stop: Stop) -> Result<Outcome, WatchError> {
+fn stop_run(args: &Args, stop: Stop) -> Result<(), WatchError> {
     if let Stop::Disarmed { .. } = stop {
         thread::sleep(Duration::from_secs_f32(args.disarm_grace_s.max(0.0)));
     }
     if !kill(&["-TERM", &args.pid.to_string()]) && alive(args.pid) {
         return Err(WatchError::Signal(args.pid));
     }
-    Ok(Outcome::Stopped(stop))
+    Ok(())
 }
 
 /// Whether `pid` is a running process (`kill -0`).

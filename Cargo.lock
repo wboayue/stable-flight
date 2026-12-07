@@ -1590,6 +1590,7 @@ dependencies = [
  "assert2",
  "clap",
  "plotters",
+ "serde_json",
  "stable-flight",
  "stable-flight-link",
  "stable-flight-sitl",
