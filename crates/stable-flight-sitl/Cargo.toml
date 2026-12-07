@@ -18,8 +18,9 @@ gilrs = "0.11.0"
 log.workspace = true
 signal-hook = "0.4.1"
 thiserror.workspace = true
-# Sidecar files beside a recording (`sidecar`, `RunSummary`).
-serde.workspace = true
+# Sidecar files beside a recording (`sidecar`, `RunSummary`, `autotune::results`); `std` for
+# the results' tagged enums.
+serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]

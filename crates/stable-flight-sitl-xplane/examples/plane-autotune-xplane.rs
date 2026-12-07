@@ -71,6 +71,7 @@ use stable_flight::{
 use stable_flight_link::LinkRx;
 use stable_flight_link::fc::{FcLink, FcPoller};
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
+use stable_flight_sitl::autotune::results::AutotuneLog;
 use stable_flight_sitl::autotune::{
     HostTiming, PlaneHome, PlaneTuneFlight, PlaneTuneSwitch, format_brief, is_inverted, log_event,
 };
@@ -154,7 +155,8 @@ struct Args {
     #[arg(long)]
     step_test: bool,
 
-    /// Writes every tick (`QuadPlaneColumns`) to this CSV, to diagnose a run.
+    /// Writes every tick (`QuadPlaneColumns`) to this CSV, to diagnose a run. The autotune's
+    /// results go beside it as data (`<stem>.autotune.jsonl`).
     #[arg(long)]
     record: Option<String>,
 
@@ -332,6 +334,7 @@ fn main() -> ExitCode {
         hold,
         poller,
         record: args.record.as_deref(),
+        results: AutotuneLog::beside(args.record.as_deref(), "plane-autotune-xplane"),
     };
     let exit = fly(&mut flight_loop, flight);
     info!("X-Plane: {:?}", flight_loop.vehicle().bridge().stats());
@@ -348,6 +351,8 @@ struct Flight<'a, R> {
     poller: FcPoller<'a, R>,
     /// `--record`'s path; the run summary goes beside it.
     record: Option<&'a str>,
+    /// The autotune's results, beside the recording.
+    results: AutotuneLog,
 }
 
 /// Where the run stands, as [`fly`] tracks it between ticks.
@@ -584,6 +589,10 @@ fn tune<V, G, S, M, T, R>(
         &event,
         SideConfig::<PlaneSide>::side(flight_loop.stabilizer().config()),
         "plane-autotune-xplane",
+    );
+    flight.results.write(
+        &event,
+        SideConfig::<PlaneSide>::side(flight_loop.stabilizer().config()),
     );
     match event {
         AutotuneEvent::StageFailed { reason, .. } => {
