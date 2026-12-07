@@ -23,6 +23,8 @@
   since priming, about the recorder's `wall_s`, and the stretches' total at exit.
 - Around the event a run measures, count the `wall_s` rows per wall-clock second too, and drop
   a run below about 245 Hz there ([finding](../../../docs/findings/low-tick-rate-slows-clocks.md)).
+  The recorder's `elapsed_s` is each tick's measured time since the previous one (4 ms at
+  250 Hz): rows well over it place a stall to the tick.
 - A release build skips less but doesn't stop it; RealFlight's own pacing is the larger cause
   ([realflight.md](realflight.md)). The runner drops time lost to a stall over 100 ms, so heavy
   `ticks skipped` in the exit log slows the clocks the same way.

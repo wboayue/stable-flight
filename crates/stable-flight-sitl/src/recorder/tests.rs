@@ -6,12 +6,14 @@ use stable_flight::nalgebra::{Matrix2, UnitQuaternion};
 use stable_flight::testing::RecordedTick;
 use stable_flight::{
     ActuatorCommand, AttitudeCommand, AttitudeSetpoint, BlendSetpoint, BodyRateSetpoint, Command,
-    ControlInput, ControlOutput, CruiseOutput, FlightMode, FlightModeReport, ModeRefusal,
-    PlaneSetpoint, RateCommand, RateSetpoint, Saturation, Setpoint, TelemetryPublisher, Vec2, Vec3,
-    VehicleState, WaypointCommand, WindEstimate,
+    ControlInput, ControlOutput, CruiseOutput, FailsafeState, FlightMode, FlightModeReport,
+    ModeRefusal, PlaneSetpoint, RateCommand, RateSetpoint, Saturation, Setpoint,
+    TelemetryPublisher, Vec2, Vec3, VehicleState, WaypointCommand, WindEstimate,
 };
 
-use super::{Columns, CopterColumns, CsvRecorder, QuadPlaneColumns, TailsitterColumns};
+use super::{
+    Columns, CopterColumns, CsvRecorder, LOOP_HEADER, QuadPlaneColumns, TailsitterColumns,
+};
 
 /// A level, armed tick with `setpoint` and `input`.
 fn tick(setpoint: Setpoint, input: ControlInput) -> RecordedTick {
@@ -102,7 +104,7 @@ fn check_shape<C: Columns>(columns: C) {
         .flat_map(|s| inputs().map(|i| tick(s, i)))
         .collect();
     let lines = recorded(columns, &ticks);
-    check!(lines[0].join(",") == format!("wall_s,{}", C::HEADER));
+    check!(lines[0].join(",") == format!("wall_s,{LOOP_HEADER},{}", C::HEADER));
     check!(lines.len() == ticks.len() + 1);
     for row in &lines[1..] {
         check!(row.len() == lines[0].len());
@@ -125,6 +127,90 @@ fn tailsitter_rows_match_the_header() {
 #[test]
 fn quadplane_rows_match_the_header() {
     check_shape(QuadPlaneColumns);
+}
+
+/// The loop fields' names, in [`LOOP_HEADER`]'s order.
+const LOOP_FIELDS: [&str; 9] = [
+    "elapsed_s",
+    "failsafe",
+    "sat_tilt",
+    "sat_thrust",
+    "sat_moment_x",
+    "sat_moment_y",
+    "sat_moment_z",
+    "sat_mixer_thrust",
+    "sat_mixer_moments",
+];
+
+/// `columns`' loop fields for one tick.
+fn loop_fields<C: Columns>(columns: C, tick: RecordedTick) -> [String; 9] {
+    let lines = recorded(columns, &[tick]);
+    LOOP_FIELDS.map(|name| field(&lines[0], &lines[1], name).to_owned())
+}
+
+/// A tick that overran (7 ms against a nominal 4 ms), flown by a failsafe's fallback, with the
+/// pitch rate loop saturated.
+fn overrun_fallback_tick() -> RecordedTick {
+    let mut tick = tick(attitude_setpoint(), attitude_sticks(0.0));
+    tick.elapsed = Duration::from_millis(7);
+    tick.failsafe = Some(FailsafeState::Fallback);
+    tick.saturation.moments[1] = true;
+    tick
+}
+
+#[test]
+fn every_column_set_records_the_measured_tick_failsafe_and_saturation() {
+    let expected = ["0.00700", "1", "0", "0", "0", "1", "0", "0", "0"].map(str::to_owned);
+    let tailsitter = TailsitterColumns {
+        view: UnitQuaternion::identity(),
+    };
+    check!(loop_fields(CopterColumns, overrun_fallback_tick()) == expected);
+    check!(loop_fields(tailsitter, overrun_fallback_tick()) == expected);
+    check!(loop_fields(QuadPlaneColumns, overrun_fallback_tick()) == expected);
+}
+
+#[test]
+fn encodes_each_failsafe_state() {
+    // (failsafe, expected `failsafe`)
+    let cases = [
+        (None, "NaN"),
+        (Some(FailsafeState::Primary), "0"),
+        (Some(FailsafeState::Fallback), "1"),
+        (Some(FailsafeState::AwaitingSticks), "2"),
+    ];
+    for (failsafe, expected) in cases {
+        let mut tick = tick(attitude_setpoint(), attitude_sticks(0.0));
+        tick.failsafe = failsafe;
+        check!(
+            loop_fields(CopterColumns, tick)[1] == expected,
+            "{failsafe:?}"
+        );
+    }
+}
+
+/// A saturation flag set alone, and the column recording it.
+type FlagCase = (fn(&mut Saturation), &'static str);
+
+#[test]
+fn records_each_saturation_flag_in_its_own_column() {
+    let cases: [FlagCase; 7] = [
+        (|s| s.tilt = true, "sat_tilt"),
+        (|s| s.thrust = true, "sat_thrust"),
+        (|s| s.moments[0] = true, "sat_moment_x"),
+        (|s| s.moments[1] = true, "sat_moment_y"),
+        (|s| s.moments[2] = true, "sat_moment_z"),
+        (|s| s.mixer_thrust = true, "sat_mixer_thrust"),
+        (|s| s.mixer_moments = true, "sat_mixer_moments"),
+    ];
+    for (set, column) in cases {
+        let mut tick = tick(attitude_setpoint(), attitude_sticks(0.0));
+        set(&mut tick.saturation);
+        let fields = loop_fields(CopterColumns, tick);
+        for (name, value) in LOOP_FIELDS.iter().zip(&fields).skip(2) {
+            let expected = if *name == column { "1" } else { "0" };
+            check!(value == expected, "{column} set: {name}");
+        }
+    }
 }
 
 #[test]
@@ -180,6 +266,23 @@ fn copter_columns_carry_the_attitude_setpoint_and_sticks() {
         check!(field(header, row, "yaw_rate") == "0.3000", "{scenario}");
         check!(field(header, row, "moment_z") == "0.0300", "{scenario}");
         check!(field(header, row, "altitude") == "5.000", "{scenario}");
+    }
+}
+
+#[test]
+fn copter_columns_record_the_flight_mode() {
+    // (flight mode, expected `mode`)
+    let cases = [
+        (FlightMode::Copter, "0"),
+        (FlightMode::Plane, "1"),
+        (FlightMode::ToPlane, "2"),
+        (FlightMode::ToCopter, "3"),
+    ];
+    for (mode, expected) in cases {
+        let mut tick = tick(attitude_setpoint(), attitude_sticks(0.0));
+        tick.flight_mode.mode = mode;
+        let lines = recorded(CopterColumns, &[tick]);
+        check!(field(&lines[0], &lines[1], "mode") == expected, "{mode:?}");
     }
 }
 
@@ -439,7 +542,7 @@ fn creates_the_file_with_its_header() {
     let csv = std::fs::read_to_string(&path).expect("file readable");
     std::fs::remove_file(&path).expect("file removed");
     check!(csv.lines().count() == 2);
-    check!(csv.starts_with("wall_s,armed,"));
+    check!(csv.starts_with("wall_s,elapsed_s,failsafe,"));
 }
 
 #[test]
@@ -481,7 +584,7 @@ fn a_failed_header_write_is_an_error() {
 
 #[test]
 fn a_failed_row_write_is_ignored() {
-    let header_len = "wall_s,".len() + CopterColumns::HEADER.len() + 1;
+    let header_len = "wall_s,".len() + LOOP_HEADER.len() + 1 + CopterColumns::HEADER.len() + 1;
     let writer = FailingWriter {
         budget: header_len,
         written: Vec::new(),

@@ -2,6 +2,9 @@ use assert2::check;
 
 use super::*;
 
+#[path = "../bin/common/recorded.rs"]
+mod recorded;
+
 /// A quadplane-like recording: a text column, a NaN gap, and a truncated last row.
 const CSV: &str = "wall_s,mode,altitude,sp_kind,lift_share,north_m,east_m
 0.0,0,1.0,attitude,NaN,0.0,0.0
@@ -82,5 +85,40 @@ fn splits_series_at_gaps_within_the_window() {
             recording.series(column, scale, window) == expected,
             "{column} {window:?}"
         );
+    }
+}
+
+/// Each column set's recording reads with the loop fields numeric: the measured tick, the
+/// failsafe's code, and the saturation flags.
+#[test]
+fn reads_the_loop_fields_of_each_column_set() {
+    use stable_flight::FlightMode;
+    use stable_flight::nalgebra::UnitQuaternion;
+    use stable_flight_sitl::recorder::{CopterColumns, QuadPlaneColumns, TailsitterColumns};
+
+    let ticks = [recorded::tick(FlightMode::Plane, Default::default())];
+    let tailsitter = TailsitterColumns {
+        view: UnitQuaternion::identity(),
+    };
+    let csvs = [
+        ("copter", recorded::csv(CopterColumns, &ticks)),
+        ("tailsitter", recorded::csv(tailsitter, &ticks)),
+        ("quadplane", recorded::csv(QuadPlaneColumns, &ticks)),
+    ];
+    // (column, expected value)
+    let expected = [
+        ("elapsed_s", 0.007),
+        ("failsafe", 1.0),
+        ("sat_tilt", 0.0),
+        ("sat_moment_y", 1.0),
+        ("mode", PLANE_MODE),
+    ];
+    for (set, csv) in csvs {
+        let recording = Recording::parse(&csv).expect("a recording");
+        check!(recording.rows().len() == 1, "{set}");
+        for (name, value) in expected {
+            let column = recording.require(name).expect(name);
+            check!(recording.rows()[0][column] == value, "{set}: {name}");
+        }
     }
 }

@@ -1,7 +1,8 @@
 //! Per-tick CSV recording of a flight, for reading a run after it lands.
 //!
 //! [`CsvRecorder`] is a [`TelemetryPublisher`] that writes one row per tick: `wall_s` (seconds
-//! since the recorder was made) followed by a [`Columns`] set's fields. Three sets ship:
+//! since the recorder was made), the loop's own fields (its measured tick time, failsafe state,
+//! and saturation: see [`CsvRecorder`]), then a [`Columns`] set's fields. Three sets ship:
 //! [`CopterColumns`], [`TailsitterColumns`], and [`QuadPlaneColumns`]. Fan it out with the
 //! link as the flight loop's telemetry, `(link, recorder)`.
 //!
@@ -23,11 +24,11 @@ use std::time::Instant;
 
 use stable_flight::nalgebra::UnitQuaternion;
 use stable_flight::{
-    ControlInput, FlightMode, Setpoint, TelemetryPublisher, TelemetryRecord, Vec2, Vec3,
-    WindEstimate, euler_angles,
+    ControlInput, FailsafeState, FlightMode, Saturation, Setpoint, TelemetryPublisher,
+    TelemetryRecord, Vec2, Vec3, WindEstimate, euler_angles,
 };
 
-/// The fields a [`CsvRecorder`] writes after `wall_s`.
+/// The fields a [`CsvRecorder`] writes after `wall_s` and the loop's fields.
 ///
 /// # Examples
 ///
@@ -51,7 +52,11 @@ use stable_flight::{
 ///
 /// let recorder = CsvRecorder::new(Some(Vec::new()), Climb).expect("header written");
 /// let csv = recorder.into_writer().expect("a writer");
-/// assert_eq!(csv, b"wall_s,altitude,thrust\n");
+/// assert_eq!(
+///     csv,
+///     b"wall_s,elapsed_s,failsafe,sat_tilt,sat_thrust,sat_moment_x,sat_moment_y,sat_moment_z,\
+///       sat_mixer_thrust,sat_mixer_moments,altitude,thrust\n"
+/// );
 /// ```
 pub trait Columns {
     /// The header's names, comma-separated, matching [`write_row`](Columns::write_row)'s fields.
@@ -69,6 +74,17 @@ pub trait Columns {
 }
 
 /// Writes one CSV row per tick to an optional writer; with none, publishing does nothing.
+///
+/// Each row starts with the tick's loop fields, the same for every [`Columns`] set:
+///
+/// - `wall_s`: seconds since the recorder was made.
+/// - `elapsed_s`: the measured time since the previous tick ([`TelemetryRecord::elapsed`]),
+///   longer than the nominal period when the loop overran.
+/// - `failsafe`: which commander a failsafe let fly ([`TelemetryRecord::failsafe`]): 0 the
+///   primary, 1 the fallback, 2 the fallback awaiting sticks, 9 other; NaN without a failsafe.
+/// - `sat_tilt`, `sat_thrust`, `sat_moment_x`/`sat_moment_y`/`sat_moment_z` (roll, pitch, yaw),
+///   `sat_mixer_thrust`, `sat_mixer_moments`: the tick's merged [`Saturation`] flags, 1 for
+///   saturated (all 0 while disarmed).
 ///
 /// A failed write loses diagnostics, not flight: it is ignored, never panics, and later ticks
 /// still try to write. Rows are buffered by `W` and flushed when it drops.
@@ -130,7 +146,7 @@ impl<C: Columns, W: Write> CsvRecorder<C, W> {
     /// If the header can't be written.
     pub fn new(mut out: Option<W>, columns: C) -> io::Result<Self> {
         if let Some(out) = &mut out {
-            writeln!(out, "wall_s,{}", columns.header())?;
+            writeln!(out, "wall_s,{LOOP_HEADER},{}", columns.header())?;
         }
         Ok(Self {
             out,
@@ -153,23 +169,66 @@ impl<C: Columns, W: Write> TelemetryPublisher for CsvRecorder<C, W> {
         let wall_s = self.start.elapsed().as_secs_f32();
         // A failed write loses diagnostics, not flight: ignore it.
         let _ = write!(out, "{wall_s:.4},")
+            .and_then(|()| write_loop_fields(out, record))
             .and_then(|()| self.columns.write_row(out, record))
             .and_then(|()| writeln!(out));
     }
 }
 
-/// A copter's attitude loops: body rates (rad/s), Euler angles (rad), altitude (m), moments,
-/// thrust (after the stabilizer's thrust curve), the attitude setpoint (rad; NaN for other
-/// setpoints), the stick yaw (`yaw` of attitude sticks, `yaw_rate` of rate sticks; NaN for
-/// other inputs), and the horizontal position and ground velocity (`north_m`, `east_m`,
-/// `vel_north_mps`, `vel_east_mps`), the wind estimate (`wind_*`; see [`TailsitterColumns`]),
-/// and the stick throttle (`stick_throttle`, as [`TailsitterColumns`]': in altitude hold, the
-/// climb stick).
+/// The loop fields [`CsvRecorder`] writes after `wall_s`, before a [`Columns`] set's.
+const LOOP_HEADER: &str = "elapsed_s,failsafe,sat_tilt,sat_thrust,sat_moment_x,sat_moment_y,sat_moment_z,sat_mixer_thrust,sat_mixer_moments";
+
+/// Writes [`LOOP_HEADER`]'s fields, each followed by a comma.
+fn write_loop_fields(out: &mut impl Write, record: &TelemetryRecord) -> io::Result<()> {
+    // `Saturation` is `#[non_exhaustive]`: a flag added to it needs a column here and in
+    // `LOOP_HEADER`.
+    let Saturation {
+        tilt,
+        thrust,
+        moments,
+        mixer_thrust,
+        mixer_moments,
+        ..
+    } = record.saturation;
+    write!(
+        out,
+        "{:.5},{},{},{},{},{},{},{},{},",
+        record.elapsed.as_secs_f32(),
+        failsafe_code(record.failsafe),
+        u8::from(tilt),
+        u8::from(thrust),
+        u8::from(moments[0]),
+        u8::from(moments[1]),
+        u8::from(moments[2]),
+        u8::from(mixer_thrust),
+        u8::from(mixer_moments),
+    )
+}
+
+/// A failsafe state as a number: 0 primary, 1 fallback, 2 awaiting sticks, 9 other; NaN without
+/// a failsafe.
+fn failsafe_code(failsafe: Option<FailsafeState>) -> f32 {
+    match failsafe {
+        None => f32::NAN,
+        Some(FailsafeState::Primary) => 0.0,
+        Some(FailsafeState::Fallback) => 1.0,
+        Some(FailsafeState::AwaitingSticks) => 2.0,
+        Some(_) => 9.0,
+    }
+}
+
+/// A copter's attitude loops: the flight mode (`mode`, coded as in [`TailsitterColumns`]), body
+/// rates (rad/s), Euler angles (rad), altitude (m), moments, thrust (after the stabilizer's
+/// thrust curve), the attitude setpoint (rad; NaN for other setpoints), the stick yaw (`yaw` of
+/// attitude sticks, `yaw_rate` of rate sticks; NaN for other inputs), and the horizontal
+/// position and ground velocity (`north_m`, `east_m`, `vel_north_mps`, `vel_east_mps`), the
+/// wind estimate (`wind_*`; see [`TailsitterColumns`]), and the stick throttle
+/// (`stick_throttle`, as [`TailsitterColumns`]': in altitude hold, the climb stick).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CopterColumns;
 
 impl Columns for CopterColumns {
-    const HEADER: &'static str = "armed,roll_rate,pitch_rate,yaw_rate,roll,pitch,heading,altitude,moment_x,moment_y,moment_z,thrust,sp_roll,sp_pitch,sp_heading,stick_yaw,north_m,east_m,vel_north_mps,vel_east_mps,wind_north_mps,wind_east_mps,wind_sd_north_mps,wind_sd_east_mps,stick_throttle";
+    const HEADER: &'static str = "armed,mode,roll_rate,pitch_rate,yaw_rate,roll,pitch,heading,altitude,moment_x,moment_y,moment_z,thrust,sp_roll,sp_pitch,sp_heading,stick_yaw,north_m,east_m,vel_north_mps,vel_east_mps,wind_north_mps,wind_east_mps,wind_sd_north_mps,wind_sd_east_mps,stick_throttle";
 
     fn write_row(&mut self, out: &mut impl Write, record: &TelemetryRecord) -> io::Result<()> {
         let state = record.state;
@@ -190,8 +249,9 @@ impl Columns for CopterColumns {
         };
         write!(
             out,
-            "{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4}",
+            "{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4}",
             u8::from(record.armed),
+            mode_code(record.flight_mode.mode),
             rates.x,
             rates.y,
             rates.z,
@@ -459,7 +519,6 @@ fn setpoint_fields(setpoint: &Setpoint) -> (&'static str, f32, f32, f32, f32, f3
     }
 }
 
-/// A flight mode as a number: 0 copter, 1 plane, 2 to plane, 3 to copter, 9 other.
 /// The wind estimate's north and east velocity and their standard deviations, in m/s; NaN
 /// without one.
 fn wind_fields(wind: Option<WindEstimate>) -> (f32, f32, f32, f32) {
@@ -474,6 +533,7 @@ fn wind_fields(wind: Option<WindEstimate>) -> (f32, f32, f32, f32) {
     )
 }
 
+/// A flight mode as a number: 0 copter, 1 plane, 2 to plane, 3 to copter, 9 other.
 fn mode_code(mode: FlightMode) -> u8 {
     match mode {
         FlightMode::Copter => 0,

@@ -2,6 +2,9 @@ use assert2::check;
 
 use super::*;
 
+#[path = "../../common/recorded.rs"]
+mod recorded;
+
 /// A quadplane-like recording: a text column, a NaN gap, and a truncated last row.
 const CSV: &str = "wall_s,mode,altitude,sp_kind,lift_share,north_m,east_m
 0.0,0,1.0,attitude,NaN,0.0,0.0
@@ -46,4 +49,19 @@ fn renders_a_recording() {
     std::fs::write(&bare, "wall_s,other\n0.0,1.0\n").expect("written");
     check!(render(&bare.to_string_lossy(), output, all).is_err());
     std::fs::remove_dir_all(&dir).expect("cleaned up");
+}
+
+/// A copter recording (`CopterColumns`), loop fields and all, draws its panels and its flight
+/// mode.
+#[test]
+fn draws_a_copter_recording() {
+    use stable_flight::{FlightMode, Vec3};
+    use stable_flight_sitl::recorder::CopterColumns;
+
+    let ticks: [_; 2] = std::array::from_fn(|_| recorded::tick(FlightMode::Copter, Vec3::zeros()));
+    let recording = Recording::parse(&recorded::csv(CopterColumns, &ticks)).expect("a recording");
+    check!(recording.rows().len() == ticks.len());
+    let titles: Vec<_> = panels(&recording).iter().map(|p| p.title).collect();
+    check!(titles.contains(&"flight mode"));
+    check!(titles.contains(&"altitude (m)"));
 }

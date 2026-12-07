@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `BUILD` (#731): the Stable Flight commit the crate was built from, with a hash of any
   uncommitted changes (`unknown` outside the repo). `RealTimeRunner` logs it before the first
   tick, so each run's log names its build.
+- Every recording has the loop's fields after `wall_s` (#745): `elapsed_s` (the measured time
+  since the previous tick), `failsafe` (0 primary, 1 fallback, 2 awaiting sticks; NaN without
+  a failsafe), and the merged saturation flags (`sat_tilt`, `sat_thrust`,
+  `sat_moment_x`/`_y`/`_z`, `sat_mixer_thrust`, `sat_mixer_moments`). `CsvRecorder` writes
+  them for any `Columns` set.
 
 ### Changed
 
@@ -35,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The recorders' `stick_yaw` and `stick_throttle` columns read `ControlInput::AltitudeHold`:
   its yaw stick, and its climb stick in `[-1, 1]` (#441).
 - `CopterColumns` ends with `stick_throttle`, as `TailsitterColumns` has it (#441).
+- `CopterColumns` records the flight `mode`, after `armed`, as the other sets do (#745).
 - The autotune log prints a plane fit's stiffness, damping, and control to two decimals (#694).
 
 ## [0.3.0] - 2026-11-12

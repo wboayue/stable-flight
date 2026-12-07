@@ -3,6 +3,9 @@ use assert2::check;
 
 use super::*;
 
+#[path = "../common/recorded.rs"]
+mod recorded;
+
 const HEADER: &str =
     "wall_s,armed,mode,altitude,climb_mps,roll,pitch,sp_kind,sp_roll,sp_pitch,north_m,east_m";
 
@@ -257,7 +260,8 @@ fn measures_touchdown_from_the_start() {
     assert_relative_eq!(stats(&ticks).touchdown_m, 5.0, epsilon = 1e-4);
 }
 
-/// A copter recording, a lap that never reaches plane, and one never armed have no metrics.
+/// A recording without a `mode` column, a lap that never reaches plane, and one never armed
+/// have no metrics.
 #[test]
 fn rejects_laps_without_plane_flight() {
     let copter = Recording::parse(
@@ -359,5 +363,33 @@ fn prints_markdown_by_default() {
         let args = ["lap_stats", "a.csv"].iter().chain(flags);
         let parsed = Args::try_parse_from(args).ok().map(|args| args.format);
         check!(parsed == format, "{flags:?}");
+    }
+}
+
+/// The tailsitter and quadplane sets' recordings, loop fields and all, give a lap's metrics.
+#[test]
+fn reads_the_recorders_plane_column_sets() {
+    use stable_flight::nalgebra::UnitQuaternion;
+    use stable_flight::{FlightMode, Vec3};
+    use stable_flight_sitl::recorder::{QuadPlaneColumns, TailsitterColumns};
+
+    let ticks = [
+        recorded::tick(FlightMode::Copter, Vec3::new(0.0, 0.0, 10.0)),
+        recorded::tick(FlightMode::Plane, Vec3::new(30.0, 40.0, 50.0)),
+    ];
+    let tailsitter = TailsitterColumns {
+        view: UnitQuaternion::identity(),
+    };
+    let csvs = [
+        ("tailsitter", recorded::csv(tailsitter, &ticks)),
+        ("quadplane", recorded::csv(QuadPlaneColumns, &ticks)),
+    ];
+    for (set, csv) in csvs {
+        let recording = Recording::parse(&csv).expect("a recording");
+        let stats = LapStats::from_recording(&recording);
+        check!(
+            stats.as_ref().map(|s| s.touchdown_m).ok() == Some(50.0),
+            "{set}: {stats:?}"
+        );
     }
 }

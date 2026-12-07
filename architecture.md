@@ -57,8 +57,7 @@ program as well as a person:
   at the sticks.
 * **Telemetry carries the loop's decisions:** `TelemetryRecord` holds the mode, failsafe state,
   saturation, and arm gate each tick, so a run is judged from its telemetry rather than inferred
-  from its motion. The recorder CSV doesn't keep all of them yet
-  ([#745](https://github.com/wboayue/stable-flight/issues/745)).
+  from its motion. The recorder CSV keeps them, with each tick's measured time.
 * **Tunables are params with declared ranges** (`ParamTable`, `ParamMetadata`): set by name over
   the link, or as config fields in code, both validated on entry, so a tuner stays inside the
   validated envelope.
