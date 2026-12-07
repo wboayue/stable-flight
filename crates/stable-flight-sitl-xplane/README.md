@@ -91,7 +91,8 @@ cargo run --release -p stable-flight-sitl-xplane --example copter-companion-xpla
 # Autotune of the Alia's hover on its lift rotors (the copter controllers): climbs to 20 m over
 # the spawn (flights/alia_hover.csv), searches roll and pitch rate, then angle, on slow steps,
 # prints the gains as an airframes.rs snippet, and lands. --step-test appends step tests;
-# --stages none --step-test measures the committed gains. Reset X-Plane's flight before each run.
+# --stages none --step-test measures the committed gains; --record run.csv also writes the
+# autotune's events and tuned gains to run.autotune.jsonl. Reset X-Plane's flight before each run.
 # Or: just fly-xplane-autotune --step-test
 cargo run --release -p stable-flight-sitl-xplane --example copter-autotune-xplane -- --step-test
 
@@ -99,7 +100,8 @@ cargo run --release -p stable-flight-sitl-xplane --example copter-autotune-xplan
 # offshore from Oceano (flights/alia_plane_tune.csv), tunes roll, then pitch, from an attitude
 # hold by the plane design, prints the gains as an airframes.rs snippet, flies home, transitions
 # back, and lands on the spawn. --step-test appends step tests; --stages none --step-test
-# measures the committed gains. About 25 minutes a run. Reset X-Plane's flight before each run.
+# measures the committed gains; --record writes run.autotune.jsonl as the hover's does. About 25
+# minutes a run. Reset X-Plane's flight before each run.
 # Or: just fly-xplane-plane-autotune --step-test
 cargo run --release -p stable-flight-sitl-xplane --example plane-autotune-xplane -- --step-test
 

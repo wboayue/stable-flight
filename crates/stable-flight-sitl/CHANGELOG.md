@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overruns, skipped ticks, and the host's slow stretches and time slow as data.
   `RealTimeRunner::summary` makes it from the returned `RunStats`, and
   `RunSummary::write_beside` writes it beside the recording as `<stem>.summary.json`.
+- `autotune::results` (#743): an autotune's events as data. `AutotuneLog` writes each
+  `AutotuneEvent` beside the recording as a line of `<stem>.autotune.jsonl` (fits, step
+  responses, judged and committed gains, failures with their reason, and every loop's tuned
+  gains on completion), each flushed as written; `AutotuneRecord` reads it back.
+  `TunedConfig::loop_gains` and `tuned_gains` give it each config's gains.
+- `sidecar::JsonLines` (#743): a JSON Lines sidecar, one object per line, flushed per line.
 - `sidecar` (#741): the convention for files beside a recording, `<stem>.<kind>` with JSON or
   JSON Lines in unit-suffixed keys (`sidecar::path`, `write_json`, `rounded`).
 - `recorder::RunMeta` (#742): what produced a recording (build, example, arguments, airframe,

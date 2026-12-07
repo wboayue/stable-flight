@@ -197,6 +197,14 @@ feedback and a search from the start gains were rejected (see the [design search
   the copter on a throttle that may not hold its height. Completion keeps the tuned gains, as both upstreams do by default (PX4's
   `MC_AT_APPLY`, ArduPilot's save on disarm); a stop after it, in the air or landed, reverts
   them. How the link carries it: [link.md](link.md#autotune-over-the-link).
+* **Results as data** (sitl's `autotune::results`): a simulator autotune writes each event
+  beside its recording as JSON Lines (`<stem>.autotune.jsonl`, a sidecar), ending in the tuned
+  gains of every loop on completion, so a tuner takes medians over runs from data, not log
+  lines. The file maps each event to its own serializable records instead of deriving serde on
+  core's tuning types: most have none, core's serde is the link's wire format, a derived `Stat`
+  would write its running sum rather than its mean, and the file's units and rounding are the
+  sidecar convention's. On board, the link's `AutotuneReport` carries the results instead
+  ([link.md](link.md#autotune-over-the-link)).
 * **Robustness:** the claim is that the method, not one tune, transfers to hardware, so the sim
   checks it on a table of plants (airframes × delay, gyro noise, trim moments) from a low and a
   high start, each result held to the published step targets on its own plant

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The autotune examples (copter and plane) with `--record x.csv` also write the autotune's
+  results as `x.autotune.jsonl` (#743): each fit, judged gain, and stage result, and every
+  loop's tuned gains on completion.
 - The examples that take `--record x.csv` also write the run summary as `x.summary.json`
   (#741): ticks, average rate, overruns, skipped ticks, and slow stretches.
 - The examples that take `--record x.csv` write what produced the run as `x.meta.json` before

@@ -158,7 +158,8 @@ cargo run -p stable-flight-bridge -- --vehicle-type tailsitter
 # --step-test appends step tests of roll/pitch/yaw rate and roll/pitch angle and logs a
 # response summary per loop (--stages none --step-test: the airframe's gains); --rate-p-scale starts
 # from bad rate gains;
-# --record run.csv writes every tick (rates, angles, moments, setpoint) for diagnosis.
+# --record run.csv writes every tick (rates, angles, moments, setpoint) for diagnosis, and
+# the autotune's events and tuned gains as data to run.autotune.jsonl.
 # RUST_LOG=info,copter_autotune_realflight=debug logs each stage's status every second and each step.
 # Or: just fly-autotune
 cargo run -p stable-flight-sitl-realflight --example copter-autotune-realflight -- --step-test
@@ -176,7 +177,8 @@ cargo run -p stable-flight-sitl-realflight --example copter-autotune-realflight 
 # fit and verify pair, prints the tuned gains as an airframes.rs snippet, flies home in plane,
 # transitions back, hovers over the start, and lands there; a breach hovers where it is and lands there.
 # --step-test appends roll/pitch rate and angle step tests (--stages none --step-test: the
-# airframe's gains); --rate-scale starts from scaled rate gains; --record writes TailsitterColumns.
+# airframe's gains); --rate-scale starts from scaled rate gains; --record writes TailsitterColumns
+# (and tune.autotune.jsonl, the autotune's events and tuned gains).
 # Or: just fly-plane-autotune
 cargo run -p stable-flight-sitl-realflight --example plane-autotune-realflight -- --record tune.csv
 cargo run -p stable-flight-sitl-realflight --example plane-autotune-realflight -- --stages none --step-test
