@@ -28,8 +28,7 @@
 //! Rows the example recorded before exiting are read first, so a landing (or a limit) it recorded
 //! reports as one, unsignaled. Every ending but `error` also has `after_s` (since `watch_run`
 //! started), `max_height_m` (above the first row), and `signaled` (whether `watch_run` sent the
-//! example SIGTERM). Status 2 is a usage error. A value that
-//! isn't a number is `null`.
+//! example SIGTERM). Status 2 is a usage error. A value that isn't a number is `null`.
 //!
 //! ```text
 //! RUST_LOG=info ./target/release/examples/<example> ... --record run.csv > run.log 2>&1 &
