@@ -789,81 +789,90 @@ fn a_hover_that_loses_its_height_descends_and_disarms_on_the_ground() {
         ("from 11 m", 0.0, 0.0),
         ("from 26 m", 6.0, 0.0),
     ];
-    for (what, climb_s, sink_s) in rows {
-        for seed in [0, 10] {
-            let flight = move |t: f32| {
-                let climb = if t < 4.0 + climb_s {
-                    1.0
-                } else if t < 4.0 + climb_s + sink_s {
-                    -1.0
-                } else {
-                    0.0
-                };
-                ControlInput::AltitudeHold(AltitudeHoldCommand {
-                    climb,
-                    ..Default::default()
-                })
+    // The airframe's drag, and none: without drag the climb rate drifts the other way and the
+    // vehicle touches down faster than the descend's sink rate, 1.04–1.99 m/s measured (#736),
+    // so that case is held only to touching down and disarming on the ground.
+    let drags = [("its drag", None), ("no drag", Some(0.0))];
+    for ((what, climb_s, sink_s), (drag, drag_n_per_mps), seed) in rows
+        .into_iter()
+        .flat_map(|row| drags.into_iter().map(move |drag| (row, drag)))
+        .flat_map(|(row, drag)| [0, 10].map(|seed| (row, drag, seed)))
+    {
+        let flight = move |t: f32| {
+            let climb = if t < 4.0 + climb_s {
+                1.0
+            } else if t < 4.0 + climb_s + sink_s {
+                -1.0
+            } else {
+                0.0
             };
-            let plant = Plant::clean(airframes::quad_x());
-            let sensors = SensorModelConfig {
-                seed,
+            ControlInput::AltitudeHold(AltitudeHoldCommand {
+                climb,
                 ..Default::default()
-            };
-            let estimator = Losing {
-                filter: ComplementaryFilter::default(),
-                lost: Some(Sensor::Barometer),
-                after_s: LOST_S,
-                elapsed_s: 0.0,
-            };
-            let mut flight_loop = sensed_loop_with(
-                &plant,
-                sensors,
-                ClimbThen::new(flight),
-                estimator,
-                FlyOn::Estimate,
-                EstimatorFailsafeConfig::default(),
-            );
-            let mut descending = false;
-            let mut level = true;
-            let mut touchdown = None;
-            let mut last_climb_mps = 0.0;
-            let mut disarm = None;
-            fly(&mut flight_loop, 90.0, |flight_loop, t| {
-                let truth = flight_loop.vehicle().truth();
-                descending |= flight_loop.commander().is_descending();
-                if !descending || disarm.is_some() {
-                    last_climb_mps = truth.velocity_mps.z;
-                    return;
-                }
-                if let Setpoint::Attitude(setpoint) = flight_loop.setpoint() {
-                    level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
-                }
-                if touchdown.is_none() && truth.position_m.z < ON_GROUND_M {
-                    touchdown = Some((t, -last_climb_mps));
-                }
-                if !flight_loop.armed() {
-                    disarm = Some((t, truth.position_m.z));
-                }
-                last_climb_mps = truth.velocity_mps.z;
-            });
-            let row =
-                format!("{what}, seed {seed}: touched down {touchdown:?}, disarmed {disarm:?}");
-            let (Some((touchdown_s, sink_mps)), Some((disarm_s, disarm_m))) = (touchdown, disarm)
-            else {
-                panic!("{row}: should descend, touch down, and disarm");
-            };
-            check!(level, "{row}: asked for a tilt");
-            check!(
-                sink_mps < TOUCHDOWN_MPS,
-                "{row}: touched down at {sink_mps:.2} m/s"
-            );
-            check!(disarm_m < ON_GROUND_M, "{row}: disarmed {disarm_m:.2} m up");
-            check!(
-                disarm_s - touchdown_s < DISARM_WITHIN_S,
-                "{row}: disarmed {:.2} s after touchdown",
-                disarm_s - touchdown_s
-            );
+            })
+        };
+        let mut plant = Plant::clean(airframes::quad_x());
+        if let Some(drag_n_per_mps) = drag_n_per_mps {
+            plant.airframe.model.drag_n_per_mps = drag_n_per_mps;
         }
+        let sensors = SensorModelConfig {
+            seed,
+            ..Default::default()
+        };
+        let estimator = Losing {
+            filter: ComplementaryFilter::default(),
+            lost: Some(Sensor::Barometer),
+            after_s: LOST_S,
+            elapsed_s: 0.0,
+        };
+        let mut flight_loop = sensed_loop_with(
+            &plant,
+            sensors,
+            ClimbThen::new(flight),
+            estimator,
+            FlyOn::Estimate,
+            EstimatorFailsafeConfig::default(),
+        );
+        let mut descending = false;
+        let mut level = true;
+        let mut touchdown = None;
+        let mut last_climb_mps = 0.0;
+        let mut disarm = None;
+        fly(&mut flight_loop, 90.0, |flight_loop, t| {
+            let truth = flight_loop.vehicle().truth();
+            descending |= flight_loop.commander().is_descending();
+            if !descending || disarm.is_some() {
+                last_climb_mps = truth.velocity_mps.z;
+                return;
+            }
+            if let Setpoint::Attitude(setpoint) = flight_loop.setpoint() {
+                level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
+            }
+            if touchdown.is_none() && truth.position_m.z < ON_GROUND_M {
+                touchdown = Some((t, -last_climb_mps));
+            }
+            if !flight_loop.armed() {
+                disarm = Some((t, truth.position_m.z));
+            }
+            last_climb_mps = truth.velocity_mps.z;
+        });
+        let row =
+            format!("{what}, {drag}, seed {seed}: touched down {touchdown:?}, disarmed {disarm:?}");
+        let (Some((touchdown_s, sink_mps)), Some((disarm_s, disarm_m))) = (touchdown, disarm)
+        else {
+            panic!("{row}: should descend, touch down, and disarm");
+        };
+        check!(level, "{row}: asked for a tilt");
+        check!(
+            drag_n_per_mps.is_some() || sink_mps < TOUCHDOWN_MPS,
+            "{row}: touched down at {sink_mps:.2} m/s"
+        );
+        check!(disarm_m < ON_GROUND_M, "{row}: disarmed {disarm_m:.2} m up");
+        check!(
+            disarm_s - touchdown_s < DISARM_WITHIN_S,
+            "{row}: disarmed {:.2} s after touchdown",
+            disarm_s - touchdown_s
+        );
     }
 }
 
