@@ -64,6 +64,7 @@ use stable_flight::tuning::autotune::{
 use stable_flight::{Configurable, FlightLoop};
 use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
+use stable_flight_sitl::autotune::results::AutotuneLog;
 use stable_flight_sitl::autotune::{HostTiming, ThenLand, format_brief, is_inverted, log_event};
 use stable_flight_sitl::cli::parse_param;
 use stable_flight_sitl::commanders::ScriptCommander;
@@ -121,7 +122,8 @@ struct Args {
     step_test: bool,
 
     /// Writes every tick (body rates, angles, moments, setpoint; `CopterColumns`) to this CSV,
-    /// to diagnose a run.
+    /// to diagnose a run. The autotune's results go beside it as data
+    /// (`<stem>.autotune.jsonl`).
     #[arg(long)]
     record: Option<String>,
 
@@ -260,6 +262,7 @@ fn main() -> ExitCode {
     let mut state_lost = false;
     let mut finished = false;
     let mut searched = Vec::new();
+    let mut results = AutotuneLog::beside(args.record.as_deref(), "copter-autotune-xplane");
     let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
         // Inverted, in any phase (climb, tune, landing), the vehicle never touches down to end
         // the run.
@@ -356,6 +359,7 @@ fn main() -> ExitCode {
             flight_loop.stabilizer().config(),
             "copter-autotune-xplane",
         );
+        results.write(&event, flight_loop.stabilizer().config());
         if let AutotuneEvent::StageDone {
             target,
             outcome,

@@ -3,7 +3,8 @@
 //! come home ([`PlaneTuneFlight`]), the checks a run stops or starts on ([`is_inverted`],
 //! [`ThenLand::at_hover_point`]), the host's timing passed to the supervisor ([`HostTiming`]),
 //! and the log of each [`AutotuneEvent`] ([`log_event`]), down to the tuned gains printed for
-//! pasting into an airframe ([`TunedConfig`]). Each backend's
+//! pasting into an airframe ([`TunedConfig`]), and the same events as data beside the recording
+//! ([`results`]). Each backend's
 //! autotune example wires its own vehicle around them.
 
 use std::cell::{Cell, RefCell};
@@ -28,7 +29,9 @@ use stable_flight::{
 
 use crate::commanders::ScriptCommander;
 use crate::runner::RunStats;
+use results::LoopGains;
 
+pub mod results;
 #[cfg(test)]
 mod tests;
 
@@ -535,14 +538,22 @@ impl HostTiming {
     }
 }
 
-/// A stabilizer config an autotune tunes, as [`log_event`] prints it: a stage's gains, and the
-/// tuned gains laid out like an airframe's for pasting.
+/// A stabilizer config an autotune tunes, as [`log_event`] prints it and
+/// [`AutotuneLog`](results::AutotuneLog) writes it: a stage's gains, and the tuned gains laid
+/// out like an airframe's for pasting.
 pub trait TunedConfig {
     /// A stage's gains ([`AutotuneEvent`]'s `G`).
     type Gains: Debug;
 
     /// `gains` as an airframe writes them.
     fn format_gains(gains: &Self::Gains) -> String;
+
+    /// `gains` as the results sidecar writes them.
+    fn loop_gains(gains: &Self::Gains) -> LoopGains;
+
+    /// Every loop an autotune can tune, named as the log names it, with its gains in this
+    /// config, in the order an airframe lists them.
+    fn tuned_gains(&self) -> Vec<(String, Self::Gains)>;
 
     /// The tuned gains, headed by `source`, the example that tuned them.
     fn airframe_snippet(&self, source: &str) -> String;
@@ -729,6 +740,24 @@ fn format_mean(stat: &Stat, scale: f32) -> String {
 impl TunedConfig for CopterStabilizerConfig {
     type Gains = Gains;
 
+    fn loop_gains(gains: &Gains) -> LoopGains {
+        LoopGains::from(gains)
+    }
+
+    fn tuned_gains(&self) -> Vec<(String, Gains)> {
+        [
+            TunedLoop::RollRate,
+            TunedLoop::PitchRate,
+            TunedLoop::YawRate,
+            TunedLoop::Roll,
+            TunedLoop::Pitch,
+            TunedLoop::Heading,
+        ]
+        .into_iter()
+        .map(|target| (format!("{target:?}"), target.gains(self)))
+        .collect()
+    }
+
     fn format_gains(gains: &Gains) -> String {
         format!(
             "Gains {{ p: {:.4}, i: {:.4}, d: {:.4} }}",
@@ -772,6 +801,17 @@ impl TunedConfig for CopterStabilizerConfig {
 /// A plane's roll and pitch: [`PlaneAxisGains`], and a `PlaneStabilizerConfig` snippet.
 impl TunedConfig for PlaneStabilizerConfig {
     type Gains = PlaneAxisGains;
+
+    fn loop_gains(gains: &PlaneAxisGains) -> LoopGains {
+        LoopGains::from(gains)
+    }
+
+    fn tuned_gains(&self) -> Vec<(String, PlaneAxisGains)> {
+        [PlaneLoop::Roll, PlaneLoop::Pitch]
+            .into_iter()
+            .map(|target| (format!("{target:?}"), target.gains(self)))
+            .collect()
+    }
 
     fn format_gains(gains: &PlaneAxisGains) -> String {
         format!(

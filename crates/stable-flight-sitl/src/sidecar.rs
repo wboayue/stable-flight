@@ -8,6 +8,7 @@
 //! |---|---|---|
 //! | `summary.json` | the runner's ticks, rate, stalls, and slow stretches | [`RunSummary`](crate::runner::RunSummary) |
 //! | `meta.json` | the build, example, arguments, airframe, and changed params | [`RunMeta`](crate::recorder::RunMeta) |
+//! | `autotune.jsonl` | an autotune's events: fits, judged gains, stage results, tuned gains | [`AutotuneLog`](crate::autotune::results::AutotuneLog) |
 //!
 //! The format, for every kind:
 //!
@@ -16,9 +17,9 @@
 //! - Keys are snake_case, and a physical quantity carries its unit suffix (`elapsed_s`,
 //!   `average_hz`). A value that doesn't exist is `null`.
 //! - Numbers are rounded to 3 decimals ([`rounded`]): an `f32` widened as is would print its
-//!   binary error (412.29998779296875). A param value is the exception: it is a setting to
-//!   reproduce, so it is written as its `f32`, whose shortest round-trip form has no binary
-//!   error.
+//!   binary error (412.29998779296875). A value to reproduce or paste back into code, a param
+//!   value or an autotune's gains, is the exception: it is written as its `f32`, whose shortest
+//!   round-trip form has no binary error (0.0012, not 0.001).
 //! - Adding a key isn't breaking; renaming or removing one is.
 //!
 //! No `--record` means no sidecar. A failed write loses diagnostics, not flight: callers log it
@@ -89,6 +90,80 @@ pub fn write_json(
     out.write_all(b"\n")?;
     out.flush()?;
     Ok(Some(path))
+}
+
+/// A JSON Lines sidecar: one compact JSON object per [`write`](Self::write), each flushed as it
+/// is written, so a run that is killed keeps every line before it. With no recording, writes
+/// nothing.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight_sitl::sidecar::JsonLines;
+///
+/// let mut lines = JsonLines::new(Some(Vec::new()));
+/// lines.write(&[1, 2])?;
+/// lines.write(&"done")?;
+/// let out = lines.into_writer().expect("a writer");
+/// assert_eq!(String::from_utf8(out)?, "[1,2]\n\"done\"\n");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug)]
+pub struct JsonLines<W: Write = BufWriter<File>> {
+    out: Option<W>,
+    path: Option<PathBuf>,
+}
+
+impl JsonLines {
+    /// Creates (or replaces) the `kind` sidecar beside `record` (e.g. `"autotune.jsonl"`); with
+    /// no `record`, a sidecar that writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error when the file can't be created.
+    pub fn create(record: Option<impl AsRef<Path>>, kind: &str) -> io::Result<Self> {
+        let Some(record) = record else {
+            return Ok(Self::new(None));
+        };
+        let path = path(record.as_ref(), kind);
+        let out = BufWriter::new(File::create(&path)?);
+        Ok(Self {
+            out: Some(out),
+            path: Some(path),
+        })
+    }
+}
+
+impl<W: Write> JsonLines<W> {
+    /// Lines written to `out`; `None` writes nothing.
+    pub fn new(out: Option<W>) -> Self {
+        Self { out, path: None }
+    }
+
+    /// The sidecar's path, when [`create`](JsonLines::create)d beside a recording.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// Writes `value` as one line of compact JSON and flushes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error when the line can't be written or flushed, or `value` can't be
+    /// serialized.
+    pub fn write(&mut self, value: &impl Serialize) -> io::Result<()> {
+        let Some(out) = &mut self.out else {
+            return Ok(());
+        };
+        serde_json::to_writer(&mut *out, value)?;
+        out.write_all(b"\n")?;
+        out.flush()
+    }
+
+    /// The writer, if any.
+    pub fn into_writer(self) -> Option<W> {
+        self.out
+    }
 }
 
 /// `value` rounded to 3 decimals (ms, mm, mHz), or `None` when it isn't finite: a sidecar writes
