@@ -21,6 +21,11 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
+    # The justfile's `coverage_toolchain`, installed before rust-cache so the cache keys on it.
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: nightly-2026-10-06
+        components: llvm-tools-preview
     - uses: Swatinem/rust-cache@v2
     - uses: taiki-e/install-action@v2
       with:
@@ -34,9 +39,9 @@ jobs:
 
     - name: coverage
       # `just cover` (pinned nightly, line and branch coverage) as lcov for Coveralls.
-      run: just cover --lcov --output-path coverage/lcov.info
+      run: just cover --lcov --output-path lcov.info
 
     - name: upload to Coveralls
       uses: coverallsapp/github-action@v2
       with:
-        file: coverage/lcov.info
+        file: lcov.info

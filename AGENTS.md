@@ -64,7 +64,7 @@ cargo fmt --all
 just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), sim; then fw-build
 just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash
 just cover                                    # line + branch coverage (cargo-llvm-cov, pinned nightly) → target/llvm-cov/html
-cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main)  # mutants on changed lines (Criticality levels)
+cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml)
 just bridge                                   # native link ⇄ MAVLink for QGC (--link-bind/--link-peer/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle/--log)
 just fly-manual | fly-auto | fly-autotune      # RealFlight QuadCopterX: joystick, waypoint script, autotune (--airframe titan-cobra)
 just fly-companion | link-pilot                # copter flown from the link; link_pilot plays the companion (or just bridge + QGC)
@@ -298,8 +298,8 @@ file takes the level of its row; a new file takes its module's.
 
 | Level | A fault can | Code |
 |---|---|---|
-| **High** | crash the vehicle, fly it away, or keep it from disarming | core `flight_loop`, `commanders/{failsafe,estimator_failsafe,touchdown}`, `estimation` (not `synthetic`, `test_support`), `controllers`, `guidance`, `stabilizers` (not `*/tuning`, `*/params`), `mixers`, `math`, `view`, `composition`, `lib.rs` |
-| **Medium** | spoil a flight or a tune the high-level code then catches | core `tuning`, `stabilizers/*/{tuning,params}`, `params`, other `commanders`; `stable-flight-link`, `stable-flight-mavlink` |
+| **High** | crash the vehicle, fly it away, or keep it from disarming | core `flight_loop`, `commanders/{failsafe,estimator_failsafe,touchdown}`, `estimation` (not `synthetic`, `test_support`), `controllers`, `guidance`, `stabilizers` (not `*/tuning`), `mixers`, `math`, `view`, `composition`, `lib.rs`; `firmware/<board>` (no host tests: flown, not measured) |
+| **Medium** | spoil a flight or a tune that High code then catches | core `tuning`, `stabilizers/*/tuning`, `params` and every `*/params.rs`, `timing`, other `commanders`; `stable-flight-link`, `stable-flight-mavlink` |
 | **Low** | cost a simulator run or a ground station view | sitl and its backends, bridge, tools, sim, core `testing` and `estimation/{synthetic,test_support}` |
 
 - **High:** every branch the PR adds or changes is covered, and no mutant of a changed line
