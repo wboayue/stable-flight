@@ -72,7 +72,7 @@ struct Args {
     disarm_grace_s: f32,
     /// Wait after SIGTERM, at most this long in s, for the example to exit and write its run
     /// summary.
-    #[arg(long, default_value_t = 5.0)]
+    #[arg(long, default_value_t = 5.0, value_parser = wait_s)]
     exit_wait_s: f32,
     /// Print the ending as one JSON object rather than a sentence.
     #[arg(long)]
@@ -358,7 +358,7 @@ fn stop_run(args: &Args, stop: Stop) -> Result<(), WatchError> {
     if !kill(&["-TERM", &args.pid.to_string()]) && alive(args.pid) {
         return Err(WatchError::Signal(args.pid));
     }
-    let deadline = Instant::now() + Duration::from_secs_f32(args.exit_wait_s.max(0.0));
+    let deadline = Instant::now() + Duration::from_secs_f32(args.exit_wait_s);
     while alive(args.pid) && Instant::now() < deadline {
         thread::sleep(EXIT_POLL);
     }

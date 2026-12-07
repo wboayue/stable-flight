@@ -505,6 +505,11 @@ fn rejects_waits_that_are_not_a_duration() {
         ("--disarm-grace-s", "1e20", false),
         ("--disarm-grace-s", "NaN", false),
         ("--disarm-grace-s", "-1", false),
+        ("--exit-wait-s", "5", true),
+        ("--exit-wait-s", "inf", false),
+        ("--exit-wait-s", "1e20", false),
+        ("--exit-wait-s", "NaN", false),
+        ("--exit-wait-s", "-1", false),
     ];
     for (flag, value, accepted) in rows {
         let parsed = Args::try_parse_from([
