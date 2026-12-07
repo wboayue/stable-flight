@@ -68,7 +68,7 @@ struct Args {
     #[command(flatten)]
     limits: Limits,
     /// Wait after disarming before stopping, in s, for the example's exit summary.
-    #[arg(long, default_value_t = 2.0)]
+    #[arg(long, default_value_t = 2.0, value_parser = wait_s)]
     disarm_grace_s: f32,
     /// Wait after SIGTERM, at most this long in s, for the example to exit and write its run
     /// summary.
@@ -77,6 +77,20 @@ struct Args {
     /// Print the ending as one JSON object rather than a sentence.
     #[arg(long)]
     json: bool,
+}
+
+/// The longest wait `watch_run` takes, in s: an hour, far past any example's shutdown, and a
+/// `Duration` for sure.
+const MAX_WAIT_S: f32 = 3600.0;
+
+/// Parses a wait in s, from 0 to [`MAX_WAIT_S`]: rejected at parse time, a NaN, infinite, or
+/// huge wait can't panic converting to a `Duration` once the run is under way.
+fn wait_s(arg: &str) -> Result<f32, String> {
+    let wait_s: f32 = arg.trim().parse().map_err(|e| format!("{e}"))?;
+    if !(0.0..=MAX_WAIT_S).contains(&wait_s) {
+        return Err(format!("must be from 0 to {MAX_WAIT_S} s"));
+    }
+    Ok(wait_s)
 }
 
 /// The limits that stop a run, each off when `None`.
@@ -339,7 +353,7 @@ fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
 /// the same.
 fn stop_run(args: &Args, stop: Stop) -> Result<(), WatchError> {
     if let Stop::Disarmed { .. } = stop {
-        thread::sleep(Duration::from_secs_f32(args.disarm_grace_s.max(0.0)));
+        thread::sleep(Duration::from_secs_f32(args.disarm_grace_s));
     }
     if !kill(&["-TERM", &args.pid.to_string()]) && alive(args.pid) {
         return Err(WatchError::Signal(args.pid));
