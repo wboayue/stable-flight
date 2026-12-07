@@ -261,23 +261,36 @@ fn forwards_the_ground_stations_joystick_as_commands() {
     check!((sticks.climb - 0.2).abs() < 1e-6);
 }
 
-/// A `Write` the test keeps a handle to, to read what the pump logged.
+/// A buffered file the test keeps a handle to: writes wait in `pending` until a flush moves
+/// them to `flushed`, what a stopped bridge leaves on disk.
 #[derive(Clone, Default)]
-struct SharedBuf(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+struct SharedBuf(std::rc::Rc<std::cell::RefCell<Buffered>>);
+
+#[derive(Default)]
+struct Buffered {
+    pending: Vec<u8>,
+    flushed: Vec<u8>,
+    flushes: usize,
+}
 
 impl io::Write for SharedBuf {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.borrow_mut().extend_from_slice(bytes);
+        self.0.borrow_mut().pending.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        let mut file = self.0.borrow_mut();
+        let pending = core::mem::take(&mut file.pending);
+        file.flushed.extend_from_slice(&pending);
+        file.flushes += 1;
         Ok(())
     }
 }
 
 /// With a flight log, each link message the pump receives is appended in order, after the
-/// header, decoded or not by the bridge.
+/// header, decoded or not by the bridge, and flushed by the end of the pass; a pass that
+/// receives nothing doesn't flush.
 #[test]
 fn logs_every_link_message_it_receives() {
     use stable_flight_link::flight_log::{self, LogEntry, LogHeader};
@@ -295,9 +308,13 @@ fn logs_every_link_message_it_receives() {
     }
     pump.step(Instant::now());
 
-    let mut bytes = buf.0.borrow().clone();
+    let mut bytes = buf.0.borrow().flushed.clone();
     let entries: Vec<_> = flight_log::frames(&mut bytes).collect();
     let mut expected = vec![Ok(LogEntry::Header(header))];
     expected.extend(messages.into_iter().map(|m| Ok(LogEntry::Downlink(m))));
     check!(entries == expected);
+    check!(buf.0.borrow().pending.is_empty());
+
+    pump.step(Instant::now());
+    check!(buf.0.borrow().flushes == 1, "an idle pass flushes nothing");
 }
