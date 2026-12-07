@@ -81,8 +81,8 @@ const SLOW_P_FACTOR: f32 = 1.66;
 /// A [`PlaneDesignPlan`] as a pure state machine: a wing fit of the stage's axis, gains
 /// designed on it over several updates, then attitude pairs flown on the candidate until one
 /// meets the targets, each miss nudging the candidate (a sag, a hold past the target, or steps
-/// that end apart or short raise I, a slow rise P, an overshoot or clip the time constant, both I and
-/// the time constant an overshoot that swings back but ends past the target).
+/// that end apart or short raise I, a slow rise P, an overshoot or clip the time constant, both
+/// I and the time constant an overshoot that swings back but ends past the target).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::tuning::autotune) struct PlaneDesign {
     plan: PlaneDesignPlan,
