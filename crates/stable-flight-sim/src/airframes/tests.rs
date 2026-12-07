@@ -84,9 +84,11 @@ fn check_hover_thrust(name: &str, airframe: Airframe) {
         airframe.model.mass_kg * GRAVITY,
         max_relative = 1e-4
     );
-    // Plausible hover: neither near idle nor near full.
-    let hover = airframe.guidance.altitude.hover_thrust;
-    check!((0.5..0.95).contains(&hover), "{name} hover thrust {hover}");
+    // Plausible hover: motors neither near idle nor near full (the racer, thrust-to-weight 8,
+    // hovers at 0.35).
+    for motor in command.motors.iter().filter(|&&motor| motor > 0.0) {
+        check!((0.3..0.95).contains(motor), "{name} hover motor {motor}");
+    }
 }
 
 /// A body rate with its feedforward deflection makes the moment that neither does: the

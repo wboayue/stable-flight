@@ -121,6 +121,10 @@ Code comments and docs link here instead of redefining a term.
 - **Headroom:** the margin left between a command and its limit, e.g. motor range kept free so
   differential thrust can still make moments at full collective.
 - **Mixer:** maps thrust and moments to per-motor and per-servo commands for one airframe.
+- **Thrust curve:** the stabilizer's map from the linear thrust setpoint to a motor command,
+  the setpoint raised to `thrust_curve_exponent`. It undoes the motors' own curve: 0.5 for
+  props, whose thrust goes as the command squared, so thrust is linear in the setpoint and the
+  altitude loop answers as hard at any throttle.
 - **Tilt cap:** the most a copter may lean to chase a position, leaving thrust to hold altitude.
 - **Slew / slew rate:** a limit on how fast a value may change per second, so a step request
   becomes a ramp.

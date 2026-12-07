@@ -99,6 +99,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   apart. The sim Alia 250's pitch design from three times its gains raised P and τ instead
   through eight pairs ending 0.90–0.94 both ways and failed `Unverified` at a roll rate I
   of 1.2 and above; it now converges from 1.0 to 3.0 (#698).
+- **Breaking (behavior):** `CopterStabilizerConfig::thrust_curve_exponent` defaults to 0.5
+  (`DEFAULT_THRUST_CURVE_EXPONENT`, param `STAB_THR_EXPO`), not 2 (#360). Props' thrust goes as
+  the motor command squared (RealFlight's QuadCopterX: command^1.85), so the square root makes
+  thrust linear in the setpoint; 2 made it go as setpoint⁴, and the altitude loop answered about
+  4× harder at hover and far softer near idle. An airframe left on the default hovers at a new
+  `hover_thrust`, (hover motor / thrust factor)², and its altitude loop answers at a quarter
+  of the strength at hover unless its altitude gains rise 4×; one tuned on 2 sets it.
 - **Breaking:** `TelemetryRecord` and `testing::RecordedTick` gain `tick` and `time` (#407);
   struct literals must set them.
 - **Breaking:** `TelemetryRecord` carries `elapsed`, the measured time since the previous tick

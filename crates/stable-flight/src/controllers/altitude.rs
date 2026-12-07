@@ -36,8 +36,9 @@ pub struct AltitudeControllerConfig {
 impl Default for AltitudeControllerConfig {
     fn default() -> Self {
         Self {
-            // A double integrator like the lateral loop: ζ ≈ 0.8. The small I trims a
-            // `hover_thrust` mismatch. Flight-checked on RealFlight's QuadCopterX (#96).
+            // A double integrator like the lateral loop: ζ ≈ 0.8 on thrust linear in the
+            // setpoint. The small I trims a `hover_thrust` mismatch. RealFlight's QuadCopterX
+            // flies 4× these (`airframes::quadcopter_x` in stable-flight-sitl-realflight, #360).
             gains: Gains {
                 p: 1.5,
                 i: 0.2,

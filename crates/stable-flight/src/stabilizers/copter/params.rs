@@ -132,7 +132,10 @@ mod metadata {
                 .with_units("deg/s")
                 .at_least(0.0),
             THRUST
-                .param("STAB_THR_EXPO", "Thrust curve exponent (1 is linear)")
+                .param(
+                    "STAB_THR_EXPO",
+                    "Thrust curve exponent (0.5 for props, 1 passes through)",
+                )
                 .above(0.0),
             GYRO.param("STAB_GYRO_FLT", "Body rate low-pass cutoff (0 is off)")
                 .with_units("Hz")

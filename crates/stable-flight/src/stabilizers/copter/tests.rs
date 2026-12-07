@@ -352,6 +352,7 @@ fn thrust_curve_raises_linear_thrust_to_the_configured_exponent() {
         (0.5, 2.0, 0.25),
         (0.5, 1.5, 0.353_553_4),
         (0.5, 1.0, 0.5),
+        (0.25, 0.5, 0.5),
     ];
     for (linear_thrust, exponent, expected) in cases {
         let mut stabilizer = CopterStabilizer::new(CopterStabilizerConfig {

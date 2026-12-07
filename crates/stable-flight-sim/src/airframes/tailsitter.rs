@@ -19,8 +19,8 @@ use stable_flight::stabilizers::vtol::TailsitterStabilizerConfig;
 use crate::fixed_wing::{AeroCoefficients, FixedWingModel};
 use crate::tailsitter_model::{PropWash, TailsitterModel};
 
-use super::hover_thrust;
 use super::plane::{cruise_thrust, plane};
+use super::{VTOL_THRUST_CURVE_EXPONENT, hover_thrust};
 use crate::motors::QUADRATIC;
 
 /// A simulated tailsitter: its physics, the mixer that drives its motors and elevons, and the
@@ -136,6 +136,7 @@ pub fn tailsitter() -> TailsitterAirframe {
             max_angles_rad: Vec2::new(PI / 6.0, PI / 6.0),
             max_rate_radps: Vec2::new(2.0, 2.0),
         },
+        thrust_curve_exponent: VTOL_THRUST_CURVE_EXPONENT,
         ..CopterStabilizerConfig::default()
     };
     let thrust_curve_exponent = hover_stabilizer.thrust_curve_exponent;

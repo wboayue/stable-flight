@@ -317,6 +317,12 @@ pub fn all() -> [(&'static str, Airframe); 3] {
     ]
 }
 
+/// The thrust curve exponent the VTOL airframes' hover sides fly: squared, as their RealFlight
+/// counterparts (the eXplora, the Titan Cobra) were tuned on, though 1 / [`QUADRATIC`] would
+/// linearize these motors.
+// TODO(#759): linearize once the RealFlight airframes are.
+const VTOL_THRUST_CURVE_EXPONENT: f32 = QUADRATIC;
+
 /// Principal inertia (roll, pitch, yaw) of a quad with half its mass on a ring through the
 /// motors, in kg·m²: ArduPilot SITL's model when a frame gives none
 /// (`libraries/SITL/SIM_Frame.cpp`'s `Frame::update_parameters`).
@@ -347,6 +353,16 @@ const YAW_RATE_P: f32 = 1.5;
 /// [`YAW_RATE_P`] loop (#347).
 const HEADING_P: f32 = 3.5;
 
+/// Altitude gains for the quads: RealFlight's QuadCopterX's (`airframes::quadcopter_x` in
+/// stable-flight-sitl-realflight), 4× core's, the hover response flight-checked there (#96).
+/// On their linearized motors, at core's gains, a descent from 30 m sinks 0.61 m past its
+/// waypoint; at these, 0.17 m (#360).
+const ALTITUDE_GAINS: Gains = Gains {
+    p: 6.0,
+    i: 0.8,
+    d: 8.0,
+};
+
 /// The gains an airframe's stabilizer differs from the core defaults by.
 struct Tune {
     roll_rate: Gains,
@@ -367,16 +383,19 @@ const fn rate_gains(p: f32, d: f32) -> Gains {
     }
 }
 
-/// `model` on the X-quad mixer, flown by core's configs with `tune`'s gains and the hover
-/// thrust worked out from the model.
+/// `model` on the X-quad mixer, flown by core's configs with `tune`'s gains, the thrust curve
+/// that linearizes the model's motors (1 / `thrust_exponent`), [`ALTITUDE_GAINS`], and the
+/// hover thrust worked out from the model.
 fn build(model: MultirotorModel, tune: Tune) -> Airframe {
-    build_with(
+    let mut airframe = build_with(
         model,
         TableMixer::quad_x(),
         MixerConfig::default(),
-        CopterStabilizerConfig::default().thrust_curve_exponent,
+        1.0 / model.thrust_exponent,
         tune,
-    )
+    );
+    airframe.guidance.altitude.gains = ALTITUDE_GAINS;
+    airframe
 }
 
 /// As [`build`], on `mixer` with `mixer_config`, with the stabilizer's

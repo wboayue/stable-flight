@@ -92,12 +92,12 @@ impl Sides {
 ///
 /// let mut stabilizer = QuadPlaneStabilizer::new(QuadPlaneStabilizerConfig::default());
 /// let blend = Setpoint::Blend(BlendSetpoint {
-///     hover: AttitudeSetpoint { thrust: 0.8, ..Default::default() },
+///     hover: AttitudeSetpoint { thrust: 0.64, ..Default::default() },
 ///     plane: PlaneSetpoint { thrust: 1.0, ..Default::default() },
 ///     lift_share: 0.5,
 /// });
 /// let output = stabilizer.stabilize(0.004, &blend, &VehicleState::default());
-/// assert!((output.thrust - 0.32).abs() < 1e-6); // 0.8 through the thrust curve, halved
+/// assert!((output.thrust - 0.4).abs() < 1e-6); // 0.64 through the thrust curve, halved
 /// assert_eq!(output.cruise.unwrap().thrust, 1.0); // the pusher at full
 /// ```
 pub struct QuadPlaneStabilizer {
