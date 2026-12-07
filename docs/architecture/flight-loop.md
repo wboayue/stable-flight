@@ -68,7 +68,12 @@ supplies pacing.
   guidance's descend sinks at a steady rate on it, level, with the thrust held within 2 m/s² of
   the hover the altitude loop trimmed. On the ground, drag and the ground both read as no
   vertical acceleration, so `DescendTouchdown` asks: still for 1 s, it cuts the thrust for
-  0.2 s, and a vehicle that doesn't fall is down and disarms. A known ground speed or airspeed
+  0.2 s, and a vehicle that doesn't fall is down and disarms. The ground jolts the
+  accelerometer in one-tick spikes (in RealFlight, past the still band in 37% of ticks on the
+  ground), so stillness reads the acceleration through a low-pass and the fall reads its mean
+  over the cut, never one tick. Its tilt boost stops at a 30° tilt's: the descend flies level,
+  so more tilt is the ground's, and in RealFlight a full boost flipped a quad that touched
+  down on a bush. A known ground speed or airspeed
   past PX4's land-detector limits isn't still: a VTOL's wings hold it up through a cut in the
   back transition, which on the sim read as touchdown 30 m up. A lost tilt or heading lands
   nothing: a land can't fly without a tilt, and a copter holds its height and level without a
