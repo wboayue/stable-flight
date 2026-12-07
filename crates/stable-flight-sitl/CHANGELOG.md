@@ -41,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its yaw stick, and its climb stick in `[-1, 1]` (#441).
 - `CopterColumns` ends with `stick_throttle`, as `TailsitterColumns` has it (#441).
 - `CopterColumns` records the flight `mode`, after `armed`, as the other sets do (#745).
+- **Breaking:** recorder columns move (#745): the nine loop fields (`elapsed_s`, `failsafe`,
+  `sat_*`) go after `wall_s` in every recording, and `CopterColumns`' `mode` after `armed`, so a
+  reader indexing columns by position must reindex. Readers by header name, as the repo's tools
+  are, are unaffected.
 - The autotune log prints a plane fit's stiffness, damping, and control to two decimals (#694).
 
 ## [0.3.0] - 2026-11-12
