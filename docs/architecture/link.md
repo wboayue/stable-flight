@@ -45,6 +45,29 @@ forwarded unchanged, so the flight controller stays the only judge of a value. S
 failsafe, and arm decisions stay on the flight controller; the bridge translates and never
 decides. What it translates: the [bridge README](../../crates/stable-flight-bridge/README.md).
 
+### Flight logs
+
+A companion saves the downlink as a flight log (`flight_log`): a header frame naming the writer
+and its start, then every downlink message as the link framed it. The records in it are
+`Downlink::Record`, an owned `TelemetryRecord`, at the publisher's record interval; each carries
+the loop's tick number and its time since the first tick, so a log has its own timestamps and a
+tick gap counts the records lost. A full-rate log is the board's SD card's job
+([#408](https://github.com/wboayue/stable-flight/issues/408)), in the same format.
+
+* **Link frames on disk.** The COBS delimiter resyncs at the next frame and the CRC catches a
+  flipped bit, so damage costs one frame. PX4's ULog has no checksum and resyncs on a magic
+  marker written every 500 ms (its logger's sync message); ArduPilot's DataFlash has no
+  checksum and resyncs on two header bytes (`AP_Logger`, pymavlink's `DFReader`).
+* **Version-locked, not self-describing.** A log decodes only under the `PROTOCOL_VERSION` that
+  wrote it, and its header names the build that reads it. A schema in the file, as ULog's
+  format messages and DataFlash's `FMT` describe their records, was rejected for now: the
+  records are core types in postcard, and a self-describing schema for them is a project of its
+  own. A separate set of log records was rejected too: they would embed the same core types, so
+  they would change with them all the same.
+* **The clock is the loop's.** `tick` and `time` come from `FlightLoop`, so the downlink, the SD
+  log, and a SITL recording agree on them; `log_to_csv` replays a log into the SITL recorder's
+  column sets, so a log and a recording read alike.
+
 ### Autotune over the link
 
 A ground station starts and stops an autotune (`Uplink::Autotune`) and follows it

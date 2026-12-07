@@ -41,11 +41,26 @@ if let Some(len) = link.try_recv(&mut frame)? {
 }
 ```
 
+## Flight logs
+
+`flight_log` saves the downlink on the companion: a `LogHeader` frame (who wrote the log, when), then each `Downlink` as it arrived, as link frames. The records in it (`Downlink::Record`, at the publisher's `record_interval`) carry the tick number and time, so a gap shows the records lost. A flipped byte or a write cut short costs one frame, and a zero-filled gap reads as empty frames. `flight_log::frames` reads a log back in place; `LogWriter` (`std`) writes one. A log decodes only under the `PROTOCOL_VERSION` that wrote it, and its header names the build. `link_pilot --log` and the bridge's `--log` write one; `log_to_csv` (`stable-flight-tools`) turns it into a recorder CSV.
+
+```rust
+use stable_flight_link::flight_log::{self, LogEntry, LogHeader, LogWriter};
+
+let mut log = LogWriter::new(file, &LogHeader::now("my-companion 1.0"))?;
+log.write(&downlink)?;
+
+for entry in flight_log::frames(&mut bytes) {
+    if let Ok(LogEntry::Downlink(Downlink::Record(record))) = entry { /* record.telemetry() */ }
+}
+```
+
 ## Transports
 
 A transport implements `LinkRx` (non-blocking `try_recv`) and `LinkTx` (non-blocking `send`, may drop); `Link` is blanket-implemented over both, and the split lets a commander and a telemetry publisher each own one half. `udp::UdpLink` (`std` feature) connects one fixed peer over UDP, one frame per datagram, for SITL and the bridge on a host; board transports (USB-CDC) live with the firmware. Which one runs where is in [`docs/architecture/link.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/link.md#link).
 
 ## Features
 
-- `std`: `udp::UdpLink`, a non-blocking UDP transport (splittable into rx/tx halves; `bind`, or `TryFrom` a connected `UdpSocket`). An absent peer drops sends and receives nothing, without error. `DEFAULT_FC_ADDR` (`127.0.0.1:14560`) and `DEFAULT_BRIDGE_ADDR` (`127.0.0.1:14561`) are the ends' default addresses.
+- `std`: `flight_log::LogWriter` and `LogHeader::now`; `udp::UdpLink`, a non-blocking UDP transport (splittable into rx/tx halves; `bind`, or `TryFrom` a connected `UdpSocket`). An absent peer drops sends and receives nothing, without error. `DEFAULT_FC_ADDR` (`127.0.0.1:14560`) and `DEFAULT_BRIDGE_ADDR` (`127.0.0.1:14561`) are the ends' default addresses.
 - `testing`: `loopback::Loopback`, two connected in-memory `Link` ends (each splittable into rx/tx halves), and `loopback::FailingLink`, whose every call fails. For `[dev-dependencies]` only.
