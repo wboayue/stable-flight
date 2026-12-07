@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RunStats` implements `Default` (#705).
 - `estimation::{RecordedSensed, EstimationColumns}` (#79): an estimator's estimate and health
   recorded beside the simulator's true state, after any `Columns` set.
+- `estimation::EstimationColumns` records the true and estimated vertical acceleration
+  (`true_climb_accel_mps2`, `est_climb_accel_mps2`) and `descend_cut`, 1 while a descend cuts
+  its thrust (#736).
 - `estimation::EstimatorChoice` (#92): the reference filter or the board's (`FusionNav`), picked
   at run time; `EstimatorChoice::fusion_nav_for` tells fusion-nav the synthesized barometer's
   noise.
