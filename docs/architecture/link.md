@@ -51,7 +51,9 @@ A companion saves the downlink as a flight log (`flight_log`): a header frame na
 and its start, then every downlink message as the link framed it. The records in it are
 `Downlink::Record`, an owned `TelemetryRecord`, at the publisher's record interval; each carries
 the loop's tick number and its time since the first tick, so a log has its own timestamps and a
-tick gap counts the records lost. A full-rate log is the board's SD card's job
+time gap past the interval shows the records lost. Time, not ticks: the publisher paces records
+on measured time, and a loop catching up after a stall packs more ticks into one interval (a
+RealFlight run's 39-tick gap held no lost record). A full-rate log is the board's SD card's job
 ([#408](https://github.com/wboayue/stable-flight/issues/408)), in the same format.
 
 * **Link frames on disk.** The COBS delimiter resyncs at the next frame and the CRC catches a

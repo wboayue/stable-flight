@@ -43,7 +43,7 @@ if let Some(len) = link.try_recv(&mut frame)? {
 
 ## Flight logs
 
-`flight_log` saves the downlink on the companion: a `LogHeader` frame (who wrote the log, when), then each `Downlink` as it arrived, as link frames. The records in it (`Downlink::Record`, at the publisher's `record_interval`) carry the tick number and time, so a gap shows the records lost. A flipped byte or a write cut short costs one frame, and a zero-filled gap reads as empty frames. `flight_log::frames` reads a log back in place; `LogWriter` (`std`) writes one. A log decodes only under the `PROTOCOL_VERSION` that wrote it, and its header names the build. `link_pilot --log` and the bridge's `--log` write one; `log_to_csv` (`stable-flight-tools`) turns it into a recorder CSV.
+`flight_log` saves the downlink on the companion: a `LogHeader` frame (who wrote the log, when), then each `Downlink` as it arrived, as link frames. The records in it (`Downlink::Record`, at the publisher's `record_interval`) carry the tick number and time, so a time gap past the interval shows the records lost. A flipped byte or a write cut short costs one frame, and a zero-filled gap reads as empty frames. `flight_log::frames` reads a log back in place; `LogWriter` (`std`) writes one. A log decodes only under the `PROTOCOL_VERSION` that wrote it, and its header names the build. `link_pilot --log` and the bridge's `--log` write one; `log_to_csv` (`stable-flight-tools`) turns it into a recorder CSV.
 
 ```rust
 use stable_flight_link::flight_log::{self, LogEntry, LogHeader, LogWriter};
