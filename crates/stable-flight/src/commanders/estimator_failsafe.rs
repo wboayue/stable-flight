@@ -90,8 +90,13 @@ impl EstimatorFailsafeConfig {
 ///   terminates (`Failsafe::checkModeFallback`). Neither disarms a flying vehicle on a bad
 ///   estimate, and neither does this.
 /// - **The land** runs until it touches down, whatever the health does meanwhile, as ArduPilot's
-///   does; a disarm from the inner commander is honored at any time. On touchdown the vehicle
-///   disarms, and stays disarmed until the inner commander's arm request drops and comes back.
+///   does, unless the pilot takes over: an input that needs no position (attitude, an altitude
+///   hold, a waypoint at no position) ends it, as ArduPilot's `Copter::set_mode` still enters a
+///   mode that needs no position after its EKF failsafe. Only the pilot's input does: while the
+///   inner commander reports its fallback flying ([`FailsafeState::Fallback`] or
+///   [`AwaitingSticks`](FailsafeState::AwaitingSticks)), a hold without a position lands on. A
+///   disarm from the inner commander is honored at any time. On touchdown the vehicle disarms,
+///   and stays disarmed until the inner commander's arm request drops and comes back.
 ///
 /// An inner commander that latches its arm request (a link's) only drops it on the next disarm
 /// request: while [`holds_disarmed`](Self::holds_disarmed), the application syncs it to
@@ -207,11 +212,13 @@ impl<C: Commander> EstimatorFailsafe<C> {
 
     /// Whether flying `input` needs a part of the estimate that isn't trusted.
     fn needs_what_is_lost(&self, input: &ControlInput) -> bool {
-        // A waypoint at a NaN position holds the altitude, level, and needs none.
-        let needs_position = matches!(input, ControlInput::Waypoint(waypoint)
-            if waypoint.position_m.iter().any(|m| m.is_finite()));
         // TODO(#736): a lost height descends on thrust; a land would fly the height it lost.
-        needs_position && !self.health.horizontal
+        needs_position(input) && !self.health.horizontal
+    }
+
+    /// Whether the inner commander's input is the pilot's: no fallback of its own flies.
+    fn pilot_flies(&self) -> bool {
+        matches!(self.inner.failsafe(), None | Some(FailsafeState::Primary))
     }
 
     /// `command`, with the arm gate and the land applied, before touchdown.
@@ -232,6 +239,11 @@ impl<C: Commander> EstimatorFailsafe<C> {
                 arm: false,
                 ..command
             };
+        }
+        if self.land.is_some() && self.pilot_flies() && !needs_position(&command.input) {
+            // The pilot took over in a mode the estimate can fly.
+            self.land = None;
+            self.lost_s = 0.0;
         }
         if self.land.is_none() && self.last.arm {
             self.lost_s = if self.needs_what_is_lost(&command.input) {
@@ -286,4 +298,11 @@ impl<C: Commander> Commander for EstimatorFailsafe<C> {
     fn failsafe(&self) -> Option<FailsafeState> {
         self.inner.failsafe()
     }
+}
+
+/// Whether flying `input` needs a horizontal position: a waypoint to one. A waypoint at a NaN
+/// position holds the altitude, level, and needs none.
+fn needs_position(input: &ControlInput) -> bool {
+    matches!(input, ControlInput::Waypoint(waypoint)
+        if waypoint.position_m.iter().any(|m| m.is_finite()))
 }

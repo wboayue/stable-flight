@@ -57,9 +57,12 @@ supplies pacing.
   the failsafe holds (`holds_disarmed`), and the ground station's next arm counts. A
   waypoint to a position that has gone 1 s without a trusted one lands without a position, as
   ArduPilot's EKF failsafe lands after 1 s of bad estimates (`Copter::ekf_check`,
-  `FS_EKF_ACTION` 1). A lost height reports only: a land flies the altitude loop on the height it
-  lost, and on the sim one held its estimated sink while the vehicle stayed 5–11 m up, so the
-  answer is a descend on thrust, as PX4's `Descend` flies without one
+  `FS_EKF_ACTION` 1). The land runs to touchdown unless the pilot takes over in an input that
+  needs no position, as ArduPilot's `Copter::set_mode` still enters such a mode after its EKF
+  failsafe; a link fallback's hold at no position doesn't end it. A lost height reports only: a
+  land flies the altitude loop on the height it lost, and on the sim one held its estimated sink
+  while the vehicle stayed 5–11 m up, so the answer is a descend on thrust, as PX4's `Descend`
+  flies without one
   ([#736](https://github.com/wboayue/stable-flight/issues/736)). A lost tilt or heading lands
   nothing: a land can't fly without a tilt, and a copter holds its height and level without a
   heading. Rejected: gating arms in `FlightLoop` from a `StateSource::health` (policy in the loop,
