@@ -11,10 +11,12 @@ use thiserror::Error;
 
 use crate::ShutdownSignal;
 
+mod summary;
 #[cfg(test)]
 mod tests;
 mod tick_rate;
 
+pub use summary::RunSummary;
 pub use tick_rate::{InvalidTickRate, TickRate};
 
 /// Log the achieved loop rate every this many ticks (at `debug`).
@@ -48,6 +50,10 @@ pub struct RunStats {
     /// tick: every tick gets the nominal `dt`, so `dt`-based clocks run slow in wall time.
     /// Always `false` under 3 Hz, where that watch doesn't fit.
     pub host_slow: bool,
+    /// Slow stretches by that watch so far, the current one included.
+    pub slow_stretches: u64,
+    /// Time spent in those stretches so far, the current one up to this tick.
+    pub slow_time: Duration,
 }
 
 impl RunStats {
@@ -72,7 +78,10 @@ impl RunStats {
 /// It logs at `info` each time the host turns slow by [`TickRate::standard`] (`host slow at
 /// <elapsed> s (<rate> Hz)`) and keeps time again (`host keeping time at <elapsed> s (<rate>
 /// Hz): slow <duration> s`), with `elapsed` from priming, and the stretches' count and total time
-/// at shutdown; [`RunStats::host_slow`] carries the verdict.
+/// at shutdown; [`RunStats::host_slow`] carries the verdict, and
+/// [`slow_stretches`](RunStats::slow_stretches) and [`slow_time`](RunStats::slow_time) the
+/// totals. [`summary`](Self::summary) turns the returned stats into a [`RunSummary`] to write
+/// beside a recording.
 ///
 /// Tick ordering is `FlightLoop`'s concern; see its docs.
 ///
@@ -95,10 +104,11 @@ impl RunStats {
 /// let mut flight_loop = FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, telemetry);
 /// let shutdown = ShutdownSignal::install().expect("install Ctrl-C handler");
 ///
-/// let stats = RealTimeRunner::new(250.0)
-///     .expect("valid frequency")
-///     .run(&mut flight_loop, &shutdown);
+/// let runner = RealTimeRunner::new(250.0).expect("valid frequency");
+/// let stats = runner.run(&mut flight_loop, &shutdown);
 /// println!("{} ticks", stats.ticks);
+/// // `--record flight.csv` also gets `flight.summary.json`.
+/// runner.summary(&stats).write_beside(Some("flight.csv"));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RealTimeRunner {
@@ -193,10 +203,11 @@ impl RealTimeRunner {
                 elapsed: start.elapsed(),
                 overruns,
                 skipped_ticks,
-                host_slow: false,
+                ..RunStats::default()
             };
             if let Some(tick_rate) = &mut tick_rate {
-                stats.host_slow = watch_rate(tick_rate, &stats);
+                watch_rate(tick_rate, &stats);
+                stats.note_rate(tick_rate);
             }
             before_step(flight_loop, &stats);
             let step_start = Instant::now();
@@ -222,13 +233,16 @@ impl RealTimeRunner {
             thread::sleep(next_deadline.saturating_duration_since(now));
         }
 
-        let stats = RunStats {
+        let mut stats = RunStats {
             ticks,
             elapsed: start.elapsed(),
             overruns,
             skipped_ticks,
-            host_slow: tick_rate.as_ref().is_some_and(TickRate::is_slow),
+            ..RunStats::default()
         };
+        if let Some(tick_rate) = &tick_rate {
+            stats.note_rate(tick_rate);
+        }
         info!("Shutdown requested; stopping flight loop");
         if let Some(hz) = stats.average_hz() {
             info!("Ran {ticks} ticks at an average {hz:.2} Hz");
@@ -236,24 +250,50 @@ impl RealTimeRunner {
         if overruns > 0 {
             info!("{overruns} overruns, {skipped_ticks} ticks skipped");
         }
-        if let Some(tick_rate) = tick_rate.filter(|watch| watch.slow_stretches() > 0) {
+        if stats.slow_stretches > 0 {
             info!(
                 "{} host slow stretches, {:.1} s slow",
-                tick_rate.slow_stretches(),
-                tick_rate.slow_time().as_secs_f64()
+                stats.slow_stretches,
+                stats.slow_time.as_secs_f64()
             );
         }
         stats
     }
+
+    /// The run summary of `stats`, as [`run`](Self::run) or [`run_with`](Self::run_with)
+    /// returned them, at this runner's rate.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use stable_flight_sitl::RealTimeRunner;
+    /// use stable_flight_sitl::runner::RunStats;
+    ///
+    /// let runner = RealTimeRunner::new(250.0).expect("valid frequency");
+    /// let summary = runner.summary(&RunStats::default());
+    /// assert_eq!(summary.nominal_hz, 250.0);
+    /// assert_eq!(summary.average_hz, None);
+    /// ```
+    pub fn summary(&self, stats: &RunStats) -> RunSummary {
+        RunSummary::new(stats, self.period)
+    }
 }
 
-/// Feeds `stats` to `tick_rate`, logs when the host turns slow or keeps time again, and returns
-/// whether it runs slow.
-fn watch_rate(tick_rate: &mut TickRate, stats: &RunStats) -> bool {
+impl RunStats {
+    /// Copies `tick_rate`'s verdict and slow-stretch totals.
+    fn note_rate(&mut self, tick_rate: &TickRate) {
+        self.host_slow = tick_rate.is_slow();
+        self.slow_stretches = tick_rate.slow_stretches();
+        self.slow_time = tick_rate.slow_time();
+    }
+}
+
+/// Feeds `stats` to `tick_rate` and logs when the host turns slow or keeps time again.
+fn watch_rate(tick_rate: &mut TickRate, stats: &RunStats) {
     let was_slow = tick_rate.is_slow();
     let slow = tick_rate.observe(stats);
     if slow == was_slow {
-        return slow;
+        return;
     }
     let at_s = stats.elapsed.as_secs_f64();
     let hz = tick_rate.rate_hz().unwrap_or(f64::NAN);
@@ -263,7 +303,6 @@ fn watch_rate(tick_rate: &mut TickRate, stats: &RunStats) -> bool {
         let slow_s = tick_rate.last_slow_stretch().as_secs_f64();
         info!("host keeping time at {at_s:.1} s ({hz:.0} Hz): slow {slow_s:.1} s");
     }
-    slow
 }
 
 /// Advances `next_deadline` one `period`. If `now` is more than `max_lag` (at least `period`)

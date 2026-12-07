@@ -314,6 +314,56 @@ fn reports_the_host_slow_while_ticks_run_long() {
         "slow after 200 ticks at about 120 Hz"
     );
     check!(!stats.host_slow, "keeping time after 200 ticks at 250 Hz");
+    // Slow from when the window fills (0.5 s of ticks) until it holds 240 Hz again, at least
+    // the rest of the 1.6 s of held ticks.
+    check!(stats.slow_stretches == 1);
+    check!(stats.slow_time > Duration::from_millis(500));
+}
+
+/// The summary of a run with a 150 ms stall, written beside a recording and read back by key:
+/// the keys are the contract a screen reads.
+#[test]
+fn summary_reads_back_a_stall() {
+    const STALL: Duration = Duration::from_millis(150);
+    const TICKS: u64 = 22;
+    let mut flight_loop = hover_loop();
+    let shutdown = ShutdownSignal::new();
+    let trigger = shutdown.clone();
+    let mut hooks = 0u64;
+    let runner = RealTimeRunner::new(1000.0).expect("valid frequency");
+    let stats = runner.run_with(&mut flight_loop, &shutdown, |_, _| {
+        hooks += 1;
+        if hooks == 2 {
+            thread::sleep(STALL);
+        }
+        if hooks == TICKS {
+            trigger.trigger();
+        }
+    });
+    let dir = std::env::temp_dir().join(format!("runner-summary-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir created");
+
+    let path = runner
+        .summary(&stats)
+        .write_beside(Some(dir.join("run.csv")))
+        .expect("summary written");
+
+    let text = std::fs::read_to_string(&path).expect("file readable");
+    std::fs::remove_dir_all(&dir).expect("dir removed");
+    let json: serde_json::Value = serde_json::from_str(&text).expect("parses");
+    check!(json["ticks"] == TICKS);
+    check!(json["nominal_hz"] == 1000.0);
+    check!(json["overruns"].as_u64() >= Some(1));
+    check!(json["skipped_ticks"].as_u64() >= Some(140));
+    check!(json["elapsed_s"].as_f64() >= Some(0.15));
+    check!(json["elapsed_s"].as_f64() < Some(10.0), "seconds, not ms");
+    let average_hz = json["average_hz"].as_f64().expect("a rate");
+    check!(
+        average_hz < 1000.0 * TICKS as f64 / 150.0,
+        "the stall counts"
+    );
+    check!(json["slow_stretches"].as_u64().is_some());
+    check!(json["slow_s"].as_f64().is_some());
 }
 
 /// The build stamp is a commit, maybe with a hash of uncommitted changes, or `unknown`.
