@@ -149,7 +149,7 @@ fn fly(commander: impl Commander, args: &Args) {
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
-    runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
+    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
         match poller.poll(flight_loop) {
             Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
                 debug!("link: {stats:?}");
@@ -158,6 +158,7 @@ fn fly(commander: impl Commander, args: &Args) {
             Err(e) => warn!("link receive failed: {e}"),
         }
     });
+    runner.summary(&stats).write_beside(args.record.as_deref());
     info!("X-Plane: {:?}", flight_loop.vehicle().bridge().stats());
 }
 

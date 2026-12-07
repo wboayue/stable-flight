@@ -164,12 +164,13 @@ fn main() {
 
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
-    runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
+    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
         if flight_loop.commander().follower().is_complete() && !flight_loop.armed() {
             info!("touched down: disarmed");
             shutdown.trigger();
         }
     });
+    runner.summary(&stats).write_beside(args.record.as_deref());
     let legs = probe.borrow().legs_probed;
     if legs == 0 {
         warn!("no leg was probed");

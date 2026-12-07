@@ -215,7 +215,7 @@ fn main() {
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut complete = false;
-    runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
+    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
         if !flight_loop.commander().ready
             && flight_loop.vehicle().sensed().estimator().health().tilt
         {
@@ -245,4 +245,5 @@ fn main() {
             Err(e) => warn!("link receive failed: {e}"),
         }
     });
+    runner.summary(&stats).write_beside(args.record.as_deref());
 }

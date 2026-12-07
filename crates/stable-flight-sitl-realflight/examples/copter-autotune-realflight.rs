@@ -448,7 +448,7 @@ fn main() -> ExitCode {
     let mut link_lost = false;
     let mut finished = false;
     let mut searched = Vec::new();
-    runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
+    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
         // Inverted, in any phase (climb, tune, landing), the vehicle never touches down to end
         // the run.
         if !is_inverted(flight_loop.state(), &flight_loop.stabilizer().probe_frame()) {
@@ -565,6 +565,7 @@ fn main() -> ExitCode {
         }
         finished = !autotune.is_running();
     });
+    runner.summary(&stats).write_beside(args.record.as_deref());
     // Dropping the flight loop on return hands RC back.
     if stayed_inverted || link_lost {
         ExitCode::FAILURE

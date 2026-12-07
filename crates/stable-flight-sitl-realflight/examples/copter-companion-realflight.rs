@@ -251,7 +251,7 @@ fn main() {
     let mut estimate_lost = (false, false);
     let mut held_disarmed = false;
     let mut armed_s = 0.0_f32;
-    runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
+    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
         if flight_loop.armed() {
             armed_s += LOOP_DT_S;
         }
@@ -338,4 +338,5 @@ fn main() {
             failsafe = state;
         }
     });
+    runner.summary(&stats).write_beside(args.record.as_deref());
 }

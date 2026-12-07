@@ -139,12 +139,13 @@ fn main() {
         "climbing; pulses of {} once airspeed holds {} m/s",
         args.pulse, args.min_airspeed
     );
-    runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
+    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
         if flight_loop.commander().follower().is_complete() && !flight_loop.armed() {
             info!("touched down: disarmed");
             shutdown.trigger();
         }
     });
+    runner.summary(&stats).write_beside(args.record.as_deref());
     if !probe.borrow().is_done() {
         warn!("stopped before every pulse ran");
     }
