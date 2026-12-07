@@ -29,5 +29,7 @@ clap = { version = "4", features = ["derive"] }
 # `mission_type`, which QGC sets.
 mavlink = { version = "0.17.1", features = ["emit-extensions"] }
 crc = "3.4"
+# JSON on the host: the bridge's QGC param metadata, `watch_run`'s `--json` report.
+serde_json = "1"
 approx = "0.5.1"
 assert2 = "0.4.0"

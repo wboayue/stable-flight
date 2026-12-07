@@ -55,11 +55,15 @@ Read the file for the simulator before a run:
    `RUST_LOG=info ./target/release/examples/<example> <script> --end land --record <scratch>/run-N.csv > <scratch>/run-N.log 2>&1 &`.
    Don't chain `cd … &&` before the `&`: `$!` becomes a subshell and SIGTERM misses the example.
 3. **Watchdog** in the same command as the launch, so `$!` is the example:
-   `./target/release/watch_run --pid $! --csv <scratch>/run-N.csv --floor-m … --radius-m … --timeout-s … > <scratch>/run-N.watch 2>&1 &`.
+   `./target/release/watch_run --pid $! --csv <scratch>/run-N.csv --floor-m … --radius-m … --timeout-s … --json > <scratch>/run-N.watch 2>&1`.
    It SIGTERMs the example on landing (disarmed after arming), drift past the radius, plane
-   flight under the floor (height above the first row), or the timeout, and prints why; each
-   limit is off unless given. Per-simulator values are in [realflight.md](realflight.md) and
-   [xplane.md](xplane.md).
+   flight under the floor (height above the first row), or the timeout; each limit is off
+   unless given. Per-simulator values are in [realflight.md](realflight.md) and
+   [xplane.md](xplane.md). It ends last and in the foreground, with the whole command run as a
+   background task, so the task's exit status is `watch_run`'s: 0 landed, 3 floor, 4 radius,
+   5 timeout, 6 the example exited on its own (read its log), 1 couldn't watch. The `.watch`
+   file holds the same ending as JSON (`outcome`, `after_s`, `max_height_m`, the limit's
+   numbers; `watch_run`'s rustdoc has the table).
 4. **Stop with SIGTERM** (or Ctrl-C), never a kill: `ShutdownSignal` lets the vehicle hand
    control back. `--record` columns are in `stable_flight_sitl::recorder` (e.g.
    `TailsitterColumns`). Then read the exit lines (`Ran N ticks at X Hz`, `ticks skipped`, the
