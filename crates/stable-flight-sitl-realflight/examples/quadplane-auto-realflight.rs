@@ -176,7 +176,7 @@ fn main() {
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut complete = false;
-    runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
+    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
         if !complete && flight_loop.commander().follower().is_complete() {
             complete = true;
             match args.end {
@@ -200,6 +200,7 @@ fn main() {
             Err(e) => warn!("link receive failed: {e}"),
         }
     });
+    runner.summary(&stats).write_beside(args.record.as_deref());
 }
 
 /// Logs each change of flight mode, and why a requested regime is refused.

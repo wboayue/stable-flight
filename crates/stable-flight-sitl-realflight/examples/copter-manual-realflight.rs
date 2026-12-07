@@ -203,7 +203,7 @@ fn fly(commander: impl Commander, args: &Args) {
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut estimator_ready = false;
-    runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
+    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
         let health = flight_loop.vehicle().sensed().health();
         flight_loop.commander_mut().set_health(health);
         if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
@@ -218,4 +218,5 @@ fn fly(commander: impl Commander, args: &Args) {
             Err(e) => warn!("link receive failed: {e}"),
         }
     });
+    runner.summary(&stats).write_beside(args.record.as_deref());
 }

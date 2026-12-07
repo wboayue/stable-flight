@@ -123,7 +123,7 @@ fn main() {
 
     let mut failsafe = None;
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
-    runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
+    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
         match poller.poll(flight_loop) {
             Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
                 debug!("link: {stats:?}");
@@ -150,6 +150,7 @@ fn main() {
             failsafe = state;
         }
     });
+    runner.summary(&stats).write_beside(args.record.as_deref());
 }
 
 /// Logs each change of flight mode, and why a requested regime is refused.

@@ -326,6 +326,7 @@ fn main() -> ExitCode {
         autotune,
         hold,
         poller,
+        record: args.record.as_deref(),
     };
     let exit = fly(&mut flight_loop, flight);
     info!("X-Plane: {:?}", flight_loop.vehicle().bridge().stats());
@@ -340,6 +341,8 @@ struct Flight<'a, R> {
     /// The hold's config; its thrust becomes the thrust the level leg flew on.
     hold: PlaneTuneHoldConfig,
     poller: FcPoller<'a, R>,
+    /// `--record`'s path; the run summary goes beside it.
+    record: Option<&'a str>,
 }
 
 /// Where the run stands, as [`fly`] tracks it between ticks.
@@ -385,7 +388,8 @@ where
     let runner = RealTimeRunner::new(LOOP_HZ).expect("valid loop frequency");
     let mut run = RunState::default();
     let mut faulted = false;
-    runner.run_with(flight_loop, &shutdown, |flight_loop, stats| {
+    let record = flight.record;
+    let stats = runner.run_with(flight_loop, &shutdown, |flight_loop, stats| {
         let mode = flight_loop
             .guidance()
             .flight_mode()
@@ -471,6 +475,7 @@ where
         }
         tune(flight_loop, &mut flight, &mut run, stats.elapsed);
     });
+    runner.summary(&stats).write_beside(record);
     if faulted || run.failed {
         ExitCode::FAILURE
     } else {
