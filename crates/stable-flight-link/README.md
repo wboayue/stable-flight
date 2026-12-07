@@ -11,7 +11,7 @@ Wire protocol between a [Stable Flight](https://github.com/wboayue/stable-flight
 ## Messages
 
 - `Uplink` (companion → FC): `Control` (heartbeat, a core `Command`, or arm), `Param` (a `ParamRequest`: set one, or list all), and `Autotune` (an `AutotuneRequest`: start a run, or stop one and revert its gains).
-- `Downlink` (FC → companion): `Heartbeat` (armed, the command's `ControlMode`, the flown `FlightModeReport`, `link_ok`: false while a failsafe flies its fallback), `State` (a core `VehicleState`), `Record` (an owned copy of a tick's `TelemetryRecord`), `Param` (a `ParamValue`: name, value, index, count), `Status`, `Autotune` (an `AutotuneReport`: a run's step without its measurements, or the answer to a request, with the stage and stage count).
+- `Downlink` (FC → companion): `Heartbeat` (armed, the command's `ControlMode`, the flown `FlightModeReport`, `link_ok`: false while a failsafe flies its fallback, the ground reading `landed`, and `home`: the takeoff point the publisher keeps from the latest arming, so a companion restarted in flight still has it), `State` (a core `VehicleState`), `Record` (an owned copy of a tick's `TelemetryRecord`), `Param` (a `ParamValue`: name, value, index, count), `Status`, `Autotune` (an `AutotuneReport`: a run's step without its measurements, or the answer to a request, with the stage and stage count).
 
 Parameter names are the core's [`params`](https://docs.rs/stable-flight/latest/stable_flight/params/) names.
 

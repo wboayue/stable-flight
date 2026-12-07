@@ -9,7 +9,7 @@ use stable_flight::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfi
 use stable_flight::testing::{ConstantCommander, NullVehicle};
 use stable_flight::{
     Command, ControlInput, FlightLoop, FlightMode, FlightModeReport, FlightRegime, LandCommand,
-    Saturation, Vec2, VehicleState,
+    Saturation, TelemetryPublisher, Vec2, VehicleState,
 };
 use stable_flight_link::fc::FcLink;
 use stable_flight_link::loopback::{Loopback, LoopbackLink};
@@ -18,8 +18,8 @@ use stable_flight_link::{MAX_FRAME_LEN, Output, ParamRequest, RecvMessage, SendM
 
 use super::*;
 use crate::test_support::{
-    GCS, at_altitude, earth, heartbeat, home_zs, landed_states, param, param_value_of, read_index,
-    request_list, set, throttles, vtol_states,
+    GCS, at_altitude, earth, heartbeat, heartbeat_home, home_at, home_zs, landed_states, param,
+    param_value_of, read_index, relative_altitudes_m, request_list, set, throttles, vtol_states,
 };
 
 /// A bridge whose flight controller is up, with params `A` (index 0) = 1.0 and `B` = 2.0 cached.
@@ -199,24 +199,112 @@ fn takes_state_only_while_the_flight_controller_is_alive_with_its_arm_state() {
         "no flight controller yet: state ignored"
     );
 
-    bridge.on_downlink(&heartbeat(false), t0, &mut out);
+    bridge.on_downlink(&heartbeat_home(false, home_at(10.0)), t0, &mut out);
     bridge.on_downlink(&at(10.0), t0, &mut out);
     out = Outbox::default();
     bridge.poll(t0, &mut out);
-    check!(homes(&out) == [-10.0], "first state is home");
+    check!(homes(&out) == [-10.0], "the heartbeat's home");
 
-    // The arm state reaches the state service from the heartbeat: arming re-latches home.
-    bridge.on_downlink(&heartbeat(true), t0 + ms(10), &mut out);
+    // The heartbeat's home reaches the state service: the arming moved it.
+    bridge.on_downlink(&heartbeat_home(true, home_at(12.0)), t0 + ms(10), &mut out);
     bridge.on_downlink(&at(12.0), t0 + ms(10), &mut out);
     out = Outbox::default();
     bridge.poll(t0 + ms(10), &mut out);
-    check!(homes(&out) == [-12.0], "armed: home re-latched");
+    check!(
+        homes(&out) == [-12.0],
+        "armed: the flight controller's new home"
+    );
 
     let gone = t0 + ms(10) + config.fc_timeout;
     out = Outbox::default();
     bridge.on_downlink(&at(20.0), gone, &mut out);
     bridge.poll(gone, &mut out);
     check!(out.to_gcs.is_empty(), "timed out: nothing sent");
+}
+
+/// One flight-controller tick's telemetry: `armed`, at `position_m` (north/east/up).
+fn fc_tick(armed: bool, position_m: [f32; 3]) -> stable_flight_link::Record {
+    stable_flight_link::Record {
+        tick: 0,
+        time: Duration::ZERO,
+        dt: Duration::from_millis(4),
+        elapsed: Duration::from_millis(4),
+        armed,
+        command: Command::default(),
+        setpoint: stable_flight::Setpoint::Attitude(Default::default()),
+        state: VehicleState {
+            position_m: position_m.into(),
+            ..Default::default()
+        },
+        control: Default::default(),
+        actuators: Default::default(),
+        saturation: Saturation::default(),
+        failsafe: None,
+        flight_mode: FlightModeReport::default(),
+        wind: None,
+        landed: None,
+    }
+}
+
+#[test]
+fn a_bridge_restarted_in_flight_reports_the_home_of_the_arming() {
+    const TICK: Duration = Duration::from_millis(4);
+    let config = BridgeConfig {
+        earth: Some(earth()),
+        ..BridgeConfig::default()
+    };
+    let loopback = Loopback::<64>::new();
+    let (mut companion, fc_end) = loopback.split();
+    let (_, tx) = fc_end.into_halves();
+    let mut publisher = LinkPublisher::new(tx, Default::default());
+    let t0 = Instant::now();
+    let mut now = t0;
+    // One flight-controller tick, then the bridge's handling of what it sent and a poll.
+    let mut step = |bridge: &mut Bridge, armed, position_m| {
+        now += TICK;
+        publisher.publish(&fc_tick(armed, position_m).telemetry());
+        let mut buf = [0u8; MAX_FRAME_LEN];
+        let mut out = Outbox::default();
+        while let Some(msg) = companion.recv_message::<Downlink>(&mut buf).expect("valid") {
+            bridge.on_downlink(&msg, now, &mut out);
+        }
+        bridge.poll(now, &mut out);
+        out.to_gcs
+    };
+
+    // Carried to the pad at 1 m disarmed, armed at 2 m (home), climbed to 12 m.
+    let mut bridge = Bridge::new(config);
+    for _ in 0..10 {
+        step(&mut bridge, false, [5.0, 0.0, 1.0]);
+    }
+    for altitude_m in [2.0, 2.0, 4.0, 8.0, 12.0] {
+        step(&mut bridge, true, [3.0, 0.0, altitude_m]);
+    }
+
+    // The bridge restarts in the hover: fresh services, the flight controller unaware.
+    let mut bridge = Bridge::new(config);
+    let mut sent = Vec::new();
+    for _ in 0..100 {
+        sent.extend(step(&mut bridge, true, [3.0, 0.0, 12.0]));
+    }
+    let homes: Vec<_> = sent
+        .iter()
+        .filter_map(|m| match m {
+            MavMessage::HOME_POSITION(d) => Some((d.x, d.y, d.z)),
+            _ => None,
+        })
+        .collect();
+    check!(!homes.is_empty());
+    check!(
+        homes.iter().all(|home| *home == (3.0, 0.0, -2.0)),
+        "the arming's home, not the hover: {homes:?}"
+    );
+    let relative_m = relative_altitudes_m(&sent);
+    check!(!relative_m.is_empty());
+    check!(
+        relative_m.iter().all(|m| *m == 10.0),
+        "height above the arming's home: {relative_m:?}"
+    );
 }
 
 #[test]
@@ -517,6 +605,7 @@ fn lands_at_the_latest_position_and_reports_landing_then_the_touchdown_the_heart
         flight_mode: FlightModeReport::default(),
         link_ok: true,
         landed: None,
+        home: home_at(10.0),
     };
     let nav_land = MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
         command: MavCmd::MAV_CMD_NAV_LAND,
@@ -526,7 +615,7 @@ fn lands_at_the_latest_position_and_reports_landing_then_the_touchdown_the_heart
     });
     let landed = |out: &Outbox| landed_states(&out.to_gcs);
     let mut out = Outbox::default();
-    bridge.on_downlink(&heartbeat(true), t0, &mut out);
+    bridge.on_downlink(&heartbeat_home(true, home_at(10.0)), t0, &mut out);
     bridge.on_downlink(
         &Downlink::State(VehicleState {
             position_m: [3.0, 4.0, 10.0].into(),
@@ -579,6 +668,7 @@ fn lands_at_the_latest_position_and_reports_landing_then_the_touchdown_the_heart
         flight_mode: FlightModeReport::default(),
         link_ok: true,
         landed: Some(true),
+        home: home_at(10.0),
     };
     bridge.on_downlink(&touched_down, t0 + ms(400), &mut out);
     bridge.on_downlink(&Downlink::State(at_altitude(11.0)), t0 + ms(400), &mut out);
@@ -603,6 +693,7 @@ fn a_vtol_reports_its_type_and_state_and_transitions_on_the_ground_stations_comm
         },
         link_ok: true,
         landed: None,
+        home: home_at(0.0),
     };
     let mut out = Outbox::default();
     bridge.on_downlink(&flying(FlightMode::Copter), t0, &mut out);

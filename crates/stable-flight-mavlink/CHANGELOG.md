@@ -13,10 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   landing in the air (#736).
 - `altitude`: `ALTITUDE`, which carries the altitude of a vehicle with no horizontal position
   (#715).
-- `HomeTracker::home_altitude_m` and `GroundTracker::home_altitude_m` (#715).
+- `HomeTracker::home_altitude_m` and `GroundTracker::home_altitude_m` (#715); since #722,
+  core's `Home::altitude_m` and `GroundTracker::home`.
 
 ### Changed
 
+- **Breaking:** `HomeTracker` moved to the core crate (`stable_flight::home`, #722).
+  `GroundTracker::update` takes the flight controller's `Home` instead of latching its own, and
+  `GroundTracker::home` replaces `home_m` and `home_altitude_m`.
 - **Breaking (behavior):** `HomeTracker` and `GroundTracker` latch home's altitude and horizontal
   position apart (#715): the landed state needs only an altitude, and a horizontal position found
   in flight sets home at the arming's altitude instead of the current one.

@@ -31,13 +31,12 @@ use stable_flight_mavlink::mavlink::common::MavType;
 let data = heartbeat(MavType::MAV_TYPE_QUADROTOR, true, ControlMode::Attitude);
 ```
 
-## Home and landed state
+## Landed state
 
 Telemetry-only estimates, stateful but with no clock or I/O, so every caller derives them the same way:
 
-- `HomeTracker`: home is the position at the latest arming, or before the first arm, the first finite one. Its altitude and horizontal position latch apart, so an estimator that knows only the altitude still has a home altitude (`home_altitude_m`).
 - `LandDetector`: the landed state from the arm state and the flight controller's ground reading (`TelemetryRecord::landed`, at any height, so an armed landing above home reads on the ground), or without one the height above home (in the air above 0.5 m, landed again below 0.2 m); on the ground while disarmed, and landing while in the air in the flight controller's land mode.
-- `GroundTracker`: both, feeding the detector the height above the tracked home, and reporting when either changes so `HOME_POSITION` and `EXTENDED_SYS_STATE` can go out at once.
+- `GroundTracker`: the detector fed the height above the flight controller's home (core `stable_flight::home::Home`, which the flight controller's `HomeTracker` keeps from the latest arming), reporting when either changes so `HOME_POSITION` and `EXTENDED_SYS_STATE` can go out at once.
 
 `mavlink` is re-exported (`stable_flight_mavlink::mavlink`) so callers name the same types the builders return.
 

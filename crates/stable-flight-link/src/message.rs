@@ -5,7 +5,8 @@ use core::time::Duration;
 use serde::{Deserialize, Serialize};
 use stable_flight::{
     ActuatorCommand, Command, ControlMode, ControlOutput, FailsafeState, FlightModeReport,
-    FlightRegime, Saturation, Setpoint, TelemetryRecord, VehicleState, WindEstimate, params,
+    FlightRegime, Saturation, Setpoint, TelemetryRecord, VehicleState, WindEstimate, home::Home,
+    params,
 };
 
 use crate::autotune::{AutotuneReport, AutotuneRequest};
@@ -115,6 +116,7 @@ pub enum Uplink {
 ///     flight_mode: FlightModeReport::default(),
 ///     link_ok: true,
 ///     landed: None,
+///     home: Default::default(),
 /// };
 /// let mut frame = [0u8; MAX_FRAME_LEN];
 /// let len = heartbeat.encode(&mut frame).unwrap();
@@ -143,6 +145,10 @@ pub enum Downlink {
         /// Whether guidance reads the vehicle on the ground
         /// ([`TelemetryRecord::landed`]); `None` when it reads no ground, or disarmed.
         landed: Option<bool>,
+        /// Home, kept by the flight controller from the latest arming
+        /// ([`HomeTracker`](stable_flight::home::HomeTracker)), so a companion that restarts
+        /// in flight still has the takeoff point.
+        home: Home,
     },
     /// Estimated vehicle state.
     State(VehicleState),

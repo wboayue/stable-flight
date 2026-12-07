@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `Downlink::Heartbeat` carries `home` (#722), which `LinkPublisher` keeps on the
+  flight controller from the latest arming (core `HomeTracker`), so a companion restarted in
+  flight has the takeoff point; `PROTOCOL_VERSION` 16.
 - **Breaking:** `Record` carries `tick`, `time`, `wind`, and `landed` (#407), so a logged
   record is a whole `TelemetryRecord`; `PROTOCOL_VERSION` 15. The worst-case record frame is
   343 of `MAX_FRAME_LEN`'s 384 bytes.

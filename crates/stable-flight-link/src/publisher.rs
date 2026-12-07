@@ -3,6 +3,7 @@
 use core::time::Duration;
 
 use heapless::spsc::Consumer;
+use stable_flight::home::HomeTracker;
 use stable_flight::timing::Every;
 use stable_flight::{
     ControlMode, FailsafeState, ModeRefusal, Saturation, TelemetryPublisher, TelemetryRecord,
@@ -56,8 +57,9 @@ impl Default for LinkPublisherConfig {
 /// ([`send_errors`](Self::send_errors)), never returned: telemetry is fire-and-forget.
 ///
 /// [`Downlink::Heartbeat`] reports the loop's [`armed`](TelemetryRecord::armed) state, the
-/// command's [`mode`](stable_flight::ControlInput::mode), and the record's
-/// [`landed`](TelemetryRecord::landed);
+/// command's [`mode`](stable_flight::ControlInput::mode), the record's
+/// [`landed`](TelemetryRecord::landed), and home: a [`HomeTracker`] fed every record keeps it
+/// on the flight controller, so it outlives a companion restart;
 /// `link_ok` is `false` while a failsafe flies its fallback (the record's
 /// [`failsafe`](stable_flight::TelemetryRecord::failsafe)), and `true` otherwise. Each change
 /// of failsafe state is announced once as [`Downlink::Status`] text for the pilot ("Link quiet:
@@ -93,6 +95,8 @@ pub struct LinkPublisher<'a, T> {
     refusal: Option<ModeRefusal>,
     /// Limits hit since the last [`Downlink::Output`].
     saturation: Saturation,
+    /// Home from the latest arming, fed every record.
+    home: HomeTracker,
 }
 
 impl<'a, T: LinkTx> LinkPublisher<'a, T> {
@@ -112,6 +116,7 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
             failsafe: None,
             refusal: None,
             saturation: Saturation::default(),
+            home: HomeTracker::default(),
         }
     }
 
@@ -143,6 +148,7 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
 impl<T: LinkTx> TelemetryPublisher for LinkPublisher<'_, T> {
     fn publish(&mut self, record: &TelemetryRecord) {
         self.saturation = self.saturation.merge(record.saturation);
+        self.home.update(record.armed, record.state.position_m);
         if record.failsafe != self.failsafe {
             self.failsafe = record.failsafe;
             if let Some(text) = record
@@ -166,6 +172,7 @@ impl<T: LinkTx> TelemetryPublisher for LinkPublisher<'_, T> {
                 flight_mode: record.flight_mode,
                 link_ok: record.failsafe != Some(FailsafeState::Fallback),
                 landed: record.landed,
+                home: self.home.home(),
             });
         }
         if self.state.ready(record.elapsed) {

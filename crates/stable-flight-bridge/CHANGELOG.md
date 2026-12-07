@@ -38,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** speaks link `PROTOCOL_VERSION` 12 (#307, #395); pair it with flight
   controllers built on the same link release.
 
+### Fixed
+
+- A bridge restarted in flight keeps home (#722): `HOME_POSITION` and relative altitude come
+  from the flight controller's home, kept since its arming and sent in its heartbeat, instead of
+  a latch of the bridge's own, which set home to wherever the vehicle was when the bridge came
+  back (QGC read 0 m in a 10 m hover). Speaks link `PROTOCOL_VERSION` 16.
+
 ## [0.3.0] - 2026-11-12
 
 ### Changed
