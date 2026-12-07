@@ -65,12 +65,15 @@ impl ParamTable for CopterGuidanceConfig {
         param!("GUID_GND_SHARE", ground.grounded_target_share),
         param!("GUID_GND_RAD", ground.landing_radius_m),
         param!("GUID_GND_XY_SPD", ground.max_horizontal_mps),
+        param!("GUID_DSC_SPD", descend.speed_mps),
+        param!("GUID_DSC_ACC_MAX", descend.max_accel_mps2),
     ];
 }
 
 #[cfg(feature = "param-metadata")]
 mod metadata {
     use super::CopterGuidanceConfig;
+    use crate::GRAVITY;
     use crate::commanders::touchdown::DESCENDING_MPS;
     use crate::params::metadata::{ParamMeta, ParamMetadata};
 
@@ -417,6 +420,18 @@ mod metadata {
                 )
                 .with_units("m/s")
                 .above(0.0),
+            LANDING
+                .param("GUID_DSC_SPD", "Sink rate of a descend without a height")
+                .with_units("m/s")
+                .above(0.0),
+            LANDING
+                .param(
+                    "GUID_DSC_ACC_MAX",
+                    "Most downward acceleration a descend's thrust asks for, and a thrust cut's",
+                )
+                .with_units("m/s/s")
+                .above(0.0)
+                .below(GRAVITY),
         ];
     }
 }

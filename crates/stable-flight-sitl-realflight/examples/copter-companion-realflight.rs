@@ -5,8 +5,8 @@
 //!
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`: the link arms and
 //! disarms (`Control::Arm`) and says what to fly (`Control::Command`); a hold never arms. An
-//! `EstimatorFailsafe` around it arms only once the state flown on is trusted, and lands a
-//! waypoint that loses its position. Params
+//! `EstimatorFailsafe` around it arms only once the state flown on is trusted, lands a
+//! waypoint that loses its position, and descends a flight that loses its height. Params
 //! and telemetry go over the same link. The link binds `--link-bind` and talks to the companion
 //! at `--link-peer` (the bridge's localhost ports by default). Drive it with
 //! `stable-flight-tools`' `link_pilot`, which plays the companion: stop the pilot mid-flight
@@ -35,12 +35,18 @@
 //! the in-repo simulator an autotune on the reference filter's estimate fails at the roll angle
 //! stage, which ends the run on the gains it last kept (#715).
 //!
+//! `--drop-baro-after-s <s>` stops the barometer readings that long after arming, so a flight on
+//! an estimate (`--estimator complementary`) loses its height in the air: the estimator failsafe
+//! descends on the climb rate, cutting the thrust to read the ground, and disarms on it (#736).
+//!
 //! ```text
 //! cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight
 //! cargo run --bin link_pilot   # in a second terminal
 //! cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight -- --estimator complementary --record flight.csv
 //! ```
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
@@ -51,13 +57,15 @@ use stable_flight::commanders::{
     AutotuneHold, AutotuneHoldConfig, EstimatorFailsafe, EstimatorFailsafeConfig,
     FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
 };
-use stable_flight::estimation::Estimator;
 use stable_flight::estimation::complementary::ComplementaryFilter;
 use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
+use stable_flight::estimation::{Estimator, EstimatorHealth, SensorFrame};
 use stable_flight::guidance::copter::CopterGuidance;
 use stable_flight::stabilizers::copter::CopterStabilizer;
 use stable_flight::tuning::autotune::{Autotune, Envelope, StagePlan};
-use stable_flight::{Commander, Configurable, FailsafeState, FlightLoop, FlyOn, Sensed};
+use stable_flight::{
+    Commander, Configurable, FailsafeState, FlightLoop, FlyOn, Sensed, VehicleState,
+};
 use stable_flight_link::autotune::{self, AutotuneProgress};
 use stable_flight_link::fc::{FcLink, FcLinkConfig};
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
@@ -98,6 +106,10 @@ struct Args {
     /// Write every tick's telemetry to this CSV (sitl's `CopterColumns` and `EstimationColumns`).
     #[arg(long)]
     record: Option<String>,
+    /// Stop the barometer this many seconds after arming, so the estimate loses its height in
+    /// the air (needs an `--estimator` other than `truth`).
+    #[arg(long)]
+    drop_baro_after_s: Option<f32>,
 }
 
 /// `--estimator`: the state the flight loop gets.
@@ -123,6 +135,27 @@ impl EstimatorKind {
     }
 }
 
+/// An estimator whose barometer readings stop once `dropped` is set: a lost height in flight,
+/// for `--drop-baro-after-s`.
+struct BaroDrop<E> {
+    inner: E,
+    dropped: Rc<Cell<bool>>,
+}
+
+impl<E: Estimator> Estimator for BaroDrop<E> {
+    fn estimate(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
+        let mut frame = *frame;
+        if self.dropped.get() {
+            frame.baro = None;
+        }
+        self.inner.estimate(dt, &frame)
+    }
+
+    fn health(&self) -> EstimatorHealth {
+        self.inner.health()
+    }
+}
+
 impl From<EstimatorKind> for FlyOn {
     fn from(estimator: EstimatorKind) -> Self {
         match estimator {
@@ -136,6 +169,10 @@ fn main() {
     Builder::from_default_env().format_timestamp_millis().init();
 
     let args = Args::parse();
+    if args.drop_baro_after_s.is_some() && matches!(args.estimator, EstimatorKind::Truth) {
+        eprintln!("--drop-baro-after-s needs --estimator complementary or fusion-nav");
+        std::process::exit(2);
+    }
 
     // QuadCopterX model: tuned gains, mixer, and motor-to-channel mapping.
     let airframe = airframes::quadcopter_x();
@@ -154,10 +191,15 @@ fn main() {
     let sensors = SensorModelConfig::default();
     // Sensor readings synthesized from the true state feed an estimator; the loop flies on the
     // state `--estimator` picks.
+    let baro_dropped = Rc::new(Cell::new(false));
+    let estimator = BaroDrop {
+        inner: args.estimator.estimator(&sensors),
+        dropped: Rc::clone(&baro_dropped),
+    };
     let vehicle = RecordedSensed::new(Sensed::new(
         vehicle,
         SensorModel::new(sensors),
-        args.estimator.estimator(&sensors),
+        estimator,
         args.estimator.into(),
     ));
 
@@ -206,9 +248,20 @@ fn main() {
     let mut timing = HostTiming::default();
     let runner = RealTimeRunner::new(LOOP_HZ).expect("valid loop frequency");
     let mut estimator_ready = false;
-    let mut estimate_lost = false;
+    let mut estimate_lost = (false, false);
     let mut held_disarmed = false;
+    let mut armed_s = 0.0_f32;
     runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
+        if flight_loop.armed() {
+            armed_s += LOOP_DT_S;
+        }
+        if let Some(after_s) = args.drop_baro_after_s
+            && armed_s >= after_s
+            && !baro_dropped.get()
+        {
+            baro_dropped.set(true);
+            warn!("barometer dropped {after_s} s after arming: the estimate has no height");
+        }
         let health = flight_loop.vehicle().sensed().health();
         flight_loop.commander_mut().inner_mut().set_health(health);
         if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
@@ -225,11 +278,14 @@ fn main() {
             info!("held disarmed (arm refused on an untrusted estimate, or landed): arm again");
         }
         held_disarmed = holds_disarmed;
-        let landing = flight_loop.commander().inner().is_landing();
-        if landing != estimate_lost {
-            estimate_lost = landing;
-            if landing {
-                warn!("position lost on a waypoint: landing");
+        let guard = flight_loop.commander().inner();
+        let reaction = (guard.is_landing(), guard.is_descending());
+        if reaction != estimate_lost {
+            estimate_lost = reaction;
+            match reaction {
+                (true, _) => warn!("position lost on a waypoint: landing"),
+                (_, true) => warn!("height lost: descending on the climb rate"),
+                _ => {}
             }
         }
         match poller.poll(flight_loop) {

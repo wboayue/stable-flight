@@ -10,6 +10,7 @@
 //! | [`ControlInput::Waypoint`] | [`Setpoint::Attitude`]: lateral position → velocity (shaped at [`max_accel_mps2`](crate::controllers::LateralControllerConfig::max_accel_mps2) when set, braking onto the waypoint along a braking curve) → acceleration → roll/pitch (every [`navigation_period_s`](CopterGuidanceConfig::navigation_period_s)), altitude loop → thrust (every tick), heading turned to the waypoint's [`heading_rad`](WaypointCommand::heading_rad) at [`heading_rate_radps`](CopterGuidanceConfig::heading_rate_radps) when set, otherwise along the leg at [`waypoint_yaw_radps`](CopterGuidanceConfig::waypoint_yaw_radps) (held on a leg shorter than [`waypoint_yaw_min_leg_m`](CopterGuidanceConfig::waypoint_yaw_min_leg_m)), or on station turned to put a wingtip into the wind when [`wind_heading_min_mps`](CopterGuidanceConfig::wind_heading_min_mps) is set; descents slewed at up to [`max_descent_mps`](CopterGuidanceConfig::max_descent_mps), starting from the vehicle's climb (shed at [`climb_decel_mps2`](CopterGuidanceConfig::climb_decel_mps2)) or from hover, speeding up and braking to stop on the waypoint at [`descent_accel_mps2`](CopterGuidanceConfig::descent_accel_mps2), at most [`altitude_leash_m`](CopterGuidanceConfig::altitude_leash_m) below the vehicle; a crossing to a waypoint at the ground's height descends along the leg ([`GroundConfig`]) |
 //! | [`ControlInput::AltitudeHold`] | [`Setpoint::Attitude`]: roll, pitch, and yaw sticks as [`ControlInput::Attitude`]'s; the climb stick a climb rate ([`AltitudeHoldConfig`]) that moves an altitude target the altitude loop flies, leashed [`altitude_leash_m`](CopterGuidanceConfig::altitude_leash_m) from the vehicle; centered, it brakes and holds the height it stops at; idle on the ground until the stick climbs |
 //! | [`ControlInput::Land`] | [`Setpoint::Attitude`]: as a waypoint at the land position, heading held (or turned to a wingtip into the wind, as on station), with an altitude target that keeps descending at [`land_speed_mps`](CopterGuidanceConfig::land_speed_mps), starting as a waypoint descent does and speeding up to it at [`descent_accel_mps2`](CopterGuidanceConfig::descent_accel_mps2), at most [`altitude_leash_m`](CopterGuidanceConfig::altitude_leash_m) below the vehicle; with a NaN land position or no horizontal position estimate, level where it is ([`LandCommand`]) |
+//! | [`ControlInput::Descend`] | [`Setpoint::Attitude`]: level, heading held, sinking at a steady rate on the climb rate alone with the thrust held near hover, never reading the height ([`DescendConfig`]) |
 //!
 //! Piloted inputs mark their setpoint [`idle`](crate::AttitudeSetpoint::idle) while the
 //! throttle is at or below [`idle_throttle`](CopterGuidanceConfig::idle_throttle) (or NaN), as ArduPilot spools to ground idle on
@@ -59,6 +60,8 @@ pub use altitude_hold::{
     AltitudeHoldConfig, DEFAULT_CLIMB_ACCEL_MPS2, DEFAULT_CLIMB_DEADZONE, DEFAULT_LOCK_SPEED_MPS,
     DEFAULT_MAX_CLIMB_MPS, DEFAULT_MAX_SINK_MPS,
 };
+use descend::DescendState;
+pub use descend::{DEFAULT_DESCEND_MAX_ACCEL_MPS2, DEFAULT_DESCEND_SPEED_MPS, DescendConfig};
 use ground::{Climb, Ground, GroundState, WaypointAim};
 pub use ground::{
     DEFAULT_GROUNDED_TARGET_SHARE, DEFAULT_LANDING_RADIUS_M, DEFAULT_MAX_HORIZONTAL_MPS,
@@ -68,6 +71,7 @@ use hover_wind::HoverWind;
 use leg_heading::LegHeading;
 
 mod altitude_hold;
+mod descend;
 mod ground;
 mod hover_wind;
 mod leg_heading;
@@ -264,6 +268,8 @@ pub struct CopterGuidanceConfig {
     pub altitude_hold: AltitudeHoldConfig,
     /// When a vehicle held up by the ground reads as on it.
     pub ground: GroundConfig,
+    /// How a descend without a height sinks ([`ControlInput::Descend`]).
+    pub descend: DescendConfig,
     /// Rate, in rad/s, at which waypoint flight turns the heading-hold target to the leg's
     /// direction, the shorter way round; `0` holds the heading the leg began with, unless
     /// [yielded](Self::heading_yield_s). A leg runs
@@ -441,6 +447,7 @@ impl Default for CopterGuidanceConfig {
             altitude_leash_m: DEFAULT_ALTITUDE_LEASH_M,
             altitude_hold: AltitudeHoldConfig::default(),
             ground: GroundConfig::default(),
+            descend: DescendConfig::default(),
             waypoint_yaw_radps: DEFAULT_WAYPOINT_YAW_RADPS,
             heading_rate_radps: DEFAULT_HEADING_RATE_RADPS,
             waypoint_yaw_min_leg_m: DEFAULT_WAYPOINT_YAW_MIN_LEG_M,
@@ -510,6 +517,9 @@ impl CopterGuidanceConfig {
             .validate()
             .map_err(|e| e.in_section("altitude_hold"))?;
         self.ground.validate().map_err(|e| e.in_section("ground"))?;
+        self.descend
+            .validate()
+            .map_err(|e| e.in_section("descend"))?;
         check(
             "land_speed_mps",
             self.land_speed_mps > DESCENDING_MPS && self.land_speed_mps.is_finite(),
@@ -601,6 +611,8 @@ pub struct CopterGuidance {
     hold: HoldState,
     /// Whether the vehicle is on the ground, and whether the last setpoint idled.
     ground: GroundState,
+    /// The descend under way, if any.
+    descend: DescendState,
 }
 
 impl CopterGuidance {
@@ -631,6 +643,7 @@ impl CopterGuidance {
             wind: HoverWind::default(),
             hold: HoldState::default(),
             ground: GroundState::default(),
+            descend: DescendState::default(),
         }
     }
 
@@ -686,6 +699,12 @@ impl Guidance for CopterGuidance {
             estimated_state,
         );
 
+        if matches!(input, ControlInput::Descend(_)) {
+            // Before the altitude loop resets below: the descend starts from its hover.
+            self.start_descend();
+        } else {
+            self.descend.reset();
+        }
         let navigating = matches!(input, ControlInput::Waypoint(_) | ControlInput::Land(_));
         let holding_altitude = matches!(input, ControlInput::AltitudeHold(_));
         if !navigating {
@@ -742,6 +761,9 @@ impl Guidance for CopterGuidance {
             }
             ControlInput::AbsoluteRate(command) => {
                 Setpoint::BodyRate(self.absolute_rate_setpoint(command, estimated_state))
+            }
+            ControlInput::Descend(command) => {
+                Setpoint::Attitude(self.descend(dt, command, estimated_state))
             }
         };
         if setpoint.idle() {

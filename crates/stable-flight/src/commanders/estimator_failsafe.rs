@@ -2,13 +2,17 @@
 //!
 //! An estimator says which parts of its estimate can be flown on ([`EstimatorHealth`]). Before
 //! arming, that decides whether the vehicle may arm; in flight, losing the position a waypoint
-//! needs lands it, as ArduPilot's EKF failsafe does (`Copter::ekf_check`, `FS_EKF_ACTION` 1).
+//! needs lands it, as ArduPilot's EKF failsafe does (`Copter::ekf_check`, `FS_EKF_ACTION` 1),
+//! and losing the height descends it on its climb rate, as PX4's `Descend` does.
 
-use crate::commanders::{TouchdownConfig, TouchdownDetector};
+use crate::commanders::{
+    DescendTouchdown, DescendTouchdownConfig, TouchdownConfig, TouchdownDetector,
+};
 use crate::controllers::{InvalidConfig, check_limit};
 use crate::estimation::EstimatorHealth;
 use crate::{
-    Command, Commander, ControlInput, ControlMode, FailsafeState, LandCommand, Vec2, VehicleState,
+    Command, Commander, ControlInput, DescendCommand, FailsafeState, LandCommand, Vec2,
+    VehicleState,
 };
 
 #[cfg(test)]
@@ -25,12 +29,14 @@ pub struct EstimatorFailsafeConfig {
     /// here must be set in the health. Defaults to tilt, heading, and height (`vertical`), what
     /// a copter holds without a position.
     pub arm_requires: EstimatorHealth,
-    /// How long, in s, a part the flight needs must stay untrusted before the vehicle lands, so
-    /// a moment's loss doesn't. Must be non-negative and finite. Defaults to
+    /// How long, in s, a part the flight needs must stay untrusted before the vehicle lands or
+    /// descends, so a moment's loss doesn't. Must be non-negative and finite. Defaults to
     /// [`DEFAULT_LOST_FOR_S`].
     pub lost_for_s: f32,
     /// When the land has touched down, and the vehicle disarms.
     pub touchdown: TouchdownConfig,
+    /// When the descend has touched down, and the vehicle disarms.
+    pub descend_touchdown: DescendTouchdownConfig,
 }
 
 impl Default for EstimatorFailsafeConfig {
@@ -44,13 +50,15 @@ impl Default for EstimatorFailsafeConfig {
             },
             lost_for_s: DEFAULT_LOST_FOR_S,
             touchdown: TouchdownConfig::default(),
+            descend_touchdown: DescendTouchdownConfig::default(),
         }
     }
 }
 
 impl EstimatorFailsafeConfig {
-    /// Checks the documented requirements of every field, and the touchdown config
-    /// ([`TouchdownConfig::validate`], section `touchdown`).
+    /// Checks the documented requirements of every field, and the touchdown configs
+    /// ([`TouchdownConfig::validate`], section `touchdown`;
+    /// [`DescendTouchdownConfig::validate`], section `descend_touchdown`).
     ///
     /// # Errors
     ///
@@ -59,12 +67,15 @@ impl EstimatorFailsafeConfig {
         check_limit("lost_for_s", self.lost_for_s)?;
         self.touchdown
             .validate()
-            .map_err(|e| e.in_section("touchdown"))
+            .map_err(|e| e.in_section("touchdown"))?;
+        self.descend_touchdown
+            .validate()
+            .map_err(|e| e.in_section("descend_touchdown"))
     }
 }
 
-/// Flies `inner`, arming only on a trusted estimate and landing when a waypoint loses the
-/// position it flies to.
+/// Flies `inner`, arming only on a trusted estimate, landing when a waypoint loses the
+/// position it flies to, and descending when a flight on the height loses it.
 ///
 /// The application hands it the estimator's health before each tick
 /// ([`set_health`](Self::set_health)), from
@@ -81,22 +92,30 @@ impl EstimatorFailsafeConfig {
 ///
 ///   | Untrusted | Reaction |
 ///   |---|---|
+///   | `vertical` (height and climb rate), flying on the height: a [`ControlInput::AltitudeHold`], [`ControlInput::Waypoint`], or [`ControlInput::Land`] | descend ([`ControlInput::Descend`]), on the climb rate alone |
 ///   | `horizontal` (position), flying a [`ControlInput::Waypoint`] or [`ControlInput::Land`] to a position | land, without a position |
-///   | `vertical` (height and climb rate) | none yet: a land flies the height it lost |
-///   | `tilt` | none: a land can't fly without one either |
+///   | `tilt` | none: a land or a descend can't fly without one either |
 ///   | `heading` | none: a copter holds its height and level without one |
 ///
-///   ArduPilot's EKF failsafe lands the same way (`FS_EKF_ACTION` 1); PX4 descends or
-///   terminates (`Failsafe::checkModeFallback`). Neither disarms a flying vehicle on a bad
-///   estimate, and neither does this.
-/// - **The land** runs until it touches down, whatever the health does meanwhile, as ArduPilot's
-///   does, unless the pilot takes over: an input that needs no position (attitude, an altitude
-///   hold, a waypoint or a land at no position) ends it, as ArduPilot's `Copter::set_mode` still
-///   enters a mode that needs no position after its EKF failsafe. Only the pilot's input does:
-///   while the inner commander reports its fallback flying ([`FailsafeState::Fallback`] or
-///   [`AwaitingSticks`](FailsafeState::AwaitingSticks)), a hold without a position lands on. A
-///   disarm from the inner commander is honored at any time. On touchdown the vehicle disarms,
-///   and stays disarmed until the inner commander's arm request drops and comes back.
+///   With both lost, the vehicle descends, and a land that loses the height too turns into a
+///   descend. A land flies the height: on the accelerometer alone that drifts until the land
+///   never comes down or the hold climbs away, where the climb rate stays close for tens of
+///   seconds (#736). ArduPilot's EKF failsafe lands (`FS_EKF_ACTION` 1); PX4 descends or
+///   terminates (`Failsafe::checkModeFallback`), its descend without a vertical velocity on
+///   thrust alone (`FlightTaskDescend`). Neither disarms a flying vehicle on a bad estimate,
+///   and neither does this.
+/// - **The land or descend** runs until it touches down, whatever the health does meanwhile, as
+///   ArduPilot's land does, unless the pilot takes over in a flight the estimate can fly: a
+///   land ends on an input that needs no position (attitude, an altitude hold, a waypoint or a
+///   land at no position), as ArduPilot's `Copter::set_mode` still enters a mode that needs no
+///   position after its EKF failsafe; a descend only on one that needs no height either
+///   (attitude, rates). Only the pilot's input does: while the inner commander reports its
+///   fallback flying ([`FailsafeState::Fallback`] or
+///   [`AwaitingSticks`](FailsafeState::AwaitingSticks)), its hold comes down on. A disarm from
+///   the inner commander is honored at any time. On touchdown
+///   ([`TouchdownDetector`] for a land, [`DescendTouchdown`] for a descend, whose thrust cuts
+///   pass through as [`DescendCommand::cut_thrust`]) the vehicle disarms, and stays disarmed
+///   until the inner commander's arm request drops and comes back.
 ///
 /// An inner commander that latches its arm request (a link's) only drops it on the next disarm
 /// request: while [`holds_disarmed`](Self::holds_disarmed), the application syncs it to
@@ -104,7 +123,8 @@ impl EstimatorFailsafeConfig {
 ///
 /// The inner commander runs every tick, flying or not, and its
 /// [`failsafe`](Commander::failsafe) state passes through: that reports the link, and
-/// [`is_landing`](Self::is_landing) this land.
+/// [`is_landing`](Self::is_landing) and [`is_descending`](Self::is_descending) this
+/// failsafe's own.
 ///
 /// # Examples
 ///
@@ -143,14 +163,45 @@ pub struct EstimatorFailsafe<C> {
     health: EstimatorHealth,
     /// How long a part the flight needs has been untrusted, in s.
     lost_s: f32,
-    /// The land it flies, from where the vehicle was when it started.
-    land: Option<LandCommand>,
+    /// What it flies in place of the inner commander, if anything.
+    reaction: Option<Reaction>,
     /// Holds the vehicle disarmed after a refused arm request or a touchdown, until the inner
     /// commander's arm request drops.
     held_disarmed: bool,
     /// The last command flown.
     last: Command,
     touchdown: TouchdownDetector,
+    descend_touchdown: DescendTouchdown,
+}
+
+/// What an [`EstimatorFailsafe`] flies in place of the inner commander, for the part of the
+/// estimate it lost.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Reaction {
+    /// A land without a position: the position was lost.
+    Land,
+    /// A descend without a height: the height was lost.
+    Descend,
+}
+
+impl Reaction {
+    /// The input it flies, before any thrust cut.
+    fn input(self) -> ControlInput {
+        match self {
+            Reaction::Land => ControlInput::Land(LandCommand {
+                position_m: Vec2::repeat(f32::NAN),
+            }),
+            Reaction::Descend => ControlInput::Descend(DescendCommand::default()),
+        }
+    }
+
+    /// Whether the pilot's `input` needs what this reaction was to, so it can't end it.
+    fn holds_against(self, input: &ControlInput) -> bool {
+        match self {
+            Reaction::Land => needs_position(input),
+            Reaction::Descend => needs_position(input) || needs_height(input),
+        }
+    }
 }
 
 impl<C: Commander> EstimatorFailsafe<C> {
@@ -163,15 +214,17 @@ impl<C: Commander> EstimatorFailsafe<C> {
     pub fn new(inner: C, config: EstimatorFailsafeConfig) -> Result<Self, InvalidConfig> {
         config.validate()?;
         let touchdown = TouchdownDetector::new(config.touchdown)?;
+        let descend_touchdown = DescendTouchdown::new(config.descend_touchdown)?;
         Ok(Self {
             inner,
             config,
             health: EstimatorHealth::default(),
             lost_s: 0.0,
-            land: None,
+            reaction: None,
             held_disarmed: false,
             last: Command::default(),
             touchdown,
+            descend_touchdown,
         })
     }
 
@@ -196,9 +249,14 @@ impl<C: Commander> EstimatorFailsafe<C> {
         self.held_disarmed
     }
 
-    /// Whether the vehicle is landing on a lost estimate.
+    /// Whether the vehicle is landing on a lost position.
     pub fn is_landing(&self) -> bool {
-        self.land.is_some()
+        self.reaction == Some(Reaction::Land)
+    }
+
+    /// Whether the vehicle is descending on a lost height.
+    pub fn is_descending(&self) -> bool {
+        self.reaction == Some(Reaction::Descend)
     }
 
     /// Whether the health holds every part `required` names.
@@ -212,8 +270,8 @@ impl<C: Commander> EstimatorFailsafe<C> {
 
     /// Whether flying `input` needs a part of the estimate that isn't trusted.
     fn needs_what_is_lost(&self, input: &ControlInput) -> bool {
-        // TODO(#736): a lost height descends on thrust; a land would fly the height it lost.
-        needs_position(input) && !self.health.horizontal
+        (needs_position(input) && !self.health.horizontal)
+            || (needs_height(input) && !self.health.vertical)
     }
 
     /// Whether the inner commander's input is the pilot's: no fallback of its own flies.
@@ -221,12 +279,12 @@ impl<C: Commander> EstimatorFailsafe<C> {
         matches!(self.inner.failsafe(), None | Some(FailsafeState::Primary))
     }
 
-    /// `command`, with the arm gate and the land applied, before touchdown.
+    /// `command`, with the arm gate and any reaction applied, before touchdown.
     fn gate(&mut self, dt: f32, command: Command) -> Command {
         if !command.arm {
-            // A disarm from the inner commander is honored at once, and ends any land.
+            // A disarm from the inner commander is honored at once, and ends any reaction.
             self.held_disarmed = false;
-            self.land = None;
+            self.reaction = None;
             self.lost_s = 0.0;
             return command;
         }
@@ -240,42 +298,64 @@ impl<C: Commander> EstimatorFailsafe<C> {
                 ..command
             };
         }
-        if self.land.is_some() && self.pilot_flies() && !needs_position(&command.input) {
-            // The pilot took over in a mode the estimate can fly.
-            self.land = None;
+        if let Some(reaction) = self.reaction
+            && self.pilot_flies()
+            && !reaction.holds_against(&command.input)
+        {
+            // The pilot took over in a flight the estimate can fly.
+            self.reaction = None;
         }
-        if self.land.is_none() && self.last.arm {
-            self.lost_s = if self.needs_what_is_lost(&command.input) {
+        if self.reaction != Some(Reaction::Descend) && self.last.arm {
+            let flown = self.reaction.map_or(command.input, Reaction::input);
+            self.lost_s = if self.needs_what_is_lost(&flown) {
                 self.lost_s + dt
             } else {
                 0.0
             };
             if self.lost_s >= self.config.lost_for_s {
-                // The position is what was lost.
-                self.land = Some(LandCommand {
-                    position_m: Vec2::repeat(f32::NAN),
+                // A lost height comes first: a land would fly it.
+                self.reaction = Some(if self.health.vertical {
+                    Reaction::Land
+                } else {
+                    Reaction::Descend
                 });
+                self.lost_s = 0.0;
             }
         }
-        match self.land {
-            Some(land) => Command {
-                input: ControlInput::Land(land),
+        match self.reaction {
+            Some(reaction) => Command {
+                input: reaction.input(),
                 ..command
             },
             None => command,
         }
     }
 
-    /// `command`, disarmed once the land it flies touches down.
+    /// `command`, with a descend's thrust cuts, and disarmed once the land or descend it flies
+    /// touches down.
     fn disarm_on_touchdown(&mut self, dt: f32, state: &VehicleState, command: Command) -> Command {
-        if self.land.is_none() || !command.arm || command.input.mode() != ControlMode::Land {
+        let reaction = self.reaction.filter(|_| command.arm);
+        if reaction != Some(Reaction::Land) {
             self.touchdown.reset();
+        }
+        if reaction != Some(Reaction::Descend) {
+            self.descend_touchdown.reset();
+        }
+        let (touched_down, command) = match reaction {
+            None => return command,
+            Some(Reaction::Land) => (self.touchdown.update(dt, state.velocity_mps.z), command),
+            Some(Reaction::Descend) => {
+                let step = self.descend_touchdown.update(dt, state);
+                let input = ControlInput::Descend(DescendCommand {
+                    cut_thrust: step.cut_thrust,
+                });
+                (step.touched_down, Command { input, ..command })
+            }
+        };
+        if !touched_down {
             return command;
         }
-        if !self.touchdown.update(dt, state.velocity_mps.z) {
-            return command;
-        }
-        self.land = None;
+        self.reaction = None;
         self.lost_s = 0.0;
         self.held_disarmed = true;
         Command {
@@ -308,4 +388,13 @@ fn needs_position(input: &ControlInput) -> bool {
         _ => return false,
     };
     position_m.iter().any(|m| m.is_finite())
+}
+
+/// Whether flying `input` needs a height: the altitude loop flies an altitude hold, a waypoint,
+/// and a land, at a position or not.
+fn needs_height(input: &ControlInput) -> bool {
+    matches!(
+        input,
+        ControlInput::AltitudeHold(_) | ControlInput::Waypoint(_) | ControlInput::Land(_)
+    )
 }

@@ -59,17 +59,29 @@ supplies pacing.
   ArduPilot's EKF failsafe lands after 1 s of bad estimates (`Copter::ekf_check`,
   `FS_EKF_ACTION` 1). The land runs to touchdown unless the pilot takes over in an input that
   needs no position, as ArduPilot's `Copter::set_mode` still enters such a mode after its EKF
-  failsafe; a link fallback's hold at no position doesn't end it. A lost height reports only: a
-  land flies the altitude loop on the height it lost, and on the sim one held its estimated sink
-  while the vehicle stayed 5–11 m up, so the answer is a descend on thrust, as PX4's `Descend`
-  flies without one
-  ([#736](https://github.com/wboayue/stable-flight/issues/736)). A lost tilt or heading lands
+  failsafe; a link fallback's hold at no position doesn't end it. An altitude hold, waypoint,
+  or land that has gone 1 s without a trusted height descends (`ControlInput::Descend`), a land
+  included, and so does a flight that lost both; only attitude or rate sticks end it. A land
+  flies the altitude loop on the height it lost: on the sim one held its estimated sink while
+  the vehicle stayed 5–11 m up, and a hold on it climbed past 30 m. The climb rate the
+  accelerometer integrates stays close for tens of seconds where that height doesn't, so copter
+  guidance's descend sinks at a steady rate on it, level, with the thrust held within 2 m/s² of
+  the hover the altitude loop trimmed. On the ground, drag and the ground both read as no
+  vertical acceleration, so `DescendTouchdown` asks: still for 1 s, it cuts the thrust for
+  0.2 s, and a vehicle that doesn't fall is down and disarms. A lost tilt or heading lands
   nothing: a land can't fly without a tilt, and a copter holds its height and level without a
   heading. Rejected: gating arms in `FlightLoop` from a `StateSource::health` (policy in the loop,
   and the record's arm request would then differ from the loop's armed state, #190); disarming
   on a lost tilt (neither ArduPilot nor PX4 disarms a flying vehicle on a bad estimate; PX4's
   last resort is flight termination); a land at the last position when the position was what
-  was lost.
+  was lost; for the descend
+  ([#736](https://github.com/wboayue/stable-flight/issues/736)), PX4's thrust alone, 0.3 m/s²
+  below hover (`FlightTaskDescend`: on the sim it touched down at 3.4–9 m/s), a thrust band whose
+  top is hover (a hover estimate a little low or a cut in the air speeds the sink up for good with
+  little drag), and the land's `TouchdownDetector` (the drifting climb rate never reads
+  stopped). Its limit: once the climb rate has drifted as far as the sink rate, the descend
+  stalls (or doubles its speed, drifted the other way), about 75 s in at the sim's 0.013 m/s²
+  drift.
 * **Guidance**: the outer loop. Turns a `ControlInput` into a `Setpoint` (attitude or rate) in
   the requested regime, and owns the flight mode ([flight regimes](flight-regimes.md#flight-regimes)):
   position and altitude loops for waypoints, and stick interpretation that needs memory (the

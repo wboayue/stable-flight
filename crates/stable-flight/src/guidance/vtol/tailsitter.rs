@@ -48,8 +48,8 @@ impl TailsitterGuidanceConfig {
 ///
 /// Each tick:
 ///
-/// 1. The requested regime is the command's, except that [`ControlInput::Land`] asks for
-///    `Copter`: a tailsitter lands as a copter, transitioning back first.
+/// 1. The requested regime is the command's, except that [`ControlInput::Land`] and
+///    [`ControlInput::Descend`] ask for `Copter`: a tailsitter lands as a copter, transitioning back first.
 /// 2. The transition steps, unless it has rolled past
 ///    [`roll_limit_rad`](TransitionConfig::roll_limit_rad): then it's cut short
 ///    ([`Transition::cut_short`]), checked first because a sideways lean also tilts the nose
@@ -245,7 +245,7 @@ impl Guidance for TailsitterGuidance {
         input: &ControlInput,
         state: &VehicleState,
     ) -> Setpoint {
-        let requested = if matches!(input, ControlInput::Land(_)) {
+        let requested = if matches!(input, ControlInput::Land(_) | ControlInput::Descend(_)) {
             FlightRegime::Copter
         } else {
             regime

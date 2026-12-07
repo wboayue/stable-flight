@@ -136,6 +136,9 @@ cargo run --bin link_pilot
 # The same on the reference estimator, flown from QGC's virtual joystick through the bridge; a hold
 # keeps the height but drifts with the wind
 cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight -- --estimator complementary --record flight.csv
+# The same, losing the barometer 20 s after arming: the estimator failsafe descends on the climb
+# rate and disarms on the ground (#736)
+cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight -- --estimator complementary --drop-baro-after-s 20 --record descend.csv
 # The same, autotuned from the link: link_pilot starts the copter design search after its hover
 # and lands when it ends (or QGC through the bridge's MAVLink Actions, its README)
 cargo run --bin link_pilot -- --autotune

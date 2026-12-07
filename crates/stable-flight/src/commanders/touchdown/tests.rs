@@ -198,3 +198,182 @@ fn rejects_each_field_out_of_range() {
         );
     }
 }
+
+/// What a descending vehicle reads for one tick: (dt, vertical acceleration up, roll and pitch
+/// rate norm).
+type Reading = (f32, f32, f32);
+
+/// `seconds` of 0.1 s ticks reading `accel_mps2` up and `rotation_radps`.
+fn readings(accel_mps2: f32, rotation_radps: f32, seconds: f32) -> Vec<Reading> {
+    let n = (seconds / 0.1).round() as usize;
+    vec![(0.1, accel_mps2, rotation_radps); n]
+}
+
+fn reading_state(accel_mps2: f32, rotation_radps: f32) -> VehicleState {
+    VehicleState {
+        acceleration_mps2: crate::Vec3::new(0.0, 0.0, accel_mps2),
+        angular_velocity_radps: crate::Vec3::new(rotation_radps, 0.0, 0.0),
+        ..Default::default()
+    }
+}
+
+/// One row per scenario at the defaults (still under 0.75 m/s² and 20°/s for 1 s, then a
+/// 0.2 s cut that a fall past 1 m/s² ends): the readings, and whether the last tick cuts the
+/// thrust and reads touched down. Holds run to 1.05 s or 0.95 s, clear of `f32` rounding.
+#[test]
+fn cuts_the_thrust_once_still_and_reads_down_when_the_cut_moves_nothing() {
+    let still = |seconds| readings(0.0, 0.0, seconds);
+    let short = |accel_mps2, rotation_radps| vec![(0.05, accel_mps2, rotation_radps)];
+    let join = |parts: &[Vec<Reading>]| parts.concat();
+    let slow_roll = 10.0_f32.to_radians();
+    let fast_roll = 30.0_f32.to_radians();
+    // (name, readings, cutting, touched down)
+    let cases = [
+        (
+            "still short of the hold",
+            join(&[still(0.9), short(0.0, 0.0)]),
+            false,
+            false,
+        ),
+        (
+            "still past the hold: cut",
+            join(&[still(1.0), short(0.0, 0.0)]),
+            true,
+            false,
+        ),
+        (
+            "noise within the band counts as still",
+            join(&[readings(0.7, slow_roll, 1.0), short(-0.7, slow_roll)]),
+            true,
+            false,
+        ),
+        (
+            "accelerating restarts the hold",
+            join(&[still(0.6), short(1.0, 0.0), still(0.6)]),
+            false,
+            false,
+        ),
+        (
+            "rolling restarts the hold",
+            join(&[still(0.6), short(0.0, fast_roll), still(0.6)]),
+            false,
+            false,
+        ),
+        (
+            "an unknown acceleration isn't still",
+            join(&[still(0.6), short(f32::NAN, 0.0), still(0.6)]),
+            false,
+            false,
+        ),
+        (
+            "still through the cut: down",
+            join(&[still(1.05), readings(-0.5, 0.0, 0.3)]),
+            false,
+            true,
+        ),
+        (
+            "falls in the cut: flies on",
+            join(&[still(1.05), short(-1.5, 0.0)]),
+            false,
+            false,
+        ),
+        (
+            "an unknown acceleration ends the cut",
+            join(&[still(1.05), short(f32::NAN, 0.0)]),
+            false,
+            false,
+        ),
+        (
+            "after a fall, still again: cuts again",
+            join(&[still(1.05), short(-1.5, 0.0), still(1.05)]),
+            true,
+            false,
+        ),
+    ];
+    for (name, ticks, cutting, down) in cases {
+        let mut detector = DescendTouchdown::default();
+        let mut step = DescendStep::default();
+        for (dt, accel_mps2, rotation_radps) in ticks {
+            step = detector.update(dt, &reading_state(accel_mps2, rotation_radps));
+        }
+        check!(step.cut_thrust == cutting, "{name}");
+        check!(step.touched_down == down, "{name}");
+        check!(detector.touched_down() == down, "{name}");
+    }
+}
+
+#[test]
+fn descend_touchdown_latches_until_reset() {
+    let config = DescendTouchdownConfig {
+        still_s: 2.0,
+        ..Default::default()
+    };
+    let mut detector = DescendTouchdown::new(config).expect("valid config");
+    let still = reading_state(0.0, 0.0);
+    detector.update(2.05, &still);
+    check!(detector.update(0.25, &still).touched_down);
+    let falling = reading_state(-5.0, 1.0);
+    check!(detector.update(0.1, &falling).touched_down, "latched");
+    detector.reset();
+    check!(!detector.touched_down());
+    check!(
+        !detector.update(1.5, &still).cut_thrust,
+        "the configured 2 s hold, not the default 1 s"
+    );
+}
+
+#[test]
+fn rejects_each_descend_touchdown_field_out_of_range() {
+    let base = DescendTouchdownConfig::default();
+    // (field, config)
+    let cases = [
+        (
+            "still_accel_mps2",
+            DescendTouchdownConfig {
+                still_accel_mps2: 0.0,
+                ..base
+            },
+        ),
+        (
+            "max_rotation_radps",
+            DescendTouchdownConfig {
+                max_rotation_radps: f32::NAN,
+                ..base
+            },
+        ),
+        (
+            "still_s",
+            DescendTouchdownConfig {
+                still_s: 0.0,
+                ..base
+            },
+        ),
+        (
+            "cut_s",
+            DescendTouchdownConfig {
+                cut_s: f32::INFINITY,
+                ..base
+            },
+        ),
+        (
+            "fall_accel_mps2",
+            DescendTouchdownConfig {
+                fall_accel_mps2: -1.0,
+                ..base
+            },
+        ),
+        (
+            "fall_accel_mps2",
+            DescendTouchdownConfig {
+                fall_accel_mps2: 0.75,
+                ..base
+            },
+        ),
+    ];
+    for (field, config) in cases {
+        let error = config.validate().expect_err(field).to_string();
+        check!(error.starts_with(field), "{error}");
+        check!(DescendTouchdown::new(config).is_err(), "{field}");
+    }
+    check!(base.validate().is_ok());
+}

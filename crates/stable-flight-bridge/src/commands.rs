@@ -268,7 +268,8 @@ fn arm_disarm(arm: bool, fc: Option<FcView>) -> Request {
     }
 }
 
-/// A land at the vehicle's latest position, NaN (land level where it is) when it has none.
+/// A land at the vehicle's latest position, NaN (land level where it is) when it has none;
+/// accepted at once while the flight controller already lands or descends.
 fn land(fc: Option<FcView>) -> Request {
     let Some(fc) = fc else {
         return Err(MavResult::MAV_RESULT_TEMPORARILY_REJECTED);
@@ -276,7 +277,8 @@ fn land(fc: Option<FcView>) -> Request {
     if !fc.armed {
         return Err(MavResult::MAV_RESULT_DENIED);
     }
-    if fc.mode == ControlMode::Land {
+    // Already coming down: a land, or a descend on a lost height, which a land can't replace.
+    if matches!(fc.mode, ControlMode::Land | ControlMode::Descend) {
         return Err(MavResult::MAV_RESULT_ACCEPTED);
     }
     let Some(position_m) = fc.position_m else {

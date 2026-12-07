@@ -67,8 +67,8 @@ impl QuadPlaneGuidanceConfig {
 ///
 /// Each tick:
 ///
-/// 1. The requested regime is the command's, except that [`ControlInput::Land`] asks for
-///    `Copter`: it lands as a copter, transitioning back first.
+/// 1. The requested regime is the command's, except that [`ControlInput::Land`] and
+///    [`ControlInput::Descend`] ask for `Copter`: it lands as a copter, transitioning back first.
 /// 2. The transition steps, unless the bank is past
 ///    [`roll_limit_rad`](LiftTransitionConfig::roll_limit_rad) in a transition: then it's cut
 ///    short ([`LiftTransition::cut_short`]).
@@ -369,7 +369,7 @@ impl Guidance for QuadPlaneGuidance {
         input: &ControlInput,
         state: &VehicleState,
     ) -> Setpoint {
-        let requested = if matches!(input, ControlInput::Land(_)) {
+        let requested = if matches!(input, ControlInput::Land(_) | ControlInput::Descend(_)) {
             FlightRegime::Copter
         } else {
             regime

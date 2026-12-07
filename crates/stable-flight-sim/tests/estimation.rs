@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use assert2::check;
 use stable_flight::commanders::{
-    EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
-    LinkedCommander,
+    DEFAULT_CUT_S, DEFAULT_TOUCHDOWN_HOLD_S, EstimatorFailsafe, EstimatorFailsafeConfig,
+    FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
 };
 use stable_flight::estimation::complementary::{ComplementaryFilter, DEFAULT_ALIGN_S};
 use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
 use stable_flight::estimation::{Estimator, EstimatorHealth, SensorFrame};
-use stable_flight::guidance::copter::CopterGuidance;
+use stable_flight::guidance::copter::{CopterGuidance, DEFAULT_DESCEND_SPEED_MPS};
 use stable_flight::mixers::TableMixer;
 use stable_flight::nalgebra::UnitQuaternion;
 use stable_flight::stabilizers::copter::CopterStabilizer;
@@ -670,8 +670,8 @@ impl Estimator for Losing {
 }
 
 #[test]
-fn a_waypoint_that_loses_its_position_lands_and_a_hover_flies_on() {
-    /// When the sensor stops, in s: hovering at about 4 m after the climb.
+fn a_waypoint_that_loses_its_position_lands_and_a_hover_that_loses_its_height_descends() {
+    /// When the sensor stops, in s: hovering at about 10 m after the climb.
     const LOST_S: f32 = 12.0;
     /// Height under which the vehicle is on the ground, in m (as in the land test).
     const ON_GROUND_M: f32 = 0.03;
@@ -684,26 +684,34 @@ fn a_waypoint_that_loses_its_position_lands_and_a_hover_flies_on() {
             ..Default::default()
         })
     };
-    // (what, its flight, the sensor lost, lands): a waypoint to a position lands once the
-    // flight has had none for a second, as the reference filter never has one. A lost height
-    // lands nothing yet: the hover climbs about 30 m on the height the accelerometer alone
-    // integrates (#736).
-    let rows: [(&str, Flight, Option<Sensor>, bool); 3] = [
+    // (what, its flight, the sensor lost, lands, descends): a waypoint to a position lands once
+    // the flight has had none for a second, as the reference filter never has one; a flight on
+    // the height descends once it has had none for a second, a land included.
+    let rows: [(&str, Flight, Option<Sensor>, bool, bool); 4] = [
         (
             "height, holding altitude",
             hover,
             Some(Sensor::Barometer),
             false,
+            true,
+        ),
+        (
+            "position, then height, to a waypoint",
+            to_10_m_north,
+            Some(Sensor::Barometer),
+            true,
+            true,
         ),
         (
             "heading, holding altitude",
             hover,
             Some(Sensor::Magnetometer),
             false,
+            false,
         ),
-        ("position, to a waypoint", to_10_m_north, None, true),
+        ("position, to a waypoint", to_10_m_north, None, true, false),
     ];
-    for (what, flight, lost, lands) in rows {
+    for (what, flight, lost, lands, descends) in rows {
         for seed in [0, 10] {
             let plant = Plant::clean(airframes::quad_x());
             let sensors = SensorModelConfig {
@@ -724,33 +732,137 @@ fn a_waypoint_that_loses_its_position_lands_and_a_hover_flies_on() {
                 FlyOn::Estimate,
                 EstimatorFailsafeConfig::default(),
             );
-            let mut landing_s = None;
+            let (mut landed, mut descended) = (false, false);
             let mut level = true;
             let mut disarm = None;
             fly(&mut flight_loop, 60.0, |flight_loop, t| {
-                if flight_loop.commander().is_landing() {
-                    landing_s.get_or_insert(t);
-                    if let Setpoint::Attitude(setpoint) = flight_loop.setpoint() {
-                        level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
-                    }
+                let failsafe = flight_loop.commander();
+                landed |= failsafe.is_landing();
+                descended |= failsafe.is_descending();
+                if (failsafe.is_landing() || failsafe.is_descending())
+                    && let Setpoint::Attitude(setpoint) = flight_loop.setpoint()
+                {
+                    level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
                 }
-                if disarm.is_none() && landing_s.is_some() && !flight_loop.armed() {
+                if disarm.is_none() && (landed || descended) && !flight_loop.armed() {
                     disarm = Some((t, flight_loop.vehicle().truth().position_m.z));
                 }
             });
-            let row =
-                format!("{what}, seed {seed}: landing from {landing_s:?}, disarmed {disarm:?}");
+            let row = format!(
+                "{what}, seed {seed}: landed {landed}, descended {descended}, disarmed {disarm:?}"
+            );
             let height_m = flight_loop.vehicle().truth().position_m.z;
-            if lands {
-                check!(level, "{row}: asked for a tilt");
-                check!(
-                    disarm.is_some_and(|(_, height_m)| height_m < ON_GROUND_M),
-                    "{row}"
-                );
-            } else {
-                check!(landing_s.is_none(), "{row}");
+            check!(landed == lands && descended == descends, "{row}");
+            if !lands && !descends {
                 check!(flight_loop.armed(), "{row}: at {height_m:.1} m");
+                continue;
             }
+            check!(level, "{row}: asked for a tilt");
+            check!(
+                disarm.is_some_and(|(_, height_m)| height_m < ON_GROUND_M),
+                "{row}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hover_that_loses_its_height_descends_and_disarms_on_the_ground() {
+    /// When the barometer stops, in s after the estimate starts: hovering after the climb.
+    const LOST_S: f32 = 16.0;
+    /// Height under which the vehicle is on the ground, in m (as in the land test).
+    const ON_GROUND_M: f32 = 0.03;
+    /// Fastest touchdown, in m/s: the descend's sink rate, `DEFAULT_DESCEND_SPEED_MPS`. Its
+    /// climb rate, integrated from the accelerometer alone, drifts toward reading a faster sink
+    /// than the vehicle flies on this airframe, so it touches down slower: measured 0.44–0.86
+    /// m/s from 6, 11, and 26 m (#736).
+    const TOUCHDOWN_MPS: f32 = DEFAULT_DESCEND_SPEED_MPS;
+    /// Latest disarm after touchdown, in s: held still for `DEFAULT_TOUCHDOWN_HOLD_S` (1 s,
+    /// ArduCopter's `LAND_DETECTOR_TRIGGER_SEC`), then a `DEFAULT_CUT_S` (0.2 s) thrust cut that
+    /// moves nothing; measured 1.22–1.28 s, the margin for the tick the vehicle settles in.
+    const DISARM_WITHIN_S: f32 = DEFAULT_TOUCHDOWN_HOLD_S + DEFAULT_CUT_S + 0.3;
+
+    // (what, climb past `ClimbThen`'s 4 s in s, then sink in s): the climb stick at full
+    // either way.
+    let rows = [
+        ("from 6 m", 0.0, 4.0),
+        ("from 11 m", 0.0, 0.0),
+        ("from 26 m", 6.0, 0.0),
+    ];
+    for (what, climb_s, sink_s) in rows {
+        for seed in [0, 10] {
+            let flight = move |t: f32| {
+                let climb = if t < 4.0 + climb_s {
+                    1.0
+                } else if t < 4.0 + climb_s + sink_s {
+                    -1.0
+                } else {
+                    0.0
+                };
+                ControlInput::AltitudeHold(AltitudeHoldCommand {
+                    climb,
+                    ..Default::default()
+                })
+            };
+            let plant = Plant::clean(airframes::quad_x());
+            let sensors = SensorModelConfig {
+                seed,
+                ..Default::default()
+            };
+            let estimator = Losing {
+                filter: ComplementaryFilter::default(),
+                lost: Some(Sensor::Barometer),
+                after_s: LOST_S,
+                elapsed_s: 0.0,
+            };
+            let mut flight_loop = sensed_loop_with(
+                &plant,
+                sensors,
+                ClimbThen::new(flight),
+                estimator,
+                FlyOn::Estimate,
+                EstimatorFailsafeConfig::default(),
+            );
+            let mut descending = false;
+            let mut level = true;
+            let mut touchdown = None;
+            let mut last_climb_mps = 0.0;
+            let mut disarm = None;
+            fly(&mut flight_loop, 90.0, |flight_loop, t| {
+                let truth = flight_loop.vehicle().truth();
+                descending |= flight_loop.commander().is_descending();
+                if !descending || disarm.is_some() {
+                    last_climb_mps = truth.velocity_mps.z;
+                    return;
+                }
+                if let Setpoint::Attitude(setpoint) = flight_loop.setpoint() {
+                    level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
+                }
+                if touchdown.is_none() && truth.position_m.z < ON_GROUND_M {
+                    touchdown = Some((t, -last_climb_mps));
+                }
+                if !flight_loop.armed() {
+                    disarm = Some((t, truth.position_m.z));
+                }
+                last_climb_mps = truth.velocity_mps.z;
+            });
+            let row =
+                format!("{what}, seed {seed}: touched down {touchdown:?}, disarmed {disarm:?}");
+            let (Some((touchdown_s, sink_mps)), Some((disarm_s, disarm_m))) = (touchdown, disarm)
+            else {
+                panic!("{row}: should descend, touch down, and disarm");
+            };
+            check!(level, "{row}: asked for a tilt");
+            check!(
+                sink_mps < TOUCHDOWN_MPS,
+                "{row}: touched down at {sink_mps:.2} m/s"
+            );
+            check!(disarm_m < ON_GROUND_M, "{row}: disarmed {disarm_m:.2} m up");
+            check!(
+                disarm_s - touchdown_s < DISARM_WITHIN_S,
+                "{row}: disarmed {:.2} s after touchdown",
+                disarm_s - touchdown_s
+            );
         }
     }
 }

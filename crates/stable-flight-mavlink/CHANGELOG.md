@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `heartbeat` reports `ControlMode::Descend` as it does a land, and `LandDetector` reports it
+  landing in the air (#736).
 - `altitude`: `ALTITUDE`, which carries the altitude of a vehicle with no horizontal position
   (#715).
 - `HomeTracker::home_altitude_m` and `GroundTracker::home_altitude_m` (#715).

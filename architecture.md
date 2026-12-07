@@ -174,7 +174,7 @@ These are last-resort behaviors that keep the loop alive, not a failsafe. A NaN 
 the mixer becomes 0, which cuts the motors; holding the last thrust could fly away instead, and
 the stateless mixer can't choose better. Real failsafes act upstream: the
 [estimator failsafe](docs/architecture/flight-loop.md#estimator-failsafe) arms only on a trusted
-estimate and lands a waypoint that loses its position.
+estimate, lands a waypoint that loses its position, and descends a flight that loses its height.
 
 ## Config Ownership
 

@@ -62,7 +62,7 @@ impl AutotuneHoldConfig {
 /// ([`take_override`](Self::take_override) reports it), when it:
 ///
 /// - disarms;
-/// - lands (a pilot's land, or a failsafe's landing fallback);
+/// - lands or descends (a pilot's land, or a failsafe's landing fallback);
 /// - moves a roll or pitch stick past [`AutotuneHoldConfig::override_stick`] (PX4's rule),
 ///   measured from center.
 ///
@@ -163,7 +163,7 @@ impl<C: Commander> AutotuneHold<C> {
             return true;
         }
         match command.input {
-            ControlInput::Land(_) => true,
+            ControlInput::Land(_) | ControlInput::Descend(_) => true,
             ControlInput::Attitude(sticks) => past(sticks.roll) || past(sticks.pitch),
             ControlInput::AltitudeHold(sticks) => past(sticks.roll) || past(sticks.pitch),
             ControlInput::Rate(sticks) => past(sticks.roll_rate) || past(sticks.pitch_rate),

@@ -23,7 +23,7 @@ const LANDED_HEIGHT_M: f32 = 0.2;
 /// dropped on a mode change), it reports in the air above 0.5 m over home and landed again below
 /// 0.2 m; between the two the previous state holds, so hovering near one doesn't flicker the
 /// state, and a landing above home reads in the air until disarmed. In the air in
-/// [`ControlMode::Land`] reports landing.
+/// [`ControlMode::Land`] or [`ControlMode::Descend`] reports landing.
 ///
 /// # Examples
 ///
@@ -68,7 +68,8 @@ impl LandDetector {
         } else if height_m < LANDED_HEIGHT_M {
             self.in_air = false;
         }
-        if self.in_air && mode == ControlMode::Land {
+        let coming_down = matches!(mode, ControlMode::Land | ControlMode::Descend);
+        if self.in_air && coming_down {
             MavLandedState::MAV_LANDED_STATE_LANDING
         } else if self.in_air {
             MavLandedState::MAV_LANDED_STATE_IN_AIR
