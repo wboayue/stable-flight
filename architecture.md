@@ -53,15 +53,15 @@ X-Plane once a person has confirmed the loaded model and given the go. Its inter
 program as well as a person:
 
 * **Runs start and stop from the command line:** waypoint scripts (`flights/*.csv`), SIGTERM to
-  end a run cleanly, and `watch_run` to stop one on a limit. Runs fly without a pilot at the
-  sticks.
+  end a run cleanly, and `watch_run` to stop one on a limit. Scripted runs fly without a pilot
+  at the sticks.
 * **Telemetry carries the loop's decisions:** `TelemetryRecord` holds the mode, failsafe state,
   saturation, and arm gate each tick, so a run is judged from its telemetry rather than inferred
   from its motion. The recorder CSV doesn't keep all of them yet
   ([#745](https://github.com/wboayue/stable-flight/issues/745)).
 * **Tunables are params with declared ranges** (`ParamTable`, `ParamMetadata`): set by name over
-  the link, or as config fields in code, both through `set_config`'s validation, so a tuner
-  stays inside the validated envelope.
+  the link, or as config fields in code, both validated on entry, so a tuner stays inside the
+  validated envelope.
 * **Results are meant to be data:** a run's outcome, health, provenance, and analysis readable
   by a program, with stable names and units. Today the recorder CSV has named columns; planned:
   `watch_run`'s exit status ([#740](https://github.com/wboayue/stable-flight/issues/740)), the
