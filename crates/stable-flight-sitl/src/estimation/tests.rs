@@ -4,8 +4,8 @@ use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
 use stable_flight::nalgebra::UnitQuaternion;
 use stable_flight::testing::{NullVehicle, RecordedTick};
 use stable_flight::{
-    Command, ControlOutput, FlightModeReport, FlyOn, RateSetpoint, Saturation, Setpoint,
-    TelemetryPublisher,
+    Command, ControlInput, ControlOutput, DescendCommand, FlightModeReport, FlyOn, RateSetpoint,
+    Saturation, Setpoint, TelemetryPublisher,
 };
 
 use super::*;
@@ -51,6 +51,7 @@ fn state(
             pitch_deg.to_radians(),
             heading_deg.to_radians(),
         ),
+        acceleration_mps2: Vec3::new(0.0, 0.0, -1.5),
         angular_velocity_radps: Vec3::new(0.1, 0.2, 0.3),
         ..Default::default()
     }
@@ -76,7 +77,10 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
             dt: Duration::from_millis(4),
             elapsed: Duration::from_millis(4),
             armed: false,
-            command: Command::default(),
+            command: Command::new(
+                true,
+                ControlInput::Descend(DescendCommand { cut_thrust: true }),
+            ),
             setpoint: Setpoint::Rate(RateSetpoint::default()),
             state: flown,
             control: ControlOutput::default(),
@@ -102,6 +106,7 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
             ("true_heading", "0.6981"),
             ("true_altitude", "5.000"),
             ("true_climb_mps", "0.500"),
+            ("true_climb_accel_mps2", "-1.500"),
             ("true_north_m", "7.000"),
             ("true_east_m", "2.000"),
             ("true_vel_north_mps", "3.000"),
@@ -114,12 +119,14 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
             ("est_heading", "1.0472"),
             ("est_altitude", "6.000"),
             ("est_climb_mps", "0.500"),
+            ("est_climb_accel_mps2", "-1.500"),
             // 3° of roll apart, less the 5° nose up: 3° · cos 5°.
             ("tilt_error_deg", "2.989"),
             ("est_tilt_ok", "1"),
             ("est_heading_ok", "0"),
             ("est_vertical_ok", "1"),
             ("est_horizontal_ok", "0"),
+            ("descend_cut", "1"),
         ];
         for (name, value) in expected {
             let index = header.iter().position(|h| *h == name).expect(name);
