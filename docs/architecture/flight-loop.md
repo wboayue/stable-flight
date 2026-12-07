@@ -68,7 +68,9 @@ supplies pacing.
   guidance's descend sinks at a steady rate on it, level, with the thrust held within 2 m/s² of
   the hover the altitude loop trimmed. On the ground, drag and the ground both read as no
   vertical acceleration, so `DescendTouchdown` asks: still for 1 s, it cuts the thrust for
-  0.2 s, and a vehicle that doesn't fall is down and disarms. A lost tilt or heading lands
+  0.2 s, and a vehicle that doesn't fall is down and disarms. A known ground speed or airspeed
+  past PX4's land-detector limits isn't still: a VTOL's wings hold it up through a cut in the
+  back transition, which on the sim read as touchdown 30 m up. A lost tilt or heading lands
   nothing: a land can't fly without a tilt, and a copter holds its height and level without a
   heading. Rejected: gating arms in `FlightLoop` from a `StateSource::health` (policy in the loop,
   and the record's arm request would then differ from the loop's armed state, #190); disarming
