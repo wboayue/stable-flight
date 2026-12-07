@@ -148,6 +148,8 @@ impl Commander for ConstantCommander {
 #[allow(missing_docs)]
 pub struct RecordedTick {
     pub dt: Duration,
+    pub elapsed: Duration,
+    pub armed: bool,
     pub command: Command,
     pub setpoint: Setpoint,
     pub state: VehicleState,
@@ -165,6 +167,8 @@ impl RecordedTick {
     pub fn as_record(&self) -> TelemetryRecord<'_> {
         TelemetryRecord {
             dt: self.dt,
+            elapsed: self.elapsed,
+            armed: self.armed,
             command: &self.command,
             setpoint: &self.setpoint,
             state: &self.state,
@@ -183,6 +187,8 @@ impl From<&TelemetryRecord<'_>> for RecordedTick {
     fn from(record: &TelemetryRecord<'_>) -> Self {
         RecordedTick {
             dt: record.dt,
+            elapsed: record.elapsed,
+            armed: record.armed,
             command: *record.command,
             setpoint: *record.setpoint,
             state: record.state.clone(),
@@ -218,6 +224,8 @@ impl From<&TelemetryRecord<'_>> for RecordedTick {
 /// for thrust in [0.1, 0.2, 0.3] {
 ///     telemetry.publish(&TelemetryRecord {
 ///         dt: Duration::from_millis(4),
+///         elapsed: Duration::from_millis(4),
+///         armed: false,
 ///         command: &Command::default(),
 ///         setpoint: &Setpoint::Attitude(Default::default()),
 ///         state: &VehicleState::default(),

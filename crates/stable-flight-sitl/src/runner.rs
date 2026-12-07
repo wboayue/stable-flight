@@ -61,7 +61,8 @@ impl RunStats {
 /// Runs a [`FlightLoop`] at a fixed wall-clock rate until a [`ShutdownSignal`] is set.
 ///
 /// For simulators that run in real time on their own clock, such as RealFlight. Each period
-/// it calls [`FlightLoop::step`] with the nominal period, then sleeps until the next deadline.
+/// it calls [`FlightLoop::step_timed`] with the nominal period and the measured time since the
+/// previous step started, then sleeps until the next deadline.
 /// Deadlines accumulate, so jitter of up to 100 ms is caught up by running ticks back-to-back,
 /// keeping the average rate (and the sum of nominal `dt`s) on wall time. After a longer stall
 /// (e.g. a simulator reconnect), the missed deadlines are dropped, not replayed: the next tick
@@ -121,7 +122,7 @@ impl RealTimeRunner {
         }
     }
 
-    /// The nominal loop period passed to each [`FlightLoop::step`].
+    /// The nominal loop period passed to each [`FlightLoop::step_timed`].
     pub fn period(&self) -> Duration {
         self.period
     }
@@ -175,6 +176,8 @@ impl RealTimeRunner {
     {
         let start = Instant::now();
         let mut next_deadline = start;
+        // When the previous step started; the first step records the nominal period.
+        let mut last_step: Option<Instant> = None;
         let mut ticks: u64 = 0;
         let mut overruns: u64 = 0;
         let mut skipped_ticks: u64 = 0;
@@ -196,7 +199,10 @@ impl RealTimeRunner {
                 stats.host_slow = watch_rate(tick_rate, &stats);
             }
             before_step(flight_loop, &stats);
-            flight_loop.step(self.period);
+            let step_start = Instant::now();
+            let elapsed = last_step.map_or(self.period, |last| step_start - last);
+            last_step = Some(step_start);
+            flight_loop.step_timed(self.period, elapsed);
             ticks += 1;
 
             if ticks.is_multiple_of(RATE_LOG_INTERVAL) {

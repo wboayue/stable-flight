@@ -154,6 +154,18 @@ where
     /// If `dt` is zero on an armed tick: guidance and the stabilizer require a positive, finite step (a
     /// `Duration` is never negative or non-finite).
     pub fn step(&mut self, dt: Duration) {
+        self.step_timed(dt, dt);
+    }
+
+    /// Runs one tick with loop period `dt`, as [`step`](Self::step) does, and records `elapsed`
+    /// as [`TelemetryRecord::elapsed`]: the measured time since the previous tick started. A
+    /// real-time caller passes it so publishers pacing their streams keep their rates when the
+    /// loop overruns; the pipeline itself still steps by the nominal `dt`.
+    ///
+    /// # Panics
+    ///
+    /// As [`step`](Self::step).
+    pub fn step_timed(&mut self, dt: Duration, elapsed: Duration) {
         let dt_secs = dt.as_secs_f32();
 
         let command = self.commander.next_command(dt_secs, &self.state);
@@ -197,6 +209,8 @@ where
 
         self.telemetry.publish(&TelemetryRecord {
             dt,
+            elapsed,
+            armed: self.armed,
             command: &command,
             setpoint: &setpoint,
             state: &self.state,

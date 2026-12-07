@@ -1933,6 +1933,8 @@ pub trait TelemetryPublisher {
 ///
 /// ThrustLogger.publish(&TelemetryRecord {
 ///     dt: Duration::from_millis(4),
+///     elapsed: Duration::from_millis(4),
+///     armed: false,
 ///     command: &command,
 ///     setpoint: &setpoint,
 ///     state: &state,
@@ -1949,6 +1951,13 @@ pub trait TelemetryPublisher {
 pub struct TelemetryRecord<'a> {
     /// Nominal loop period (`1 / target frequency`), not measured elapsed time.
     pub dt: Duration,
+    /// Measured time since the previous tick started, as the caller reported it to
+    /// [`FlightLoop::step_timed`]; `dt` from [`FlightLoop::step`]. Longer than `dt` when the loop
+    /// overran, so a publisher pacing its streams on it keeps their rates.
+    pub elapsed: Duration,
+    /// Whether the loop ran armed this tick: the arm gate's state, which a ground station shows
+    /// as armed, rather than the commander's request in [`Command::arm`].
+    pub armed: bool,
     /// Command the commander produced.
     pub command: &'a Command,
     /// Setpoint guidance derived from `command` (neutral while disarmed).

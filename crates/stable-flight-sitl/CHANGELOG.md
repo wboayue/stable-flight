@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `RealTimeRunner` steps the loop with `FlightLoop::step_timed`, passing the measured time since
+  the previous step (#81).
 - The recorders' `stick_yaw` and `stick_throttle` columns read `ControlInput::AltitudeHold`:
   its yaw stick, and its climb stick in `[-1, 1]` (#441).
 - `CopterColumns` ends with `stick_throttle`, as `TailsitterColumns` has it (#441).

@@ -137,15 +137,23 @@ mod app {
     /// Steps the flight loop on an absolute schedule (`delay_until`), so work time doesn't
     /// stretch the period. A tick that runs into the next slot counts an overrun and drops the
     /// missed slots rather than running catch-up steps back to back, so the task always
-    /// yields and a slow loop shows up as a low tick count.
+    /// yields and a slow loop shows up as a low tick count. Each step records the measured time
+    /// since the previous one started, so telemetry streams keep their rates through an overrun.
     #[task(priority = 2, local = [flight])]
     async fn flight_step(cx: flight_step::Context) {
         let period = rtic_monotonics::fugit::ExtU32::millis(LOOP_PERIOD_MS);
         let dt = Duration::from_millis(u64::from(LOOP_PERIOD_MS));
         let mut next = Mono::now();
+        // When the previous step started; the first step records the nominal period.
+        let mut last_step = None;
 
         loop {
-            cx.local.flight.step(dt);
+            let step_start = Mono::now();
+            let elapsed = match last_step.replace(step_start) {
+                Some(last) => Duration::from_micros(u64::from((step_start - last).as_micros())),
+                None => dt,
+            };
+            cx.local.flight.step_timed(dt, elapsed);
             TICKS.fetch_add(1, Ordering::Relaxed);
 
             next += period;

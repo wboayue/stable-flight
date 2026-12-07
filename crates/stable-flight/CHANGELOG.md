@@ -75,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `TelemetryRecord` carries `elapsed`, the measured time since the previous tick
+  started, and `armed`, the loop's arm gate this tick (#81, #190); struct literals need both.
+  `FlightLoop::step_timed(dt, elapsed)` records a caller's measurement; `step(dt)` records `dt`.
 - **Breaking (behavior):** a copter crossing to a waypoint at the known ground's height descends
   along the straight line from where the leg began to a quarter of the leash over the ground at
   the waypoint, never below that, where it dropped to that height at once (#726). A fast leg

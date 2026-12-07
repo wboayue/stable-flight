@@ -332,6 +332,51 @@ fn armed_follows_the_last_tick() {
     }
 }
 
+#[test]
+fn record_carries_the_measured_elapsed_time_and_the_loops_armed_state() {
+    use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
+    use crate::mixers::TableMixer;
+    use crate::testing::{ConstantCommander, NullVehicle, RecordingTelemetry};
+
+    const DT: Duration = Duration::from_millis(4);
+    // (arm, measured time passed to `step_timed`, or `None` for `step`, recorded elapsed)
+    let cases = [
+        (true, None, DT),
+        (false, None, DT),
+        (
+            true,
+            Some(Duration::from_millis(40)),
+            Duration::from_millis(40),
+        ),
+        (
+            false,
+            Some(Duration::from_millis(1)),
+            Duration::from_millis(1),
+        ),
+    ];
+    for (arm, measured, expected) in cases {
+        let mut flight_loop = FlightLoop::new(
+            ConstantCommander::new(Command::new(arm, ControlInput::default())),
+            NullVehicle::new(),
+            CopterGuidance::new(CopterGuidanceConfig::default()),
+            Flagged(Saturation::default()),
+            TableMixer::quad_x(),
+            RecordingTelemetry::<1>::new(),
+        );
+        flight_loop.prime();
+        match measured {
+            Some(elapsed) => flight_loop.step_timed(DT, elapsed),
+            None => flight_loop.step(DT),
+        }
+
+        let (.., telemetry) = flight_loop.into_parts();
+        assert2::assert!(let Some(tick) = telemetry.iter().last());
+        check!(tick.dt == DT, "{arm} {measured:?}");
+        check!(tick.elapsed == expected, "{arm} {measured:?}");
+        check!(tick.armed == arm, "{arm} {measured:?}");
+    }
+}
+
 /// The probe calls reach a `Tunable` stabilizer between ticks: a probe started between ticks
 /// runs on the next one, and stopping it returns its status.
 #[test]

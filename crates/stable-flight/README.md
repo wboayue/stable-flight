@@ -10,7 +10,7 @@ Flight-control core for [Stable Flight](https://github.com/wboayue/stable-flight
 
 ## Pipeline
 
-`FlightLoop::step(dt)` runs one tick through the pipeline traits (`Commander`, `StateSource` + `Actuator` = `Vehicle`, `Guidance`, `Stabilizer`, `Mixer`, `TelemetryPublisher`); the tick order and what each stage sees are specified in [`docs/architecture/flight-loop.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/flight-loop.md#flight-stabilization-loop). `FlightLoop` has no clock: a runner decides when to call `step` (`RealTimeRunner` in `stable-flight-sitl` today).
+`FlightLoop::step(dt)` runs one tick through the pipeline traits (`Commander`, `StateSource` + `Actuator` = `Vehicle`, `Guidance`, `Stabilizer`, `Mixer`, `TelemetryPublisher`); the tick order and what each stage sees are specified in [`docs/architecture/flight-loop.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/flight-loop.md#flight-stabilization-loop). `FlightLoop` has no clock: a runner decides when to call `step`, or `step_timed` to also record the measured time since the previous tick for telemetry (`RealTimeRunner` in `stable-flight-sitl` today).
 
 ```rust
 let mut flight_loop = FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, telemetry);

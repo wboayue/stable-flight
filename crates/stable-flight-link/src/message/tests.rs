@@ -30,6 +30,8 @@ fn worst_case_record() -> Record {
     saturation.tilt = true;
     Record {
         dt: Duration::new(u64::MAX, 999_999_999),
+        elapsed: Duration::new(u64::MAX, 999_999_999),
+        armed: true,
         command: Command::armed(ControlInput::Waypoint(WaypointCommand {
             position_m: Vec2::new(1.0, 2.0),
             velocity_mps: Some(Vec2::new(3.0, 4.0)),
