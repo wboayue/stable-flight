@@ -71,7 +71,11 @@ feedback and a search from the start gains were rejected (see the [design search
   bracket (`×1.3` per pair) and bisection to 10%, each point one `±` pair judged on its means
   (trim doesn't bias it). The result, backed off 10% (as ArduPilot does), is verified with fresh
   pairs and kept only if it flies no worse than the baseline (`Acceptance`), when the baseline
-  met the criterion; otherwise it need only meet the criterion. A too-high start fails the
+  met the criterion; otherwise it need only meet the criterion. A result below its start (the
+  start backed off) may settle slower by start ÷ result, and a verify that flies worse is
+  judged again against the start flown right after it, since under a trim the steps before a
+  step change how it flies
+  ([design search](autotune-design-search.md#search), #761). A too-high start fails the
   criterion yet settles fast, overshooting within the settle band, so holding the result to
   it would keep the high gain (#361). A result that misses the criterion too is still kept if
   it misses by no more than that start, on each metric the criterion reads (overshoot,

@@ -90,7 +90,6 @@ rows! {
     quad_x_weak_motor_high: quad_x, WeakMotor, High;
     quad_x_delay_noise_low: quad_x, DelayNoise, Low;
     quad_x_delay_noise_high: quad_x, DelayNoise, High;
-    #[ignore = "the pitch-rate search verifies 1.21× slower than its design and keeps it, past the 1.2 settling ratio, on noise seeds 1 and 3 (#761)"]
     quad_x_combined_low: quad_x, Combined, Low;
     quad_x_combined_high: quad_x, Combined, High;
 
@@ -141,18 +140,34 @@ fn noise_rows_pass_on_other_seeds() {
     ] {
         for start in [Start::Low, Start::High] {
             for seed in 2..=5 {
-                check_noise_seed(name, airframe, seed, start);
+                check_seed(name, airframe, Set::Noise, seed, start);
             }
         }
     }
 }
 
-/// `name`'s noise row on noise seed `seed` from `start`.
-fn check_noise_seed(name: &str, airframe: Airframe, seed: u64, start: Start) {
-    let mut perturbations = perturbations(Set::Noise, &airframe);
+/// `quad_x`'s combined row from the low start holds on noise seeds 2–5: its pitch rate design
+/// lands on the overshoot limit on seeds 1 and 3, where the search verifies the design backed
+/// off (#761).
+#[test]
+fn quad_x_combined_low_passes_on_other_seeds() {
+    for seed in 2..=5 {
+        check_seed(
+            "quad_x",
+            airframes::quad_x(),
+            Set::Combined,
+            seed,
+            Start::Low,
+        );
+    }
+}
+
+/// `name`'s `set` row on noise seed `seed` from `start`.
+fn check_seed(name: &str, airframe: Airframe, set: Set, seed: u64, start: Start) {
+    let mut perturbations = perturbations(set, &airframe);
     perturbations.gyro.seed = seed;
     check_plant(
-        &format!("{name} seed {seed}"),
+        &format!("{name} {set:?} seed {seed}"),
         airframe,
         perturbations,
         start,

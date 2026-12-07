@@ -216,6 +216,37 @@ each loop from its design, so the search starts near its answer.
   between seeds and cost other rows a clip or rise target or the time budget; judging each
   direction on its own lowered P on the CG-offset rows until their rate steps missed the
   rise target.
+* A design that lands on the overshoot limit is the search's largest pass, so the search
+  verifies the design itself backed off 10%. That lower P settles slower by design: 1.10–1.15
+  times the design's on `quad_x`'s pitch rate over 20 seeds, clean or under the combined
+  perturbations, with or without noise (a rate loop's bandwidth goes with its P). Under a trim
+  (CG offset, weak motor), how a step flies also depends on the steps before it: each leaves
+  the rate I short of the trim, so the angle loop's share of the trim drops out of the next
+  rate step and pushes one direction (#675). The baseline flies before the bracket and the
+  verify after it: on `quad_x`'s combined row (seed 3, the design's P 0.70 verified at the same
+  P), the verify settled 1.24 times its baseline's and overshot 10% one way against 6.5%; held
+  level 2 s before each step instead of 0.5 s, 1.02 times. So a result below its start may
+  settle slower by start ÷ result times `settling_ratio`, and a verify that fails
+  `Acceptance` is judged again against the start flown right after it. On seeds 1–12 of all 3
+  airframes, 8 sets, and both starts (246 runs), only `quad_x`'s combined row from the low
+  start changes: it kept its design as worse on seeds 1, 3, and 11 (verifies 1.21, 1.33, and
+  1.23 times slower) and now tunes. No other run's outcome or time changes, and with
+  `settling_ratio` 1.1999 seed 3 still tunes, through its recheck (its start flown again
+  settled no faster than the verify, 0.98). Rejected (#761):
+
+  | Candidate | Runs passing (of 246; 1 ignored, #552) | Why not |
+  |---|---|---|
+  | `main` | 242 | |
+  | `settling_ratio` 1.25 or 1.3 | 244 | seed 3 still keeps its design |
+  | `settling_ratio` 1.4, 1.5, or none | 245 | loosens every verify, not just a backed-off one |
+  | recheck alone | 244 | seed 11's backed-off verify settles 1.23 times its recheck |
+  | back-off allowance alone | 245 | seed 3 meets the 1.33 limit by f32 rounding |
+  | 2 s level hold before each step | not run in full | 437–464 s on `quad_x`'s combined row (seeds 1, 3, 11), past the 350 s budget |
+
+  The pitch design itself spreads over seeds 1–12: P 0.61–1.08 before the thrust curve was
+  linearized (#360) and 0.70–0.98 after, so which seeds land on the limit moves with any
+  change to the plant. Before #360, three of those runs already verified within 2–4% of the
+  1.2 limit.
 * Yaw rate steps are filtered at 10 Hz, as ArduPilot filters a yaw twitch
   (`AUTOTUNE_Y_FILT_FREQ`), and each yaw bracket point must pass 3 pairs in a row
   (`confirm`; not more verify pairs), toward ArduPilot's 4 (`AUTOTUNE_SUCCESS_COUNT`). At the roll and pitch filter, 40 Hz, gyro

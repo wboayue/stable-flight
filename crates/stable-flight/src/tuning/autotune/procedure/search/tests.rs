@@ -277,6 +277,221 @@ fn a_worse_result_keeps_the_start() {
     check!(baseline.settling_time_s.mean() == Some(0.1));
 }
 
+/// A P search whose steps pass the criterion up to `largest_pass` and overshoot past it
+/// above.
+fn p_plan_reply(
+    largest_pass: f32,
+    settling_s: impl Fn(Gains) -> f32,
+) -> impl Fn(Gains) -> Option<StepMetrics> {
+    move |gains| {
+        let overshoot = if gains.p <= largest_pass { 0.0 } else { 1.0 };
+        Some(StepMetrics {
+            settling_time_s: Some(settling_s(gains)),
+            ..metrics(overshoot, 0.0)
+        })
+    }
+}
+
+/// A result below its start, the start backed off by `margin`, may settle slower than the
+/// start by start ÷ result times the settling ratio (1.2 ÷ 0.9 = 1.33); a result above its
+/// start, only by the ratio (#761).
+#[test]
+fn a_backed_off_start_may_settle_slower_by_its_back_off() {
+    let plan = SearchPlan::copter_rate();
+    // (case, largest pass, result's settling time, outcome); the start settles at 0.1 s.
+    let rows = [
+        (
+            "the start backed off, 1.25×",
+            START.p,
+            0.125,
+            Outcome::Tuned,
+        ),
+        (
+            "the start backed off, 1.4×",
+            START.p,
+            0.14,
+            Outcome::Kept(KeepReason::Worse),
+        ),
+        (
+            "above the start, 1.25×",
+            1.5 * START.p,
+            0.125,
+            Outcome::Kept(KeepReason::Worse),
+        ),
+        (
+            "above the start, 1.15×",
+            1.5 * START.p,
+            0.115,
+            Outcome::Tuned,
+        ),
+    ];
+    for (case, largest_pass, settling_s, outcome) in rows {
+        let reply = p_plan_reply(
+            largest_pass,
+            |gains| {
+                if gains == START { 0.1 } else { settling_s }
+            },
+        );
+        let run = drive(plan, reply);
+        let (gains, ended) = finished(&run);
+        check!(ended == outcome, "{case}");
+        let result = run
+            .flown
+            .iter()
+            .rev()
+            .find(|flown| **flown != START)
+            .expect("a verify")
+            .p;
+        check!(
+            (result < START.p) == (largest_pass == START.p),
+            "{case}: result P {result}"
+        );
+        if outcome == Outcome::Tuned {
+            check!(gains.p == result, "{case}");
+        }
+    }
+}
+
+/// A verify that flies worse than the baseline is judged again against the start gains
+/// flown right after it (committed, `test.pairs` pairs), and kept if it flies no worse than
+/// them: under a trim the steps before a step change how it flies (#761). The baseline
+/// reported is the one that decided.
+#[test]
+fn a_verify_worse_than_its_baseline_is_judged_against_a_recheck() {
+    let plan = SearchPlan::copter_rate();
+    let baseline_steps = 2 * plan.test.pairs;
+    // (case, the start's settling time once the result has flown, outcome)
+    let rows = [
+        ("the start settles as slowly", 0.14, Outcome::Tuned),
+        (
+            "the start settles as before",
+            0.1,
+            Outcome::Kept(KeepReason::Worse),
+        ),
+    ];
+    for (case, recheck_s, outcome) in rows {
+        // The result (above the start) settles at 0.15 s, 1.5× the baseline's 0.1 s.
+        // Any gain but the start's flown marks the baseline done.
+        let searched = RefCell::new(false);
+        let reply = p_plan_reply(1.5 * START.p, |gains| {
+            if gains != START {
+                *searched.borrow_mut() = true;
+                return 0.15;
+            }
+            if *searched.borrow() { recheck_s } else { 0.1 }
+        });
+        let run = drive(plan, reply);
+
+        let (_, ended) = finished(&run);
+        check!(ended == outcome, "{case}");
+        let recheck = &run.flown[run.flown.len() - baseline_steps..];
+        check!(recheck.iter().all(|gains| *gains == START), "{case}");
+        let Action::Finish {
+            steps: Some(verify),
+            baseline: Some(baseline),
+            ..
+        } = run.end
+        else {
+            panic!("no summaries: {:?}", run.end);
+        };
+        check!(verify.settling_time_s.mean() == Some(0.15), "{case}");
+        check!(baseline.settling_time_s.mean() == Some(recheck_s), "{case}");
+    }
+}
+
+/// Only a verify judged against a passing baseline that it completed gets a recheck: one whose
+/// steps abort, or whose baseline failed the criterion, ends the search on its own steps.
+#[test]
+fn a_recheck_follows_only_a_complete_verify_against_a_passing_baseline() {
+    let plan = SearchPlan {
+        criterion: Criterion::Overshoot {
+            max_overshoot: 0.05,
+            max_bounce_back: 0.1,
+            settled_past: None,
+        },
+        ..d_plan()
+    };
+    // The start replies `start`'s overshoot, the verify gains `verify` (`None`: abort), every
+    // other candidate passes.
+    let respond = |start: f32, verify: Option<(Option<f32>, Gains)>| {
+        move |gains: Gains| match verify {
+            _ if gains == START => Some(metrics(start, 0.0)),
+            Some((replied, verify_gains)) if gains == verify_gains => {
+                replied.map(|overshoot| metrics(overshoot, 0.0))
+            }
+            _ => Some(metrics(0.0, 0.0)),
+        }
+    };
+    // (case, start's overshoot, verify's, kept)
+    let rows = [
+        ("the verify aborts", 0.0, None, START),
+        ("the baseline failed the criterion", 0.15, Some(0.2), START),
+    ];
+    for (case, start, verify, kept) in rows {
+        let (verified, _) = finished(&drive(plan, respond(start, None)));
+        let run = drive(plan, respond(start, Some((verify, verified))));
+        check!(
+            finished(&run) == (kept, Outcome::Kept(KeepReason::Worse)),
+            "{case}"
+        );
+        check!(run.flown.last() == Some(&verified), "{case}: no recheck");
+    }
+}
+
+/// A recheck flies the committed gains: a breach during it fails the stage, as on the
+/// baseline, and a step that aborts keeps the start.
+#[test]
+fn a_recheck_breach_fails_the_stage_and_an_abort_keeps_the_start() {
+    let plan = SearchPlan::copter_rate();
+    // The start passes and settles at 0.1 s; above it, steps overshoot; the result, the
+    // start backed off, settles at 0.2 s, worse even after the back-off.
+    let mut search = Procedure::new(Method::Search(plan));
+    let mut action = search.next(Input::start(START));
+    let mut rechecking = false;
+    for _ in 0..MAX_PROBES {
+        let Action::Probe { gains, .. } = action else {
+            panic!("ended before the recheck: {action:?}");
+        };
+        let flown = gains.unwrap_or(START);
+        if rechecking {
+            break;
+        }
+        let m = if flown == START {
+            metrics(0.0, 0.0)
+        } else if flown.p < START.p {
+            StepMetrics {
+                settling_time_s: Some(0.2),
+                ..metrics(0.0, 0.0)
+            }
+        } else {
+            metrics(1.0, 0.0)
+        };
+        let verifying = flown.p < START.p;
+        action = search.next(Input::Measured {
+            measurement: Measurement::Step(m),
+            gains: START,
+            stalled: false,
+        });
+        rechecking = verifying && matches!(action, Action::Probe { gains: None, .. });
+    }
+    check!(rechecking);
+    let mut aborted = search;
+    check!(
+        search.next(Input::Breached {
+            reason: AutotuneAbort::Rate,
+            gains: START,
+        }) == Action::Fail(AutotuneAbort::Rate)
+    );
+    let end = aborted.next(Input::Aborted {
+        abort: ProbeAbort::Step(StepAbort::Runaway),
+        gains: START,
+    });
+    let Action::Finish { gains, outcome, .. } = end else {
+        panic!("not finished: {end:?}");
+    };
+    check!((gains, outcome) == (START, Outcome::Kept(KeepReason::Worse)));
+}
+
 /// A scripted step reply per gains flown (`None`: the step aborts).
 type StepReply = fn(Gains) -> Option<StepMetrics>;
 
