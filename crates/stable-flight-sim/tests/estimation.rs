@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use assert2::check;
 use stable_flight::commanders::{
-    DEFAULT_CUT_S, DEFAULT_TOUCHDOWN_HOLD_S, EstimatorFailsafe, EstimatorFailsafeConfig,
-    FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
+    DEFAULT_ACCEL_FILTER_S, DEFAULT_CUT_S, DEFAULT_TOUCHDOWN_HOLD_S, EstimatorFailsafe,
+    EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
 };
 use stable_flight::estimation::complementary::{ComplementaryFilter, DEFAULT_ALIGN_S};
 use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
@@ -774,13 +774,15 @@ fn a_hover_that_loses_its_height_descends_and_disarms_on_the_ground() {
     const ON_GROUND_M: f32 = 0.03;
     /// Fastest touchdown, in m/s: the descend's sink rate, `DEFAULT_DESCEND_SPEED_MPS`. Its
     /// climb rate, integrated from the accelerometer alone, drifts toward reading a faster sink
-    /// than the vehicle flies on this airframe, so it touches down slower: measured 0.44–0.84
+    /// than the vehicle flies on this airframe, so it touches down slower: measured 0.46–0.85
     /// m/s from 6, 11, and 26 m (#736).
     const TOUCHDOWN_MPS: f32 = DEFAULT_DESCEND_SPEED_MPS;
     /// Latest disarm after touchdown, in s: held still for `DEFAULT_TOUCHDOWN_HOLD_S` (1 s,
     /// ArduCopter's `LAND_DETECTOR_TRIGGER_SEC`), then a `DEFAULT_CUT_S` (0.2 s) thrust cut that
-    /// moves nothing; measured 1.22–1.28 s, the margin for the tick the vehicle settles in.
-    const DISARM_WITHIN_S: f32 = DEFAULT_TOUCHDOWN_HOLD_S + DEFAULT_CUT_S + 0.3;
+    /// moves nothing, after three `DEFAULT_ACCEL_FILTER_S` (0.25 s) for the acceleration's
+    /// low-pass to shed the landing's jolt; measured 1.50–1.81 s (#736).
+    const DISARM_WITHIN_S: f32 =
+        DEFAULT_TOUCHDOWN_HOLD_S + DEFAULT_CUT_S + 3.0 * DEFAULT_ACCEL_FILTER_S;
 
     // (what, climb past `ClimbThen`'s 4 s in s, then sink in s): the climb stick at full
     // either way.
@@ -790,7 +792,7 @@ fn a_hover_that_loses_its_height_descends_and_disarms_on_the_ground() {
         ("from 26 m", 6.0, 0.0),
     ];
     // The airframe's drag, and none: without drag the climb rate drifts the other way and the
-    // vehicle touches down faster than the descend's sink rate, 1.04–1.99 m/s measured (#736),
+    // vehicle touches down faster than the descend's sink rate, 0.98–1.89 m/s measured (#736),
     // so that case is held only to touching down and disarming on the ground.
     let drags = [("its drag", None), ("no drag", Some(0.0))];
     for ((what, climb_s, sink_s), (drag, drag_n_per_mps), seed) in rows
