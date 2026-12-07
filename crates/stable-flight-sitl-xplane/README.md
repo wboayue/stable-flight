@@ -57,8 +57,9 @@ Surfaces are `SurfaceLink`s: a servo slot deflects one wing's aileron, elevator,
 ```bash
 # Joystick (Logitech Extreme 3D; --commander spektrum) flying the Alia 250: hover, D-pad
 # Right for the transition to plane, Left back to copter. Params and telemetry over the native
-# link for `just bridge`; --record writes a CSV per tick (and the run summary beside it,
-# flight.summary.json, as every example with --record does), --param NAME=VALUE sets a param.
+# link for `just bridge`; --record writes a CSV per tick (and beside it what flew,
+# flight.meta.json, and the run summary, flight.summary.json, as every example with --record
+# does), --param NAME=VALUE sets a param.
 # Or: just fly-xplane --record flight.csv
 cargo run --release -p stable-flight-sitl-xplane --example quadplane-manual-xplane
 

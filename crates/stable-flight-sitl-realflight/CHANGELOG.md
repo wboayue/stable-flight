@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The examples that take `--record x.csv` also write the run summary as `x.summary.json`
   (#741): ticks, average rate, overruns, skipped ticks, and slow stretches.
+- The examples that take `--record x.csv` write what produced the run as `x.meta.json` before
+  the first tick (#742): build, example, arguments, airframe, and the params `--param` changed.
 - `--estimator fusion-nav` (#92) on `copter-manual-realflight` and `copter-companion-realflight`
   flies on the board estimator; on `copter-auto-realflight`, `--estimator` picks the estimator
   recorded beside the truth. fusion-nav is told the synthesized barometer's noise in all three.

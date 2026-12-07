@@ -69,8 +69,9 @@ Read the file for the simulator before a run:
    control back. `--record` columns are in `stable_flight_sitl::recorder` (e.g.
    `TailsitterColumns`). On stopping, the example writes the run summary beside the CSV,
    `<scratch>/run-N.summary.json` (`ticks`, `elapsed_s`, `nominal_hz`, `average_hz`,
-   `overruns`, `skipped_ticks`, `slow_stretches`, `slow_s`; sitl's `RunSummary`). The log's
-   first runner line, `build <commit>[-dirty.<hash>]`, names what flew: quote it with the run.
+   `overruns`, `skipped_ticks`, `slow_stretches`, `slow_s`; sitl's `RunSummary`). What flew is
+   in `<scratch>/run-N.meta.json`, written at start (`build`, `example`, `args`, `airframe`,
+   and the params `--param` changed; sitl's `RunMeta`): quote its `build` with the run.
 5. **Screen the tick rate** from the summary before reading anything else
    ([comparable-runs.md](comparable-runs.md#tick-rate)).
 6. **Report** each run as a row against the earlier ones (plane laps:

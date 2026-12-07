@@ -75,7 +75,8 @@ Run these from the repository root (`just fly-manual` / `just fly-tailsitter` / 
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --host 192.168.1.20:8080
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --link-peer 192.168.1.30:14561
 # --record writes every tick to CSV (rates, attitude, moments, attitude setpoint, stick yaw),
-# and the run summary to flight.summary.json when it stops (every example with --record).
+# what flew to flight.meta.json, and the run summary to flight.summary.json when it stops
+# (every example with --record).
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --record flight.csv
 # Spektrum transmitter through the WS3000T dongle instead
 cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --commander spektrum

@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RunSummary::write_beside` writes it beside the recording as `<stem>.summary.json`.
 - `sidecar` (#741): the convention for files beside a recording, `<stem>.<kind>` with JSON or
   JSON Lines in unit-suffixed keys (`sidecar::path`, `write_json`, `rounded`).
+- `recorder::RunMeta` (#742): what produced a recording (build, example, arguments, airframe,
+  and the params set away from their defaults), written beside it as `<stem>.meta.json` and
+  read back with `RunMeta::read_beside`. `recorder::ParamSnapshot` finds the changed params
+  (`recorder::ParamChange`).
 - `autotune::HostTiming` (#705): passes the runner's timing to an autotune supervisor each
   tick, a gap past `HostTiming::FREEZE_GAP` (50 ms) as a freeze (`note_stall`) and
   `RunStats::host_slow` as `set_host_slow`, logging when the host turns slow or recovers. The
