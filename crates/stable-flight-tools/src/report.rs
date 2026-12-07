@@ -33,6 +33,7 @@
 use std::path::Path;
 
 use serde_json::Value;
+use stable_flight_sitl::sidecar;
 
 #[cfg(test)]
 mod tests;
@@ -141,9 +142,11 @@ pub fn run_name(path: &Path) -> String {
     )
 }
 
-/// `value` rounded to 3 decimals (mm, ms): an `f32` widened as is prints its binary error
-/// (412.29998779296875). Not a number is `null`.
+/// `value` rounded to 3 decimals (mm, ms), as sitl's sidecars round theirs
+/// ([`sidecar::rounded`]): an `f32` widened as is prints its binary error (412.29998779296875).
+/// Not a number, or infinite, is `null`.
 pub fn json_number(value: f32) -> Value {
-    let rounded = (f64::from(value) * 1e3).round() / 1e3;
-    serde_json::Number::from_f64(rounded).map_or(Value::Null, Into::into)
+    sidecar::rounded(f64::from(value))
+        .and_then(serde_json::Number::from_f64)
+        .map_or(Value::Null, Into::into)
 }
