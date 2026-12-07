@@ -92,6 +92,10 @@ impl Message for LogHeader {}
 
 /// One decoded frame of a log.
 #[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "no heap to box a Downlink in no_std; an entry lives on the stack while it's read"
+)]
 pub enum LogEntry {
     /// The log's first frame.
     Header(LogHeader),

@@ -12,6 +12,9 @@ use crate::loopback::Loopback;
 use crate::publisher::{LinkPublisher, LinkPublisherConfig};
 use crate::{DecodeError, MAX_FRAME_LEN, PROTOCOL_VERSION, RecvMessage, StatusText};
 
+/// One read frame: an entry, or why it didn't decode.
+type Entry = Result<LogEntry, DecodeError>;
+
 fn header() -> LogHeader {
     LogHeader::new("test 0123abcd", 1_765_000_000_000)
 }
@@ -97,7 +100,7 @@ fn damage_loses_only_the_frame_it_hits() {
     let three = Ok(LogEntry::Downlink(status("three")));
     let first_two = [Ok(LogEntry::Header(header())), one.clone()];
     // (case, log, the entries after the header and "one")
-    let cases: [(&str, Vec<u8>, Vec<Result<LogEntry, DecodeError>>); 4] = [
+    let cases: [(&str, Vec<u8>, Vec<Entry>); 4] = [
         (
             "flipped byte",
             flipped,
