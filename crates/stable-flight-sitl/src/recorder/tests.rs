@@ -286,6 +286,38 @@ fn every_column_set_records_horizontal_position_and_velocity() {
     check!(horizontal(QuadPlaneColumns) == expected);
 }
 
+/// `columns`' `armed` field for a tick whose commander asked for `arm` and whose loop ran
+/// `armed`.
+fn armed_field<C: Columns>(columns: C, arm: bool, armed: bool) -> String {
+    let mut tick = tick(attitude_setpoint(), attitude_sticks(0.0));
+    tick.command.arm = arm;
+    tick.armed = armed;
+    let lines = recorded(columns, &[tick]);
+    field(&lines[0], &lines[1], "armed").to_owned()
+}
+
+#[test]
+fn every_column_set_records_the_loops_armed_state_not_the_commanded_arm() {
+    let tailsitter = TailsitterColumns {
+        view: UnitQuaternion::identity(),
+    };
+    // (commanded arm, loop armed, expected field)
+    for (arm, armed, expected) in [(true, false, "0"), (false, true, "1")] {
+        check!(
+            armed_field(CopterColumns, arm, armed) == expected,
+            "{arm} {armed}"
+        );
+        check!(
+            armed_field(tailsitter, arm, armed) == expected,
+            "{arm} {armed}"
+        );
+        check!(
+            armed_field(QuadPlaneColumns, arm, armed) == expected,
+            "{arm} {armed}"
+        );
+    }
+}
+
 /// `columns`' wind fields for a tick with `wind`.
 fn wind_fields<C: Columns>(columns: C, wind: Option<WindEstimate>) -> [String; 4] {
     let mut tick = tick(attitude_setpoint(), attitude_sticks(0.0));
