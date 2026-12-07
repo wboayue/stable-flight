@@ -30,6 +30,7 @@ use clap::Parser;
 use thiserror::Error;
 
 use stable_flight_tools::recording::{PLANE_MODE, Recording, RecordingError};
+use stable_flight_tools::report::run_name;
 use stable_flight_tools::stats::rms;
 
 #[cfg(test)]
@@ -82,7 +83,7 @@ fn main() {
     let mut failed = false;
     for path in &args.csvs {
         match read(path) {
-            Ok(stats) => println!("{}", table_row(&lap_name(path), &stats)),
+            Ok(stats) => println!("{}", table_row(&run_name(path), &stats)),
             Err(error) => {
                 eprintln!("{}: {error}", path.display());
                 failed = true;
@@ -97,14 +98,6 @@ fn main() {
 fn read(path: &Path) -> Result<LapStats, LapError> {
     let recording = Recording::parse(&std::fs::read_to_string(path)?)?;
     LapStats::from_recording(&recording)
-}
-
-/// The file's stem, or its path when it has none.
-fn lap_name(path: &Path) -> String {
-    path.file_stem().map_or_else(
-        || path.display().to_string(),
-        |stem| stem.to_string_lossy().into_owned(),
-    )
 }
 
 /// The markdown table's header and separator, one column per [`table_row`] cell.

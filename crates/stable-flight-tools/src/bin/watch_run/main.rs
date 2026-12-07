@@ -46,6 +46,7 @@ use clap::Parser;
 use thiserror::Error;
 
 use stable_flight_tools::recording::{Header, PLANE_MODE, RecordingError};
+use stable_flight_tools::report::json_number;
 
 #[cfg(test)]
 mod tests;
@@ -260,13 +261,6 @@ impl Report {
             json: serde_json::Value::Object(json).to_string(),
         }
     }
-}
-
-/// `value` rounded to 3 decimals (mm, ms): an `f32` widened as is prints its binary error
-/// (412.29998779296875). Not a number is `null`.
-fn json_number(value: f32) -> serde_json::Value {
-    let rounded = (f64::from(value) * 1e3).round() / 1e3;
-    serde_json::Number::from_f64(rounded).map_or(serde_json::Value::Null, Into::into)
 }
 
 /// Watches `args.pid`'s CSV every `poll` until a limit trips (then SIGTERMs it) or it exits.
