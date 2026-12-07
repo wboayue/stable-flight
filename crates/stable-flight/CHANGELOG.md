@@ -16,7 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alone, the thrust held within `max_accel_mps2` (2 m/s²) of the hover the altitude loop trimmed
   (params `GUID_DSC_SPD`, `GUID_DSC_ACC_MAX`); plane guidance flies it neutral and a VTOL hovers
   for it, as for a land. `commanders::DescendTouchdown` reads its touchdown without a height:
-  held still for 1 s, it cuts the thrust for 0.2 s, and a vehicle that doesn't fall is down.
+  held still for 1 s, it cuts the thrust for 0.2 s, and a vehicle that doesn't fall is down. A
+  known ground speed past 1.5 m/s or airspeed past 6 m/s isn't still (PX4's `LNDMC_XY_VEL_MAX`,
+  `LNDFW_AIRSPD_MAX`), so a VTOL's back transition isn't read as the ground.
 - A land with no horizontal position (#421): a `LandCommand` whose `position_m` is NaN, or any
   land flown on an estimate with no horizontal position, flies level where it is, holds its
   heading, descends at `land_speed_mps`, and disarms on touchdown, as PX4's Descend does.
@@ -37,7 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ArduPilot's `ekf_check`) until touchdown or the pilot's input needs no position. An altitude
   hold, waypoint, or land that has gone as long without a trusted height descends
   (`ControlInput::Descend`, #736) until touchdown (`DescendTouchdown`) or the pilot's input needs
-  no height either. The application hands it `Estimator::health` each tick.
+  no height either; a descend the inner commander asks for is flown the same way. The
+  application hands it `Estimator::health` each tick.
 - `Sensed::health` (#728): everything on the truth, the estimator's health on the estimate, for
   an `EstimatorFailsafe`. `AutotuneHold::inner_mut` reaches a commander it wraps, and
   `FailsafeCommander::primary_mut` its primary, to sync a link's arm request.
