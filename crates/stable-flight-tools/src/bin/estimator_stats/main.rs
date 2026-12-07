@@ -32,6 +32,7 @@ use thiserror::Error;
 
 use stable_flight::wrap_angle;
 use stable_flight_tools::recording::{Recording, RecordingError};
+use stable_flight_tools::report::run_name;
 use stable_flight_tools::stats::rms;
 
 #[cfg(test)]
@@ -89,14 +90,6 @@ fn main() {
 fn read(path: &Path) -> Result<EstimatorStats, StatsError> {
     let recording = Recording::parse(&std::fs::read_to_string(path)?)?;
     EstimatorStats::from_recording(&recording)
-}
-
-/// The file's stem, or its path when it has none.
-fn run_name(path: &Path) -> String {
-    path.file_stem().map_or_else(
-        || path.display().to_string(),
-        |stem| stem.to_string_lossy().into_owned(),
-    )
 }
 
 /// The markdown table's header and separator, one column per [`table_row`] cell.

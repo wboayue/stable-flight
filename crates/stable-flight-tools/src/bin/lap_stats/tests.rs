@@ -288,7 +288,7 @@ fn formats_a_table_row() {
         touchdown_m: 0.158,
     };
     check!(
-        table_row(&lap_name(Path::new("runs/537-tB.csv")), &stats)
+        table_row(&run_name(Path::new("runs/537-tB.csv")), &stats)
             == "| 537-tB | 426 s | 3.52 m/s | 4.0 m | 1.70° / 0.59° | 22.2° | 0.16 m |"
     );
     let descent = LapStats {
