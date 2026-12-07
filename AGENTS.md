@@ -19,7 +19,7 @@ README owns its usage.
   airframe updates its guide in the same PR. `docs/glossary.md` defines the control terms
   code and docs use. `docs/architecture/` holds each subsystem's design and rationale,
   summarized in `architecture.md`.
-- Untracked: `target/`, `tarpaulin-report.html`, `firmware/*/*.bin`, `sandbox/` and `tasks/` (local notes).
+- Untracked: `target/`, `mutants.out*/`, `firmware/*/*.bin`, `sandbox/` and `tasks/` (local notes).
 - `Cargo.lock` is committed and CI builds `--locked`: commit lockfile changes with the manifest
   change that causes them. A dependency that needs a newer compiler raises `rust-version` and the
   root README prerequisites in the same PR; CI's `msrv` job checks the workspace on that
@@ -63,7 +63,8 @@ just build | just test | just lint            # build; cargo test --workspace --
 cargo fmt --all
 just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), sim; then fw-build
 just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash
-just cover                                    # tarpaulin → tarpaulin-report.html (.tarpaulin.toml)
+just cover                                    # line + branch coverage (cargo-llvm-cov, pinned nightly) → target/llvm-cov/html
+cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main)  # mutants on changed lines (Criticality levels)
 just bridge                                   # native link ⇄ MAVLink for QGC (--link-bind/--link-peer/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle/--log)
 just fly-manual | fly-auto | fly-autotune      # RealFlight QuadCopterX: joystick, waypoint script, autotune (--airframe titan-cobra)
 just fly-companion | link-pilot                # copter flown from the link; link_pilot plays the companion (or just bridge + QGC)
@@ -285,9 +286,29 @@ Related code sits together, so a reviewer reads one behavior in one place.
 - `proptest` and `criterion` aren't dependencies; add one only with a test or benchmark using it.
 - A new `ParamTable` gets a `ParamMetadata` table in the same file and a row in core
   `src/params/metadata/tests.rs`, which checks its ranges against `validate`.
-- Coverage target: **90%+** overall (Coveralls on `main`, Linux CI; local macOS reads about a
-  point higher). A PR doesn't lower it, and new library code is covered at 90%+. Examples and
-  firmware are excluded (`.tarpaulin.toml`).
+- Coverage target: **90%+** lines overall (Coveralls on `main`, Linux CI), plus branch coverage
+  by level below. A PR doesn't lower either, and new library code is covered at 90%+ of lines.
+  Examples and firmware are excluded (`just cover`). Branch coverage counts `if`, `while`, `&&`,
+  and `||` conditions, not `match` arms.
+
+### Criticality levels
+
+Rigor scales with what a fault can do to the vehicle, as DO-178C's design assurance levels do. A
+file takes the level of its row; a new file takes its module's.
+
+| Level | A fault can | Code |
+|---|---|---|
+| **High** | crash the vehicle, fly it away, or keep it from disarming | core `flight_loop`, `commanders/{failsafe,estimator_failsafe,touchdown}`, `estimation` (not `synthetic`, `test_support`), `controllers`, `guidance`, `stabilizers` (not `*/tuning`, `*/params`), `mixers`, `math`, `view`, `composition`, `lib.rs` |
+| **Medium** | spoil a flight or a tune the high-level code then catches | core `tuning`, `stabilizers/*/{tuning,params}`, `params`, other `commanders`; `stable-flight-link`, `stable-flight-mavlink` |
+| **Low** | cost a simulator run or a ground station view | sitl and its backends, bridge, tools, sim, core `testing` and `estimation/{synthetic,test_support}` |
+
+- **High:** every branch the PR adds or changes is covered, and no mutant of a changed line
+  survives (`cargo mutants --in-diff`). An uncovered branch or surviving mutant that no test can
+  reach (an equivalent mutant, a numeric guard) is named in the PR with why; an equivalent
+  mutant goes in `.cargo/mutants.toml`'s `exclude_re` with a comment. Each per-tick input has
+  robustness rows: NaN, ±inf, its range's ends, and zero where it divides (input policy).
+- **Medium:** 90%+ lines; the verifier reports branch gaps and survivors, the builder decides.
+- **Low:** the coverage target above.
 
 ## Simulators and flight checks
 
@@ -441,5 +462,6 @@ on it, and builds the firmware (no test runs it).
 - [ ] Public API has rustdoc with at least one example.
 - [ ] Hot-path code allocates nothing per tick.
 - [ ] Coverage stays at or moves toward 90%+.
+- [ ] High-criticality changes: branches covered, no surviving mutants on changed lines (or each named in the PR).
 - [ ] Owning docs, status claims, and affected changelogs reflect the change; comments state the current code.
 - [ ] New or changed control terms are in `docs/glossary.md`.

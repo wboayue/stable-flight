@@ -30,18 +30,24 @@ maintainer's agent: don't verify the PR yourself.
 ## Verifier
 
 Work on the PR's head commit in your own worktree, with your own `CARGO_TARGET_DIR`, and treat the
-PR body as claims to check. A docs-only PR that states no measured or flight facts gets check 5
+PR body as claims to check. A docs-only PR that states no measured or flight facts gets check 6
 only.
 
 1. **Done when:** tick each box of the issue from evidence you produced (a command, a test), not
    from the PR body. No issue: check each claim in the PR's **Summary** the same way.
 2. **Tests guard the fix:** mutate or revert the fix and confirm the intended tests fail, for
    the intended reason (AGENTS.md, **Testing**).
-3. **Numbers:** rerun the sim measurements behind a tuned value or band. For a flight, recompute
+3. **Mutants and branches:** for a PR touching a High or Medium file (AGENTS.md, **Criticality
+   levels**), run `git diff <base> <sha> > pr.diff`, then `cargo mutants -p <crate>
+   --all-features --in-diff pr.diff` (repeat `-p` per crate touched), and `just cover --lcov
+   --output-path cov.lcov` for the changed lines' uncovered branches (`BRDA` entries with `-` or
+   `0`). Each survivor or uncovered branch in a High file is a finding unless the PR names it with
+   why; in a Medium file, list them for the builder.
+4. **Numbers:** rerun the sim measurements behind a tuned value or band. For a flight, recompute
    the figures from the recorder CSV. Evidence the builder didn't supply is a finding.
-4. **Gaps:** try the boundary and error cases the tests skip (NaN, saturation, link loss, mode
+5. **Gaps:** try the boundary and error cases the tests skip (NaN, saturation, link loss, mode
    changes mid-maneuver).
-5. **Review:** the lenses in step 1 of AGENTS.md's **Workflow**.
+6. **Review:** the lenses in step 1 of AGENTS.md's **Workflow**.
 
 ### Report
 
