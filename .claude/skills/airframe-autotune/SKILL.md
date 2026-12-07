@@ -25,14 +25,32 @@ Cobra), #537 (X-Plane Alia), #540 (Alia hover).
 
 ## Runs
 
-1. **Baseline:** `--stages none --step-test` on the hand tune. Its step tests are the table's
-   left column.
-2. **Design runs:** three runs with `--step-test --record`, reset before each. Screen each for
-   tick rate before reading its gains. Note each run's fits (damping, stiffness) beside its
-   gains: the spread says how far one run is from repeatable.
-3. **Pick:** each gain's median over the runs. Say which run each axis's set comes from; when
-   the medians mix runs within an axis, flag it. Decline a set with a bad step test (a rate loop
-   overshooting past a third, never settling) even if it's the median.
+1. **Baseline:** `--stages none --step-test --record` on the hand tune. Its step tests are the
+   table's left column.
+2. **Design runs:** three runs with `--step-test --record run-N.csv`, reset before each. Screen
+   each for tick rate before reading its gains. Each run writes its results beside the CSV as
+   `run-N.autotune.jsonl` (sitl README **Sidecars**); a run without a `complete` line failed or
+   was stopped, so it gives no gains. Note each run's fits (damping, stiffness) beside its gains:
+   the spread says how far one run is from repeatable.
+   ```bash
+   # Each run's tuned gains, then its fits and step tests
+   jq -c 'select(.event == "complete") | [.tuned[] | {(.target): .gains}] | add' run-N.autotune.jsonl
+   jq -c 'select(.event == "fit") | {target} + .fit' run-N.autotune.jsonl
+   jq -c 'select(.event == "stage_done" and .outcome == "Measured") | {target} + (.steps
+     | {n: .count, overshoot: .overshoot.mean, rise_s: .rise_time_s.mean,
+        settle_s: .settling_time_s.mean, final: .final_value.mean, not_settled})' run-N.autotune.jsonl
+   ```
+3. **Pick:** each gain's median over the runs that completed:
+   ```bash
+   jq -s -c '[.[] | select(.event == "complete") | .tuned[]] | group_by(.target)[]
+     | . as $runs | {target: $runs[0].target, runs: length,
+       median: ($runs[0].gains | keys_unsorted
+         | map(. as $f | {($f): ($runs | map(.gains[$f]) | sort | .[length / 2 | floor])}) | add)}' \
+     run-*.autotune.jsonl
+   ```
+   Say which run each axis's set comes from; when the medians mix runs within an axis, flag it.
+   Decline a set with a bad step test (a rate loop overshooting past a third, never settling)
+   even if it's the median.
 4. **Commit** the gains to `airframes` with a comment: the fit that sets them, the step tests,
    the issue. Pin them in the airframe test (the X-Plane `alia250` test lists what's its own
    against the sim's).
@@ -58,7 +76,10 @@ A batch go covers the batch: baseline, three design runs, or the confirm run plu
 
 ## When a design run fails
 
-A failed stage ends the run; read the judge's pairs in the log (`RUST_LOG=info,stable_flight_sitl::autotune=debug`).
+A failed stage ends the run: its `stage_failed` line gives the reason, and the judge's pairs
+are its `tried` lines (`jq -c 'select(.event == "tried" or .event == "stage_failed")'
+run-N.autotune.jsonl`). Each step's response is a `step` line; the log
+(`RUST_LOG=info,stable_flight_sitl::autotune=debug`) adds the probes' status between them.
 
 1. Find what the simulator's airframe does that the sim's doesn't, from a measured quantity in
    the recorder CSV. For example, the X-Plane Alia held 0.13–0.27 opposite aileron in a 20° bank

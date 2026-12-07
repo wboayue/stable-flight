@@ -63,11 +63,10 @@ program as well as a person:
   validated envelope.
 * **Results are meant to be data:** a run's outcome, health, provenance, and analysis readable
   by a program, with stable names and units. Today the recorder CSV has named columns,
-  `watch_run` reports how a run ended as an exit status and JSON, the run summary sits beside
-  the recording as JSON (sitl's sidecars) with the run's provenance (build, example, arguments,
-  airframe, changed params), and `lap_stats` and `estimator_stats` print CSV or JSON
-  (`--format`); planned: autotune results
-  ([#743](https://github.com/wboayue/stable-flight/issues/743)).
+  `watch_run` reports how a run ended as an exit status and JSON, the run summary, the run's
+  provenance (build, example, arguments, airframe, changed params), and an autotune's results
+  sit beside the recording as JSON (sitl's sidecars), and `lap_stats` and `estimator_stats`
+  print CSV or JSON (`--format`).
 * **The in-repo simulator is deterministic,** so a sim experiment reruns to the same numbers.
 
 ## Crate Boundaries
