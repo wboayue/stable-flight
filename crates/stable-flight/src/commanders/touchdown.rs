@@ -168,9 +168,9 @@ pub const DEFAULT_MAX_ROTATION_RADPS: f32 = 20.0 * core::f32::consts::PI / 180.0
 /// (#736).
 pub const DEFAULT_STILL_ACCEL_MPS2: f32 = 0.75;
 
-/// Default [`DescendTouchdownConfig::accel_filter_s`]. On the ground in RealFlight the vertical
-/// acceleration spiked past 0.75 m/s² in 37% of ticks (up to 22 m/s²), never quiet for 1 s in
-/// 77 s; replayed through a 0.1–1 s filter, with the fall read on the cut's mean, the same
+/// Default [`DescendTouchdownConfig::accel_filter_s`]. On the ground in RealFlight, from 1 s
+/// after touchdown, the vertical acceleration spiked past 0.75 m/s² in 36% of ticks (up to
+/// 5.9 m/s²), never quiet for 1 s in 77 s; replayed through a 0.1–1 s filter, with the fall read on the cut's mean, the same
 /// readings showed touchdown 2.2 s after it (#736).
 pub const DEFAULT_ACCEL_FILTER_S: f32 = 0.25;
 
@@ -179,8 +179,9 @@ pub const DEFAULT_ACCEL_FILTER_S: f32 = 0.25;
 /// sim quad disarmed on the ground alike, never in the air (#736).
 pub const DEFAULT_CUT_S: f32 = 0.2;
 
-/// Default [`DescendTouchdownConfig::fall_window_s`]. On the ground in RealFlight the vertical
-/// acceleration's mean over any 0.06 s read no lower than −0.59 m/s²; on the sim quad, whose
+/// Default [`DescendTouchdownConfig::fall_window_s`]. On the ground in RealFlight, from 1 s
+/// after touchdown (a cut comes no sooner), the vertical acceleration's mean over any 0.06 s
+/// read no lower than −0.43 m/s²; on the sim quad, whose
 /// motors answer in 0.03 s, a cut in the air averages −1.14 m/s² by then. Over 0.1 s, the
 /// sim quad touched down at up to 1.15 m/s against 0.85 m/s (#736).
 pub const DEFAULT_FALL_WINDOW_S: f32 = 0.06;
@@ -197,8 +198,9 @@ pub const DEFAULT_MAX_AIRSPEED_MPS: f32 = 6.0;
 
 /// Default [`DescendTouchdownConfig::fall_accel_mps2`]: half the descend's default
 /// [`max_accel_mps2`](crate::guidance::copter::DEFAULT_DESCEND_MAX_ACCEL_MPS2), past the
-/// [`DEFAULT_STILL_ACCEL_MPS2`] a still vehicle reads. On the ground in RealFlight the
-/// acceleration's mean over any 0.1–0.2 s read no lower than −0.42 m/s² (#736).
+/// [`DEFAULT_STILL_ACCEL_MPS2`] a still vehicle reads. On the ground in RealFlight, from 1 s
+/// after touchdown, the acceleration's mean over any 0.1–0.2 s read no lower than −0.25 m/s²
+/// (#736).
 pub const DEFAULT_FALL_ACCEL_MPS2: f32 = 1.0;
 
 /// What counts as resting on the ground for a [`DescendTouchdown`].
@@ -326,7 +328,8 @@ impl DescendTouchdownConfig {
 /// the acceleration through a low-pass
 /// ([`accel_filter_s`](DescendTouchdownConfig::accel_filter_s)) and the fall test its mean over
 /// the cut, never one tick. Speed ends a cut: a vehicle on its wings, or carried through a back
-/// transition, doesn't fall when the thrust is cut. In a steady descent the thrust is cut about
+/// transition, doesn't fall when the thrust is cut; only a known speed counts, so a vehicle
+/// with neither a trusted horizontal velocity nor airspeed reads still at any speed. In a steady descent the thrust is cut about
 /// every `still_s + cut_s`. A non-finite acceleration or rate isn't still, and ends a cut as a
 /// fall does. Touchdown latches until [`reset`](Self::reset).
 ///

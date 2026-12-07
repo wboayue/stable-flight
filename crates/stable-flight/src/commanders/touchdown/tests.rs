@@ -225,8 +225,8 @@ fn reading_state(accel_mps2: f32, rotation_radps: f32) -> VehicleState {
 fn cuts_the_thrust_once_still_and_reads_down_when_the_cut_moves_nothing() {
     let still = |seconds| readings(0.0, 0.0, seconds);
     let short = |accel_mps2, rotation_radps| readings(accel_mps2, rotation_radps, 0.05);
-    // One 250 Hz tick: a jolt on the ground. RealFlight's read 2–7 m/s², at most 22, and
-    // averaged no lower than −0.59 m/s² over any 0.06 s (#736).
+    // One 250 Hz tick: a jolt on the ground. RealFlight's read up to 97 m/s² at impact and
+    // 5.9 m/s² from 1 s after, and averaged no lower than −0.43 m/s² over any 0.06 s (#736).
     let jolt = |accel_mps2| vec![(0.004, accel_mps2, 0.0)];
     let join = |parts: &[Vec<Reading>]| parts.concat();
     let slow_roll = 10.0_f32.to_radians();
@@ -285,6 +285,14 @@ fn cuts_the_thrust_once_still_and_reads_down_when_the_cut_moves_nothing() {
             "a jolt in the cut: still down",
             // Past the 0.06 s fall window, so one tick could end the cut.
             join(&[still(1.05), still(0.1), jolt(-7.0), still(0.15)]),
+            false,
+            true,
+        ),
+        (
+            "a hard jolt early in the cut: still down",
+            // 0.04–0.05 s into the cut: read on its own tick the mean is past the fall (−1.04
+            // to −1.27 m/s²), but by the 0.06 s fall window it's −0.82 to −0.88 m/s².
+            join(&[still(1.05), jolt(-14.0), still(0.2)]),
             false,
             true,
         ),
