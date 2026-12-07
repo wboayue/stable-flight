@@ -47,13 +47,15 @@ fn frame_at_version(message: &Downlink, version: u8) -> Vec<u8> {
     frame
 }
 
-/// The byte ranges of each frame in `log`, delimiter included.
+/// The byte ranges of each non-empty frame in `log`, its trailing delimiter included.
 fn frame_spans(log: &[u8]) -> Vec<core::ops::Range<usize>> {
     let mut start = 0;
     let mut spans = Vec::new();
     for (i, &byte) in log.iter().enumerate() {
         if byte == 0 {
-            spans.push(start..i + 1);
+            if i > start {
+                spans.push(start..i + 1);
+            }
             start = i + 1;
         }
     }
@@ -73,7 +75,8 @@ fn reads_back_the_header_and_each_message_in_order() {
 }
 
 /// Damage costs the frame it lands in, and reading resumes at the next: a flipped byte, a
-/// write cut short, a zero-filled gap, a frame from another protocol version.
+/// write cut short at the end or mid-log, a zero-filled gap, a frame from another protocol
+/// version.
 #[test]
 fn damage_loses_only_the_frame_it_hits() {
     let messages = [status("one"), status("two"), status("three")];
@@ -86,6 +89,10 @@ fn damage_loses_only_the_frame_it_hits() {
 
     let mut cut_short = clean.clone();
     cut_short.truncate(spans[3].end - 3);
+
+    // "two" loses its last bytes, delimiter included, and "three" follows.
+    let mut torn = clean.clone();
+    torn.drain(two.end - 3..two.end);
 
     let mut gap = clean.clone();
     gap.splice(two.start..two.start, [0u8; 512]);
@@ -100,7 +107,7 @@ fn damage_loses_only_the_frame_it_hits() {
     let three = Ok(LogEntry::Downlink(status("three")));
     let first_two = [Ok(LogEntry::Header(header())), one.clone()];
     // (case, log, the entries after the header and "one")
-    let cases: [(&str, Vec<u8>, Vec<Entry>); 4] = [
+    let cases: [(&str, Vec<u8>, Vec<Entry>); 5] = [
         (
             "flipped byte",
             flipped,
@@ -113,6 +120,11 @@ fn damage_loses_only_the_frame_it_hits() {
                 Ok(LogEntry::Downlink(status("two"))),
                 Err(DecodeError::Cobs),
             ],
+        ),
+        (
+            "torn mid-log",
+            torn,
+            vec![Err(DecodeError::Cobs), three.clone()],
         ),
         (
             "zero-filled gap",
