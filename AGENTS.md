@@ -388,8 +388,8 @@ Related code sits together, so a reviewer reads one behavior in one place.
      stated (**Readability**, **Locality** under **Coding style**).
    - **Agent-operable:** could an agent run, stop, and judge the change unattended? Started
      from the command line or a script, its effect visible in telemetry or a recorder column,
-     its tunables params with ranges, a tool's output and exit status parseable
-     ([design principles](architecture.md#design-principles)).
+     its tunables exposed as params with ranges, a new tool's output and exit status parseable
+     ([design principles](architecture.md#design-principles); existing gaps #740–#745).
 2. Before designing around external software (QGC, MAVLink peers, simulator clients, other
    flight stacks), verify its behavior in its source, not from memory, and record where it
    lives (module and function or parameter, no line numbers) in the issue or PR. This repo is
