@@ -105,7 +105,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   thrust linear in the setpoint; 2 made it go as setpoint⁴, and the altitude loop answered about
   4× harder at hover and far softer near idle. An airframe left on the default hovers at a new
   `hover_thrust`, (hover motor / thrust factor)², and its altitude loop answers at a quarter
-  of the strength at hover unless its altitude gains rise 4×; one tuned on 2 sets it.
+  of the strength at hover unless its altitude gains rise 4×; one tuned on 2 sets it. Low
+  piloted throttles run the motors harder: a stick at `idle_throttle` (0.05) now gives motor
+  about 0.20 rather than 0.002, so joystick feel near idle changes.
 - **Breaking:** `TelemetryRecord` and `testing::RecordedTick` gain `tick` and `time` (#407);
   struct literals must set them.
 - **Breaking:** `TelemetryRecord` carries `elapsed`, the measured time since the previous tick
