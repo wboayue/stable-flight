@@ -13,7 +13,7 @@ mod tests;
 /// Default [`DescendConfig::speed_mps`]. The climb rate integrated from the accelerometer
 /// alone drifts on the sim quad, about 0.013 m/s each second toward reading a faster sink than
 /// the vehicle flies, so it touches down slower than asked: at 1 m/s, from 6, 11, and 26 m in
-/// 7–40 s at 0.44–0.84 m/s. At PX4's 0.7 m/s land speed (`MPC_LAND_SPEED`) the descent from
+/// 7–37 s at 0.46–0.85 m/s. At PX4's 0.7 m/s land speed (`MPC_LAND_SPEED`) the descent from
 /// 26 m hadn't touched down after 120 s (#736).
 pub const DEFAULT_DESCEND_SPEED_MPS: f32 = 1.0;
 
@@ -21,6 +21,11 @@ pub const DEFAULT_DESCEND_SPEED_MPS: f32 = 1.0;
 /// fast and disarmed as soon (#736); 2 leaves a thrust cut clear of the 0.75 m/s² a vehicle
 /// still on the ground reads.
 pub const DEFAULT_DESCEND_MAX_ACCEL_MPS2: f32 = 2.0;
+
+/// Default [`DescendConfig::max_tilt_boost`]: `1 / cos 30°`, a 30° tilt's boost. The descend
+/// flies level, so a larger tilt is the ground's doing: in RealFlight a quad that touched down
+/// on a bush rolled to 60° as the full boost doubled its thrust, and flipped over (#736).
+pub const DEFAULT_DESCEND_MAX_TILT_BOOST: f32 = 1.155;
 
 /// How a copter descends without a height ([`ControlInput::Descend`](crate::ControlInput::Descend)).
 ///
@@ -62,6 +67,11 @@ pub struct DescendConfig {
     /// further. Must be positive and below `GRAVITY`. Defaults to
     /// [`DEFAULT_DESCEND_MAX_ACCEL_MPS2`].
     pub max_accel_mps2: f32,
+    /// Most the thrust is raised for tilt, as a multiplier on its level value (`1 / cos(tilt)`
+    /// up to this). Higher: a gust's tilt costs less height, but a vehicle tipping on the
+    /// ground gets more thrust to flip it. Must be at least 1 and finite. Defaults to
+    /// [`DEFAULT_DESCEND_MAX_TILT_BOOST`].
+    pub max_tilt_boost: f32,
 }
 
 impl Default for DescendConfig {
@@ -69,13 +79,14 @@ impl Default for DescendConfig {
         Self {
             speed_mps: DEFAULT_DESCEND_SPEED_MPS,
             max_accel_mps2: DEFAULT_DESCEND_MAX_ACCEL_MPS2,
+            max_tilt_boost: DEFAULT_DESCEND_MAX_TILT_BOOST,
         }
     }
 }
 
 impl DescendConfig {
-    /// Checks that `speed_mps` is positive and finite, and `max_accel_mps2` is in
-    /// `(0, GRAVITY)`.
+    /// Checks that `speed_mps` is positive and finite, `max_accel_mps2` is in `(0, GRAVITY)`,
+    /// and `max_tilt_boost` is at least 1 and finite.
     ///
     /// # Errors
     ///
@@ -86,6 +97,11 @@ impl DescendConfig {
             "max_accel_mps2",
             self.max_accel_mps2 > 0.0 && self.max_accel_mps2 < GRAVITY,
             "in (0, GRAVITY)",
+        )?;
+        check(
+            "max_tilt_boost",
+            self.max_tilt_boost >= 1.0 && self.max_tilt_boost.is_finite(),
+            "at least 1 and finite",
         )
     }
 }
@@ -118,7 +134,7 @@ impl CopterGuidance {
 
     /// Flies a descend: level, the heading held, and the thrust from the climb-rate loop held
     /// within `max_accel_mps2` of hover ([`DescendConfig`]), or that far below it for a
-    /// `cut_thrust`.
+    /// `cut_thrust`, raised for tilt up to `max_tilt_boost`.
     pub(super) fn descend(
         &mut self,
         dt: f32,
@@ -151,8 +167,8 @@ impl CopterGuidance {
             .descend
             .hover_thrust
             .unwrap_or(self.config.altitude.hover_thrust);
-        let thrust =
-            hover_thrust * (GRAVITY + accel_mps2) / GRAVITY * tilt_boost(&estimated_state.attitude);
+        let boost = tilt_boost(&estimated_state.attitude).min(config.max_tilt_boost);
+        let thrust = hover_thrust * (GRAVITY + accel_mps2) / GRAVITY * boost;
         AttitudeSetpoint {
             roll_rad: 0.0,
             pitch_rad: 0.0,

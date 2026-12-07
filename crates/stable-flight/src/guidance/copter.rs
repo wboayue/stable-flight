@@ -61,7 +61,10 @@ pub use altitude_hold::{
     DEFAULT_MAX_CLIMB_MPS, DEFAULT_MAX_SINK_MPS,
 };
 use descend::DescendState;
-pub use descend::{DEFAULT_DESCEND_MAX_ACCEL_MPS2, DEFAULT_DESCEND_SPEED_MPS, DescendConfig};
+pub use descend::{
+    DEFAULT_DESCEND_MAX_ACCEL_MPS2, DEFAULT_DESCEND_MAX_TILT_BOOST, DEFAULT_DESCEND_SPEED_MPS,
+    DescendConfig,
+};
 use ground::{Climb, Ground, GroundState, WaypointAim};
 pub use ground::{
     DEFAULT_GROUNDED_TARGET_SHARE, DEFAULT_LANDING_RADIUS_M, DEFAULT_MAX_HORIZONTAL_MPS,

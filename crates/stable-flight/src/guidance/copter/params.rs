@@ -67,6 +67,7 @@ impl ParamTable for CopterGuidanceConfig {
         param!("GUID_GND_XY_SPD", ground.max_horizontal_mps),
         param!("GUID_DSC_SPD", descend.speed_mps),
         param!("GUID_DSC_ACC_MAX", descend.max_accel_mps2),
+        param!("GUID_DSC_BOOST", descend.max_tilt_boost),
     ];
 }
 
@@ -432,6 +433,12 @@ mod metadata {
                 .with_units("m/s/s")
                 .above(0.0)
                 .below(GRAVITY),
+            LANDING
+                .param(
+                    "GUID_DSC_BOOST",
+                    "Most a descend raises its thrust for tilt, as a multiplier",
+                )
+                .at_least(1.0),
         ];
     }
 }

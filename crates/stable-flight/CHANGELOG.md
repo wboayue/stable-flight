@@ -14,10 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ControlInput::Descend` (`DescendCommand`, `ControlMode::Descend`, #736): come down level
   without a height. Copter guidance sinks at `DescendConfig::speed_mps` (1 m/s) on the climb rate
   alone, the thrust held within `max_accel_mps2` (2 m/s²) of the hover the altitude loop trimmed
-  (params `GUID_DSC_SPD`, `GUID_DSC_ACC_MAX`); plane guidance flies it neutral and a VTOL hovers
-  for it, as for a land. `commanders::DescendTouchdown` reads its touchdown without a height:
-  held still for 1 s, it cuts the thrust for 0.2 s, and a vehicle that doesn't fall is down. A
-  known ground speed past 1.5 m/s or airspeed past 6 m/s isn't still (PX4's `LNDMC_XY_VEL_MAX`,
+  and its tilt boost capped at a 30° tilt's (params `GUID_DSC_SPD`, `GUID_DSC_ACC_MAX`,
+  `GUID_DSC_BOOST`); plane guidance flies it neutral and a VTOL hovers for it, as for a land.
+  `commanders::DescendTouchdown` reads its touchdown without a height: held still for 1 s (the
+  vertical acceleration through a 0.25 s low-pass, so ground jolts don't count), it cuts the
+  thrust for 0.2 s, and a vehicle whose mean acceleration over the cut doesn't show a fall is
+  down. A known ground speed past 1.5 m/s or airspeed past 6 m/s isn't still (PX4's `LNDMC_XY_VEL_MAX`,
   `LNDFW_AIRSPD_MAX`), so a VTOL's back transition isn't read as the ground.
 - A land with no horizontal position (#421): a `LandCommand` whose `position_m` is NaN, or any
   land flown on an estimate with no horizontal position, flies level where it is, holds its

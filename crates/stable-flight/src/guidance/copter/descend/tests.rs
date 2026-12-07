@@ -120,6 +120,32 @@ fn holds_the_heading_it_starts_with() {
     assert_relative_eq!(setpoint.heading_rad, 1.0, epsilon = 1e-5);
 }
 
+/// The tilt boost stops at `max_tilt_boost` (a 30° tilt's): past 30° the thrust is a 30°
+/// tilt's, so a vehicle tipping on the ground isn't pushed over.
+#[test]
+fn boosts_the_thrust_for_tilt_up_to_30_degrees() {
+    let config = CopterGuidanceConfig::default();
+    let on_rate_thrust = |roll_deg: f32| {
+        let mut guidance = CopterGuidance::new(config);
+        let state = VehicleState {
+            attitude: UnitQuaternion::from_euler_angles(roll_deg.to_radians(), 0.0, 0.0),
+            ..climbing(-1.0)
+        };
+        attitude(guidance.guide(DT, FlightRegime::Copter, &descend(false), &state)).thrust
+    };
+    let level = on_rate_thrust(0.0);
+    // (roll in degrees, boost expected)
+    let rows = [
+        (0.0_f32, 1.0),
+        (20.0, 1.0 / 20.0_f32.to_radians().cos()),
+        (45.0, DEFAULT_DESCEND_MAX_TILT_BOOST),
+        (60.0, DEFAULT_DESCEND_MAX_TILT_BOOST),
+    ];
+    for (roll_deg, boost) in rows {
+        assert_relative_eq!(on_rate_thrust(roll_deg), level * boost, epsilon = 1e-5);
+    }
+}
+
 #[test]
 fn rejects_each_field_out_of_range() {
     let speed = |speed_mps| DescendConfig {
@@ -131,7 +157,13 @@ fn rejects_each_field_out_of_range() {
         ..Default::default()
     };
     // (field, config)
+    let boost = |max_tilt_boost| DescendConfig {
+        max_tilt_boost,
+        ..Default::default()
+    };
     let rows = [
+        ("max_tilt_boost", boost(0.99)),
+        ("max_tilt_boost", boost(f32::INFINITY)),
         ("speed_mps", speed(0.0)),
         ("speed_mps", speed(f32::NAN)),
         ("max_accel_mps2", accel(0.0)),
