@@ -150,7 +150,7 @@ mod app {
         loop {
             let step_start = Mono::now();
             let elapsed = match last_step.replace(step_start) {
-                Some(last) => Duration::from_micros(u64::from((step_start - last).as_micros())),
+                Some(last) => Duration::from_millis(u64::from((step_start - last).as_millis())),
                 None => dt,
             };
             cx.local.flight.step_timed(dt, elapsed);

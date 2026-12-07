@@ -43,7 +43,8 @@ impl Every {
 
     /// Advances by `dt`. Returns `true` when a period has elapsed since the last firing.
     pub fn ready(&mut self, dt: Duration) -> bool {
-        self.elapsed += dt;
+        // Saturates: `dt` is measured by the caller, and a tick must not panic on it.
+        self.elapsed = self.elapsed.saturating_add(dt);
         if self.elapsed < self.interval {
             return false;
         }

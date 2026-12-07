@@ -31,3 +31,11 @@ fn stalled_tick_drops_the_backlog() {
     check!(!every.ready(Duration::from_millis(99)));
     check!(every.ready(Duration::from_millis(1)));
 }
+
+#[test]
+fn longest_tick_fires_once_without_overflowing() {
+    let mut every = Every::new(Duration::from_millis(100));
+    check!(every.ready(Duration::ZERO)); // the first call
+    check!(every.ready(Duration::MAX));
+    check!(!every.ready(Duration::from_millis(99)));
+}
