@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `runner::RunSummary` (#741): a run's ticks, elapsed and average rate against nominal,
+  overruns, skipped ticks, and the host's slow stretches and time slow as data.
+  `RealTimeRunner::summary` makes it from the returned `RunStats`, and
+  `RunSummary::write_beside` writes it beside the recording as `<stem>.summary.json`.
+- `sidecar` (#741): the convention for files beside a recording, `<stem>.<kind>` with JSON or
+  JSON Lines in unit-suffixed keys (`sidecar::path`, `write_json`, `rounded`).
 - `autotune::HostTiming` (#705): passes the runner's timing to an autotune supervisor each
   tick, a gap past `HostTiming::FREEZE_GAP` (50 ms) as a freeze (`note_stall`) and
   `RunStats::host_slow` as `set_host_slow`, logging when the host turns slow or recovers. The
@@ -33,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `RunStats` gains `slow_stretches` and `slow_time` (#741), the host's slow
+  stretches so far and the time spent in them: a `RunStats` struct literal needs them or
+  `..Default::default()`.
 - `RealTimeRunner` steps the loop with `FlightLoop::step_timed`, passing the measured time since
   the previous step (#81).
 - The recorders' `armed` column reads the loop's arm gate (`TelemetryRecord::armed`), not the
