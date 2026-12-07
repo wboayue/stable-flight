@@ -72,8 +72,10 @@ Read the file for the simulator before a run:
 5. **Screen the tick rate** before reading anything else ([comparable-runs.md](comparable-runs.md#tick-rate)).
 6. **Report** each run as a row against the earlier ones (plane laps:
    `./target/release/lap_stats <scratch>/run-*.csv` prints the table; an estimator recorded
-   beside the truth: `./target/release/estimator_stats <scratch>/run-*.csv`); ask the person at the
-   simulator to confirm what only they can see (the sim view, QGC).
+   beside the truth: `./target/release/estimator_stats <scratch>/run-*.csv`). Both take
+   `--format json` (one object per run, unit-suffixed keys, `null` for none) to compare runs as
+   data; the markdown default is for the PR. Ask the person at the simulator to confirm what
+   only they can see (the sim view, QGC).
 
 `--end land` keeps the example running on the ground: stop it before the next run.
 
