@@ -40,12 +40,16 @@ Cobra), #537 (X-Plane Alia), #540 (Alia hover).
      | {n: .count, overshoot: .overshoot.mean, rise_s: .rise_time_s.mean,
         settle_s: .settling_time_s.mean, final: .final_value.mean, not_settled})' run-N.autotune.jsonl
    ```
-3. **Pick:** each gain's median over the runs that completed:
+3. **Pick:** each gain's median over the runs that completed (the middle two averaged when
+   an even number completed):
    ```bash
    jq -s -c '[.[] | select(.event == "complete") | .tuned[]] | group_by(.target)[]
      | . as $runs | {target: $runs[0].target, runs: length,
        median: ($runs[0].gains | keys_unsorted
-         | map(. as $f | {($f): ($runs | map(.gains[$f]) | sort | .[length / 2 | floor])}) | add)}' \
+         | map(. as $f | {($f): ($runs | map(.gains[$f]) | sort
+             | if length % 2 == 1 then .[length / 2 | floor]
+               else (.[length / 2 - 1] + .[length / 2]) / 2 end)})
+         | add)}' \
      run-*.autotune.jsonl
    ```
    Say which run each axis's set comes from; when the medians mix runs within an axis, flag it.
