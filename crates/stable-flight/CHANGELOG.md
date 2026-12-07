@@ -26,8 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parts of the estimate `EstimatorFailsafeConfig::arm_requires` names are trusted (tilt, heading,
   and height by default), holding disarmed until the request drops (`holds_disarmed`), and
   lands a waypoint to a position that has gone 1 s without a trusted one (`lost_for_s`,
-  ArduPilot's `ekf_check`). The application hands it `Estimator::health`
-  each tick; a lost height reports only (#736).
+  ArduPilot's `ekf_check`) until touchdown or the pilot's input needs no position. The
+  application hands it `Estimator::health` each tick; a lost height reports only (#736).
 - `Sensed::health` (#728): everything on the truth, the estimator's health on the estimate, for
   an `EstimatorFailsafe`. `AutotuneHold::inner_mut` reaches a commander it wraps, and
   `FailsafeCommander::primary_mut` its primary, to sync a link's arm request.

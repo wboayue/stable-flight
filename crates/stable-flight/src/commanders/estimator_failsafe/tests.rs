@@ -4,7 +4,7 @@ use std::rc::Rc;
 use assert2::{assert, check};
 
 use super::*;
-use crate::{AltitudeHoldCommand, Vec3, WaypointCommand};
+use crate::{AltitudeHoldCommand, AttitudeCommand, Vec3, WaypointCommand};
 
 const DT: f32 = 0.1;
 
@@ -23,6 +23,8 @@ const TRUSTED: EstimatorHealth = EstimatorHealth {
 struct Script {
     arm: Cell<bool>,
     input: Cell<ControlInput>,
+    /// Who flies the inner commander, as its `failsafe` reports.
+    flying: Cell<Option<FailsafeState>>,
     ticks: Cell<u32>,
 }
 
@@ -35,7 +37,7 @@ impl Commander for Scripted {
     }
 
     fn failsafe(&self) -> Option<FailsafeState> {
-        Some(FailsafeState::Primary)
+        self.0.flying.get()
     }
 }
 
@@ -60,6 +62,7 @@ fn failsafe_over(input: ControlInput) -> (EstimatorFailsafe<Scripted>, Rc<Script
     let script = Rc::new(Script {
         arm: Cell::new(true),
         input: Cell::new(input),
+        flying: Cell::new(Some(FailsafeState::Primary)),
         ticks: Cell::new(0),
     });
     let failsafe = EstimatorFailsafe::new(
@@ -256,6 +259,68 @@ fn the_land_runs_to_touchdown_then_holds_disarmed_until_the_request_drops() {
     script.arm.set(true);
     let command = run(&mut failsafe, TRUSTED, &hovering(), 1);
     check!(command.arm && command.input == waypoint());
+}
+
+#[test]
+fn the_pilot_ends_the_land_in_a_mode_that_needs_no_position() {
+    let attitude = ControlInput::Attitude(AttitudeCommand::default());
+    let primary = Some(FailsafeState::Primary);
+    // (what, who flies, what they fly, ends the land)
+    let rows = [
+        ("an altitude hold", primary, hover(), true),
+        ("a waypoint at no position", primary, hold_altitude(), true),
+        ("attitude, no failsafe", None, attitude, true),
+        ("a waypoint to a position", primary, waypoint(), false),
+        (
+            "the fallback's hold at no position",
+            Some(FailsafeState::Fallback),
+            hold_altitude(),
+            false,
+        ),
+        (
+            "the fallback, awaiting sticks",
+            Some(FailsafeState::AwaitingSticks),
+            hover(),
+            false,
+        ),
+    ];
+    let no_position = losing(|h| h.horizontal = false);
+    for (what, flying, input, ends) in rows {
+        let (mut failsafe, script) = failsafe_over(waypoint());
+        run(&mut failsafe, TRUSTED, &hovering(), 1);
+        run(&mut failsafe, no_position, &hovering(), LOST_TICKS);
+        assert!(failsafe.is_landing(), "{what}");
+        script.flying.set(flying);
+        script.input.set(input);
+        let command = run(&mut failsafe, no_position, &hovering(), 1);
+        check!(command.arm, "{what}");
+        check!(failsafe.is_landing() == !ends, "{what}");
+        let land = ControlInput::Land(LandCommand {
+            position_m: Vec2::repeat(f32::NAN),
+        });
+        let flies = if ends { input } else { land };
+        // Debug, since NaN never equals itself.
+        check!(
+            format!("{:?}", command.input) == format!("{flies:?}"),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn a_waypoint_after_the_pilot_ends_the_land_lands_again_on_a_lost_position() {
+    let (mut failsafe, script) = failsafe_over(waypoint());
+    run(&mut failsafe, TRUSTED, &hovering(), 1);
+    let no_position = losing(|h| h.horizontal = false);
+    run(&mut failsafe, no_position, &hovering(), LOST_TICKS);
+    script.input.set(hover());
+    run(&mut failsafe, no_position, &hovering(), 1);
+    assert!(!failsafe.is_landing());
+    script.input.set(waypoint());
+    run(&mut failsafe, no_position, &hovering(), LOST_TICKS - 2);
+    check!(!failsafe.is_landing(), "before the loss has lasted");
+    run(&mut failsafe, no_position, &hovering(), 2);
+    check!(failsafe.is_landing());
 }
 
 #[test]
