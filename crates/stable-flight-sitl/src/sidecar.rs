@@ -7,6 +7,7 @@
 //! | Kind | Holds | Written by |
 //! |---|---|---|
 //! | `summary.json` | the runner's ticks, rate, stalls, and slow stretches | [`RunSummary`](crate::runner::RunSummary) |
+//! | `meta.json` | the build, example, arguments, airframe, and changed params | [`RunMeta`](crate::recorder::RunMeta) |
 //!
 //! The format, for every kind:
 //!
@@ -15,7 +16,9 @@
 //! - Keys are snake_case, and a physical quantity carries its unit suffix (`elapsed_s`,
 //!   `average_hz`). A value that doesn't exist is `null`.
 //! - Numbers are rounded to 3 decimals ([`rounded`]): an `f32` widened as is would print its
-//!   binary error (412.29998779296875).
+//!   binary error (412.29998779296875). A param value is the exception: it is a setting to
+//!   reproduce, so it is written as its `f32`, whose shortest round-trip form has no binary
+//!   error.
 //! - Adding a key isn't breaking; renaming or removing one is.
 //!
 //! No `--record` means no sidecar. A failed write loses diagnostics, not flight: callers log it

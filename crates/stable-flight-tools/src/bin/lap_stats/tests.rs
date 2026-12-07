@@ -393,3 +393,24 @@ fn reads_the_recorders_plane_column_sets() {
         );
     }
 }
+
+/// A recording with its run metadata beside it (`<stem>.meta.json`) reads as one without.
+#[test]
+fn reads_a_recording_with_run_meta_beside_it() {
+    use stable_flight::{FlightMode, Vec3};
+    use stable_flight_sitl::recorder::QuadPlaneColumns;
+
+    let ticks = [
+        recorded::tick(FlightMode::Copter, Vec3::new(0.0, 0.0, 10.0)),
+        recorded::tick(FlightMode::Plane, Vec3::new(30.0, 40.0, 50.0)),
+    ];
+    let path = recorded::write_run("lap-stats-meta", &recorded::csv(QuadPlaneColumns, &ticks));
+
+    let stats = read(&path);
+    std::fs::remove_dir_all(path.parent().expect("a dir")).expect("dir removed");
+
+    check!(
+        stats.as_ref().map(|s| s.touchdown_m).ok() == Some(50.0),
+        "{stats:?}"
+    );
+}

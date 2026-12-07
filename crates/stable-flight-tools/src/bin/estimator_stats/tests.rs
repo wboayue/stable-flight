@@ -512,3 +512,30 @@ fn reads_the_recorders_estimation_columns() {
     check!(recording.rows().len() == ticks.len());
     check!(let Ok(_) = Columns::of(&recording));
 }
+
+/// A recording with its run metadata beside it (`<stem>.meta.json`) reads as one without: the
+/// file parses, and a run that never left the ground says so.
+#[test]
+fn reads_a_recording_with_run_meta_beside_it() {
+    use stable_flight::estimation::complementary::ComplementaryFilter;
+    use stable_flight::estimation::synthetic::SensorModel;
+    use stable_flight::testing::NullVehicle;
+    use stable_flight::{FlightMode, FlyOn, Sensed, Vec3};
+    use stable_flight_sitl::estimation::RecordedSensed;
+    use stable_flight_sitl::recorder::CopterColumns;
+
+    let vehicle = RecordedSensed::new(Sensed::new(
+        NullVehicle::new(),
+        SensorModel::default(),
+        ComplementaryFilter::default(),
+        FlyOn::Truth,
+    ));
+    let ticks: [_; 3] = std::array::from_fn(|_| recorded::tick(FlightMode::Copter, Vec3::zeros()));
+    let csv = recorded::csv(vehicle.columns(CopterColumns), &ticks);
+    let path = recorded::write_run("estimator-stats-meta", &csv);
+
+    let stats = read(&path);
+    std::fs::remove_dir_all(path.parent().expect("a dir")).expect("dir removed");
+
+    check!(matches!(stats, Err(StatsError::NeverAirborne)), "{stats:?}");
+}
