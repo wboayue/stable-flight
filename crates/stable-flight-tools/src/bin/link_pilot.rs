@@ -2,7 +2,10 @@
 //! would, for `copter-companion-realflight`: heartbeats at 5 Hz, an arm request, and a short
 //! scripted flight as waypoint commands, relative to where the vehicle starts.
 //!
-//! It waits for the first `Downlink::State` and takes that position as home, then:
+//! It waits for the first `Downlink::State` with a height and takes that position as home. On an
+//! estimate with no horizontal position (`--estimator complementary`) home's north and east
+//! are unknown (NaN), and every waypoint is at no position: it holds the height, level, where
+//! the vehicle is, so the leg north is a hover. Then:
 //!
 //! 1. climbs to `--altitude` above home and hovers,
 //! 2. after `--hover-s`, flies `--distance` north,
@@ -169,7 +172,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if home.is_none()
-            && let Some(position_m) = latest.filter(|p| p.iter().all(|c| c.is_finite()))
+            && let Some(position_m) = latest.filter(|p| p.z.is_finite())
         {
             println!(
                 "home at ({:.1}, {:.1}, {:.1}); arming and climbing {} m",

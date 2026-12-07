@@ -39,8 +39,8 @@ use stable_flight::estimation::fusion_nav::{FusionNav, FusionNavConfig};
 use stable_flight::estimation::synthetic::SensorModelConfig;
 use stable_flight::estimation::{Estimator, EstimatorHealth, SensorFrame};
 use stable_flight::{
-    Actuator, ActuatorCommand, Sensed, StateSource, TelemetryRecord, Vec3, VehicleState,
-    euler_angles,
+    Actuator, ActuatorCommand, ControlInput, Sensed, StateSource, TelemetryRecord, Vec3,
+    VehicleState, euler_angles,
 };
 
 use crate::recorder::Columns;
@@ -183,12 +183,15 @@ impl Latest {
 /// flown on.
 ///
 /// `true_*` and `est_*` are, for each: body rates (`roll_rate`, `pitch_rate`, `yaw_rate`,
-/// rad/s), Euler angles (`roll`, `pitch`, `heading`, rad), `altitude` (m), and `climb_mps`. The
+/// rad/s), Euler angles (`roll`, `pitch`, `heading`, rad), `altitude` (m), `climb_mps`, and
+/// `climb_accel_mps2` (the world vertical acceleration, up positive). The
 /// truth adds the horizontal position and velocity (`true_north_m`, `true_east_m`,
 /// `true_vel_north_mps`, `true_vel_east_mps`), which an estimate may lack. `tilt_error_deg` is the
 /// angle between the two states' down axes; unlike a difference of Euler angles it holds at any
 /// attitude. `est_tilt_ok`, `est_heading_ok`, `est_vertical_ok`, and `est_horizontal_ok` are the
-/// estimator's health, 1 for trusted. What the estimator hasn't measured reads NaN.
+/// estimator's health, 1 for trusted. `descend_cut` is 1 while the command flown is a descend
+/// cutting the thrust ([`DescendCommand::cut_thrust`](stable_flight::DescendCommand::cut_thrust)),
+/// for reading its touchdown. What the estimator hasn't measured reads NaN.
 #[derive(Debug, Clone)]
 pub struct EstimationColumns<C> {
     columns: C,
@@ -196,7 +199,7 @@ pub struct EstimationColumns<C> {
 }
 
 impl<C: Columns> Columns for EstimationColumns<C> {
-    const HEADER: &'static str = "true_roll_rate,true_pitch_rate,true_yaw_rate,true_roll,true_pitch,true_heading,true_altitude,true_climb_mps,true_north_m,true_east_m,true_vel_north_mps,true_vel_east_mps,est_roll_rate,est_pitch_rate,est_yaw_rate,est_roll,est_pitch,est_heading,est_altitude,est_climb_mps,tilt_error_deg,est_tilt_ok,est_heading_ok,est_vertical_ok,est_horizontal_ok";
+    const HEADER: &'static str = "true_roll_rate,true_pitch_rate,true_yaw_rate,true_roll,true_pitch,true_heading,true_altitude,true_climb_mps,true_climb_accel_mps2,true_north_m,true_east_m,true_vel_north_mps,true_vel_east_mps,est_roll_rate,est_pitch_rate,est_yaw_rate,est_roll,est_pitch,est_heading,est_altitude,est_climb_mps,est_climb_accel_mps2,tilt_error_deg,est_tilt_ok,est_heading_ok,est_vertical_ok,est_horizontal_ok,descend_cut";
 
     fn header(&self) -> Cow<'static, str> {
         Cow::Owned(format!("{},{}", self.columns.header(), Self::HEADER))
@@ -214,14 +217,19 @@ impl<C: Columns> Columns for EstimationColumns<C> {
         )?;
         write_state(out, estimate)?;
         let health = tick.health;
+        let descend_cut = matches!(
+            record.command.input,
+            ControlInput::Descend(command) if command.cut_thrust
+        );
         write!(
             out,
-            ",{:.3},{},{},{},{}",
+            ",{:.3},{},{},{},{},{}",
             tilt_error_deg(truth, estimate),
             u8::from(health.tilt),
             u8::from(health.heading),
             u8::from(health.vertical),
             u8::from(health.horizontal),
+            u8::from(descend_cut),
         )
     }
 }
@@ -232,8 +240,16 @@ fn write_state(out: &mut impl Write, state: &VehicleState) -> io::Result<()> {
     let (roll, pitch, heading) = euler_angles(&state.attitude);
     write!(
         out,
-        ",{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3}",
-        rates.x, rates.y, rates.z, roll, pitch, heading, state.position_m.z, state.velocity_mps.z,
+        ",{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.3},{:.3},{:.3}",
+        rates.x,
+        rates.y,
+        rates.z,
+        roll,
+        pitch,
+        heading,
+        state.position_m.z,
+        state.velocity_mps.z,
+        state.acceleration_mps2.z,
     )
 }
 
