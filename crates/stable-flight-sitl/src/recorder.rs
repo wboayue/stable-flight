@@ -83,6 +83,8 @@ pub trait Columns {
 /// # use std::time::Duration;
 /// # let tick = RecordedTick {
 /// #     dt: Duration::from_millis(4),
+/// #     elapsed: Duration::from_millis(4),
+/// #     armed: false,
 /// #     command: Command::default(),
 /// #     setpoint: Setpoint::Attitude(AttitudeSetpoint::default()),
 /// #     state: VehicleState::default(),

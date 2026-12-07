@@ -74,6 +74,8 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
         let tick = RecordedTick {
             landed: None,
             dt: Duration::from_millis(4),
+            elapsed: Duration::from_millis(4),
+            armed: false,
             command: Command::default(),
             setpoint: Setpoint::Rate(RateSetpoint::default()),
             state: flown,

@@ -152,7 +152,7 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   `Guidance::prime` and `Stabilizer::prime` with that state.
 * **`Command::arm` gates the motors.** A disarmed tick still runs the commander, the estimator,
   `actuate`, and telemetry, but skips guidance, the stabilizer, and the mixer: it actuates
-  `ActuatorCommand::default()` (motors off) and records a neutral, idle setpoint at the current
+  `ActuatorCommand::default()` (motors off) and records `armed: false`, a neutral, idle setpoint at the current
   heading with zero control and a copter flight mode, so nothing winds up on the ground. Each
   disarmed → armed edge (including the first armed tick) re-primes guidance, then the
   stabilizer, from the fresh estimate, so integrals start from zero and the heading hold latches
@@ -270,8 +270,13 @@ sequenceDiagram
 * Runs at a fixed frequency (e.g. 250 Hz) validated at construction (`RealTimeRunner::new`
   rejects non-positive or non-finite rates and periods that aren't a representable non-zero
   `Duration`).
-* Primes the loop, then steps it with the nominal period and sleeps to the next accumulated
-  deadline.
+* Primes the loop, then steps it (`FlightLoop::step_timed`) with the nominal period and the
+  measured time since the previous step started, and sleeps to the next accumulated deadline.
+  The pipeline steps by the nominal `dt`; the measured time rides on
+  `TelemetryRecord::elapsed`, so a publisher pacing its streams on it keeps their rates through
+  an overrun or resync, which nominal `dt`s undercount
+  ([#81](https://github.com/wboayue/stable-flight/issues/81)). The ARK FPV firmware measures it
+  the same way.
 * Checks the `ShutdownSignal` before each tick; SIGINT or SIGTERM (Unix) / Ctrl-C or Ctrl-Break
   (Windows) set it once installed, and a second stop signal terminates the process.
 * Catches up when up to 100 ms behind: deadlines accumulate, so simulator jitter is absorbed by
@@ -279,7 +284,8 @@ sequenceDiagram
   would slow every `dt`-based clock: integrators, pacing, failsafe timeouts). After a longer
   stall (e.g. a simulator reconnect) it drops the missed deadlines and resyncs rather than
   replaying them, since a long burst would step stale state; heavy resyncing therefore slows
-  `dt`-based clocks.
+  `dt`-based clocks. Feeding the pipeline the measured time instead was rejected: a stall would
+  hand the integrators one huge step.
 * Returns `RunStats` (ticks, elapsed, average rate, overruns, skipped ticks).
 
 Wiring a vehicle means one implementation per trait (commander, `RealFlightVehicle`, guidance and

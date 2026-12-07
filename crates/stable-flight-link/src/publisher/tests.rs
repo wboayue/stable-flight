@@ -11,10 +11,13 @@ use crate::{ParamName, RecvMessage};
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
-/// One tick's telemetry, owned, with `dt` and `arm` set.
+/// One tick's telemetry, owned, with `dt` and `arm` set: measured as `dt`, the loop armed as
+/// commanded.
 fn tick(dt: Duration, arm: bool) -> Record {
     Record {
         dt,
+        elapsed: dt,
+        armed: arm,
         command: Command {
             arm,
             ..Default::default()
@@ -75,12 +78,14 @@ fn streams_go_out_at_their_configured_rates() {
         record_interval,
         max_params_per_tick: 2,
     };
-    // (case, config, ticks of 4 ms, expected counts: first tick fires every stream)
+    // (case, config, ticks of 4 ms nominal, measured time each took, expected counts: first
+    // tick fires every stream)
     let cases = [
         (
             "one second at 250 Hz, no records",
             config(None),
             250,
+            MS(4),
             Counts {
                 heartbeats: 6,
                 states: 51,
@@ -92,6 +97,7 @@ fn streams_go_out_at_their_configured_rates() {
             "one second with 2 Hz records",
             config(Some(MS(500))),
             250,
+            MS(4),
             Counts {
                 heartbeats: 6,
                 states: 51,
@@ -99,15 +105,32 @@ fn streams_go_out_at_their_configured_rates() {
                 records: 3,
             },
         ),
+        (
+            // Paced on the nominal 4 ms, these 50 ticks would read as 0.2 s: 2 heartbeats.
+            "one second of overrun ticks, 20 ms each",
+            config(Some(MS(500))),
+            50,
+            MS(20),
+            Counts {
+                heartbeats: 6,
+                states: 50,
+                outputs: 50,
+                records: 3,
+            },
+        ),
     ];
-    for (case, config, ticks, expected) in cases {
+    for (case, config, ticks, elapsed, expected) in cases {
         let loopback = Loopback::<64>::new();
         let (fc, mut companion) = loopback.split();
         let mut publisher = LinkPublisher::new(fc, config);
 
         let mut total = Counts::default();
         for _ in 0..ticks {
-            publisher.publish(&tick(MS(4), false).telemetry());
+            let record = Record {
+                elapsed,
+                ..tick(MS(4), false)
+            };
+            publisher.publish(&record.telemetry());
             let counts = count(&received(&mut companion));
             total.heartbeats += counts.heartbeats;
             total.states += counts.states;
@@ -120,7 +143,7 @@ fn streams_go_out_at_their_configured_rates() {
 }
 
 #[test]
-fn heartbeat_reports_the_commanded_arm_state_and_mode() {
+fn heartbeat_reports_the_armed_state_and_mode() {
     // (arm, input, expected mode)
     let cases = [
         (
@@ -168,6 +191,30 @@ fn heartbeat_reports_the_commanded_arm_state_and_mode() {
                 }),
             "{input:?}"
         );
+    }
+}
+
+#[test]
+fn heartbeat_reports_the_loops_armed_state_not_the_commanded_arm() {
+    // (commanded arm, loop armed)
+    for (arm, armed) in [(true, false), (false, true), (true, true), (false, false)] {
+        let loopback = Loopback::<64>::new();
+        let (fc, mut companion) = loopback.split();
+        let mut publisher = LinkPublisher::new(fc, LinkPublisherConfig::default());
+        let record = Record {
+            armed,
+            ..tick(MS(4), arm)
+        };
+
+        publisher.publish(&record.telemetry());
+
+        let heartbeat = received(&mut companion)
+            .into_iter()
+            .find_map(|msg| match msg {
+                Downlink::Heartbeat { armed, .. } => Some(armed),
+                _ => None,
+            });
+        check!(heartbeat == Some(armed), "arm {arm}, armed {armed}");
     }
 }
 

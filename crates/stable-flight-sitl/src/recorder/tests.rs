@@ -17,6 +17,8 @@ use super::{Columns, CopterColumns, CsvRecorder, QuadPlaneColumns, TailsitterCol
 fn tick(setpoint: Setpoint, input: ControlInput) -> RecordedTick {
     RecordedTick {
         dt: Duration::from_millis(4),
+        elapsed: Duration::from_millis(4),
+        armed: false,
         command: Command::new(true, input),
         setpoint,
         state: VehicleState {

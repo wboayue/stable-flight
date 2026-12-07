@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `Record` carries `elapsed` and `armed` (#81, #190); `PROTOCOL_VERSION` 13.
+- **Breaking (behavior):** `LinkPublisher` paces its streams on `TelemetryRecord::elapsed`, so
+  they keep their rates when the loop overruns (#81), and `Downlink::Heartbeat`'s `armed` reports
+  the loop's arm gate (`TelemetryRecord::armed`), not the commander's request (#190).
 - **Breaking:** `Downlink::Heartbeat` carries the flight controller's ground reading,
   `landed` (`TelemetryRecord::landed`, #395); `PROTOCOL_VERSION` 12.
 - **Breaking:** `PROTOCOL_VERSION` 11 (#307): the autotune messages.

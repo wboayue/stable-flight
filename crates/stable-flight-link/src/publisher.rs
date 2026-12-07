@@ -49,11 +49,14 @@ impl Default for LinkPublisherConfig {
 /// [`Downlink::Output`] carries the latest tick's thrust and the union of every tick's
 /// [`Saturation`] since the previous output, so a one-tick saturation between sends isn't lost.
 ///
-/// A stream is checked for being due before it's encoded, so a tick with nothing due costs
-/// almost nothing. One frame buffer, kept in the struct, serves every send. Send failures are
+/// Streams are paced on each record's measured [`elapsed`](TelemetryRecord::elapsed), not its
+/// nominal `dt`, so they keep their rates when the loop overruns. A stream is checked for being
+/// due before it's encoded, so a tick with nothing due costs almost nothing. One frame buffer, kept in the struct, serves every send. Send failures are
 /// counted ([`send_errors`](Self::send_errors)), never returned: telemetry is fire-and-forget.
 ///
-/// [`Downlink::Heartbeat`] reports the command's arm state, [`mode`](stable_flight::ControlInput::mode), and the record's [`landed`](TelemetryRecord::landed);
+/// [`Downlink::Heartbeat`] reports the loop's [`armed`](TelemetryRecord::armed) state, the
+/// command's [`mode`](stable_flight::ControlInput::mode), and the record's
+/// [`landed`](TelemetryRecord::landed);
 /// `link_ok` is `false` while a failsafe flies its fallback (the record's
 /// [`failsafe`](stable_flight::TelemetryRecord::failsafe)), and `true` otherwise. Each change
 /// of failsafe state is announced once as [`Downlink::Status`] text for the pilot ("Link quiet:
@@ -155,16 +158,16 @@ impl<T: LinkTx> TelemetryPublisher for LinkPublisher<'_, T> {
                 self.send(&Downlink::Status(text));
             }
         }
-        if self.heartbeat.ready(record.dt) {
+        if self.heartbeat.ready(record.elapsed) {
             self.send(&Downlink::Heartbeat {
-                armed: record.command.arm,
+                armed: record.armed,
                 mode: record.command.input.mode(),
                 flight_mode: record.flight_mode,
                 link_ok: record.failsafe != Some(FailsafeState::Fallback),
                 landed: record.landed,
             });
         }
-        if self.state.ready(record.dt) {
+        if self.state.ready(record.elapsed) {
             self.send(&Downlink::State(record.state.clone()));
             let saturation = core::mem::take(&mut self.saturation);
             self.send(&Downlink::Output(Output {
@@ -175,7 +178,7 @@ impl<T: LinkTx> TelemetryPublisher for LinkPublisher<'_, T> {
         if self
             .record
             .as_mut()
-            .is_some_and(|every| every.ready(record.dt))
+            .is_some_and(|every| every.ready(record.elapsed))
         {
             self.send(&Downlink::Record(Record::from(record)));
         }

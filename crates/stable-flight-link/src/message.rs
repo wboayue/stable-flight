@@ -208,6 +208,8 @@ pub struct Output {
 /// let (control, actuators) = (ControlOutput::default(), ActuatorCommand::default());
 /// let telemetry = TelemetryRecord {
 ///     dt: Duration::from_millis(4),
+///     elapsed: Duration::from_millis(4),
+///     armed: false,
 ///     command: &command,
 ///     setpoint: &setpoint,
 ///     state: &state,
@@ -227,6 +229,10 @@ pub struct Output {
 pub struct Record {
     /// Nominal loop period.
     pub dt: Duration,
+    /// Measured time since the previous tick started ([`TelemetryRecord::elapsed`]).
+    pub elapsed: Duration,
+    /// Whether the loop ran armed ([`TelemetryRecord::armed`]).
+    pub armed: bool,
     /// Command the commander produced.
     pub command: Command,
     /// Setpoint guidance derived from `command`.
@@ -251,6 +257,8 @@ impl Record {
     pub fn telemetry(&self) -> TelemetryRecord<'_> {
         TelemetryRecord {
             dt: self.dt,
+            elapsed: self.elapsed,
+            armed: self.armed,
             command: &self.command,
             setpoint: &self.setpoint,
             state: &self.state,
@@ -271,6 +279,8 @@ impl From<&TelemetryRecord<'_>> for Record {
     fn from(record: &TelemetryRecord<'_>) -> Self {
         Self {
             dt: record.dt,
+            elapsed: record.elapsed,
+            armed: record.armed,
             command: *record.command,
             setpoint: *record.setpoint,
             state: record.state.clone(),
