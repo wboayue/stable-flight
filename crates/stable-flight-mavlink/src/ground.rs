@@ -1,9 +1,10 @@
 //! Home and the landed state together: see [`GroundTracker`].
 
 use mavlink::common::MavLandedState;
+use stable_flight::home::HomeTracker;
 use stable_flight::{ControlMode, Vec3};
 
-use crate::{HomeTracker, LandDetector};
+use crate::LandDetector;
 
 #[cfg(test)]
 mod tests;
