@@ -48,6 +48,26 @@ Missions stay off the flight controller. If it held the mission, every replan wo
 re-upload, and after the companion went quiet it would fly on with a plan nobody can correct. The failsafe flies instead: a hold, or in plane a loiter
 then return to launch ([#468](https://github.com/wboayue/stable-flight/issues/468)).
 
+Agents tune and analyze the stack unattended, so its interfaces serve a program as well as a
+person:
+
+* **Runs start and stop from the command line:** waypoint scripts (`flights/*.csv`), SIGTERM to
+  end a run cleanly, and `watch_run` to stop one on a limit. No run needs a pilot at the sticks
+  or a person reading a screen.
+* **Telemetry carries the loop's decisions:** `TelemetryRecord` holds the mode, failsafe state,
+  saturation, and arm gate each tick, so a run is judged from its record rather than inferred
+  from its motion.
+* **Tunables are params with declared ranges** (`ParamTable`, `ParamMetadata`), set by name over
+  the link or in config, so a tuner stays inside the validated envelope.
+* **Results are data:** a run's outcome, health, provenance, and analysis are readable by a
+  program, with stable names and units. Planned: `watch_run`'s exit status
+  ([#740](https://github.com/wboayue/stable-flight/issues/740)), the run summary
+  ([#741](https://github.com/wboayue/stable-flight/issues/741)), recording provenance
+  ([#742](https://github.com/wboayue/stable-flight/issues/742)), autotune results
+  ([#743](https://github.com/wboayue/stable-flight/issues/743)), and the stats tools
+  ([#744](https://github.com/wboayue/stable-flight/issues/744)).
+* **The in-repo simulator is deterministic,** so a sim experiment reruns to the same numbers.
+
 ## Crate Boundaries
 
 The repository is a Cargo workspace. Dependencies point one way:
