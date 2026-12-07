@@ -666,7 +666,7 @@ fn the_alia_250s_pitch_design_converges_whatever_its_roll_design() {
 }
 
 /// The Alia 250's roll rate I the step spec allows (`alia250_meets_the_plane_step_spec` needs
-/// 1.0 or more at its τ 0.7 s): its ends and middle. Above 1.0 the ×3 pitch design's first
+/// 1.0 or more at its τ 0.7 s): its ends and middle. From 1.2 the ×3 pitch design's first
 /// pair ends 0.982 and 0.917, close together but short, with a clip (#698).
 const ALIA_ROLL_RATE_IS: [f32; 3] = [1.0, 2.0, 3.0];
 

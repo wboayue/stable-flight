@@ -93,6 +93,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** the plane design raises I by half on a pair whose steps end close
+  together but either short of its target by more than three quarters of the settle band,
+  ahead of a clip's time constant and a slow rise's P raise, as it does for steps that end
+  apart. The sim Alia 250's pitch design from three times its gains raised P and τ instead
+  through eight pairs ending 0.90–0.94 both ways and failed `Unverified` at a roll rate I
+  of 1.2 and above; it now converges from 1.0 to 3.0 (#698).
 - **Breaking:** `TelemetryRecord` and `testing::RecordedTick` gain `tick` and `time` (#407);
   struct literals must set them.
 - **Breaking:** `TelemetryRecord` carries `elapsed`, the measured time since the previous tick
@@ -158,12 +164,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   vehicle with no horizontal position, such as one flown on `ComplementaryFilter` (#715). It waited for a full position
   before it held anything, so on a lost link such a vehicle flew hover thrust and climbed or
   sank by however far that was off.
-- **Breaking (behavior):** the plane design raises I by half on a pair whose steps end close
-  together but either short of its target by more than three quarters of the settle band,
-  ahead of a clip's time constant and a slow rise's P raise, as it does for steps that end
-  apart. The sim Alia 250's pitch design from three times its gains raised P and τ instead
-  through eight pairs ending 0.90–0.94 both ways and failed `Unverified` whenever its roll
-  rate I was above 1.0; it now converges from 1.0 to 3.0 (#698).
 
 ## [0.3.0] - 2026-11-12
 
