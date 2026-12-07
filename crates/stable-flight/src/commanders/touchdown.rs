@@ -1,5 +1,7 @@
-//! Decides when a landing vehicle has touched down: see [`TouchdownDetector`].
+//! Decides when a landing vehicle has touched down: see [`TouchdownDetector`], and
+//! [`DescendTouchdown`] for a descend without a height.
 
+use crate::VehicleState;
 use crate::controllers::{InvalidConfig, check, check_positive};
 
 #[cfg(test)]
@@ -154,5 +156,217 @@ impl TouchdownDetector {
             config: self.config,
             ..Self::default()
         };
+    }
+}
+
+/// Default [`DescendTouchdownConfig::max_rotation_radps`]: PX4's multicopter land detector's
+/// `LNDMC_ROT_MAX`, 20°/s.
+pub const DEFAULT_MAX_ROTATION_RADPS: f32 = 20.0 * core::f32::consts::PI / 180.0;
+
+/// Default [`DescendTouchdownConfig::still_accel_mps2`]. On the sim quad a steady descend read
+/// within ±0.43 m/s², and a vehicle on the ground within 0.4 m/s² of none through a thrust cut
+/// (#736).
+pub const DEFAULT_STILL_ACCEL_MPS2: f32 = 0.75;
+
+/// Default [`DescendTouchdownConfig::cut_s`]: several of the sim quad's 0.03 s motor time
+/// constants, so a cut in the air has slowed the motors before it ends. At 0.1 s and 0.2 s the
+/// sim quad disarmed on the ground alike, never in the air (#736).
+pub const DEFAULT_CUT_S: f32 = 0.2;
+
+/// Default [`DescendTouchdownConfig::fall_accel_mps2`]: half the descend's default
+/// [`max_accel_mps2`](crate::guidance::copter::DEFAULT_DESCEND_MAX_ACCEL_MPS2), past the
+/// [`DEFAULT_STILL_ACCEL_MPS2`] a still vehicle reads. Across 288 sim descents from 6–26 m, with
+/// this at 0.8–1.5 m/s², at the sim quad's drag and none, no cut read the ground in the air (#736).
+pub const DEFAULT_FALL_ACCEL_MPS2: f32 = 1.0;
+
+/// What counts as resting on the ground for a [`DescendTouchdown`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DescendTouchdownConfig {
+    /// Vertical acceleration below this, in m/s² either way, counts as still. Wider: a still
+    /// vehicle with a noisy accelerometer still reads as still; too wide, and the thrust is cut
+    /// more often in the air. Must be positive and finite. Defaults to
+    /// [`DEFAULT_STILL_ACCEL_MPS2`].
+    pub still_accel_mps2: f32,
+    /// Roll and pitch rate below this, in rad/s, counts as still: a vehicle tipping over on the
+    /// ground isn't resting on it. Must be positive and finite. Defaults to
+    /// [`DEFAULT_MAX_ROTATION_RADPS`].
+    pub max_rotation_radps: f32,
+    /// How long, in s, the vehicle must stay still before the thrust is cut. Longer: fewer
+    /// cuts in a steady descent, but a later disarm on the ground. Must be positive and finite.
+    /// Defaults to [`DEFAULT_TOUCHDOWN_HOLD_S`].
+    pub still_s: f32,
+    /// How long, in s, the thrust is cut: the vehicle is down if it hasn't fallen by then.
+    /// Longer: a slow motor's cut is seen surely, but a cut in the air sinks further. Must be
+    /// positive and finite. Defaults to [`DEFAULT_CUT_S`].
+    pub cut_s: f32,
+    /// Downward acceleration, in m/s², that shows a cut vehicle is in the air. Below the
+    /// descend's [`max_accel_mps2`](crate::guidance::copter::DescendConfig::max_accel_mps2), so
+    /// a cut in the air reaches it, and past `still_accel_mps2`, so a vehicle on the ground
+    /// doesn't. Must be positive and finite. Defaults to [`DEFAULT_FALL_ACCEL_MPS2`].
+    pub fall_accel_mps2: f32,
+}
+
+impl Default for DescendTouchdownConfig {
+    fn default() -> Self {
+        Self {
+            still_accel_mps2: DEFAULT_STILL_ACCEL_MPS2,
+            max_rotation_radps: DEFAULT_MAX_ROTATION_RADPS,
+            still_s: DEFAULT_TOUCHDOWN_HOLD_S,
+            cut_s: DEFAULT_CUT_S,
+            fall_accel_mps2: DEFAULT_FALL_ACCEL_MPS2,
+        }
+    }
+}
+
+impl DescendTouchdownConfig {
+    /// Checks that every field is positive and finite, and `fall_accel_mps2` is past
+    /// `still_accel_mps2`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] naming the first field out of range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use stable_flight::commanders::DescendTouchdownConfig;
+    ///
+    /// let config = DescendTouchdownConfig { fall_accel_mps2: 0.5, ..Default::default() };
+    /// assert_eq!(
+    ///     config.validate().unwrap_err().to_string(),
+    ///     "fall_accel_mps2 must be above still_accel_mps2"
+    /// );
+    /// ```
+    pub fn validate(&self) -> Result<(), InvalidConfig> {
+        check_positive("still_accel_mps2", self.still_accel_mps2)?;
+        check_positive("max_rotation_radps", self.max_rotation_radps)?;
+        check_positive("still_s", self.still_s)?;
+        check_positive("cut_s", self.cut_s)?;
+        check_positive("fall_accel_mps2", self.fall_accel_mps2)?;
+        check(
+            "fall_accel_mps2",
+            self.fall_accel_mps2 > self.still_accel_mps2,
+            "above still_accel_mps2",
+        )
+    }
+}
+
+/// Detects touchdown during a descend ([`ControlInput::Descend`](crate::ControlInput::Descend)),
+/// which has no height and a drifting climb rate, from the accelerometer and gyros.
+///
+/// Neither a steady sink nor the ground shows on the accelerometer: drag holds a sinking
+/// vehicle up as the ground does, so both read no vertical acceleration. What tells them apart
+/// is cutting the thrust: in the air the vehicle accelerates down at once, on the ground it
+/// doesn't move. So once the vehicle has held still (no vertical acceleration, no roll or pitch
+/// rate) for [`still_s`](DescendTouchdownConfig::still_s), the detector asks for a thrust cut
+/// ([`DescendCommand::cut_thrust`](crate::DescendCommand::cut_thrust)) for
+/// [`cut_s`](DescendTouchdownConfig::cut_s). A downward acceleration past
+/// [`fall_accel_mps2`](DescendTouchdownConfig::fall_accel_mps2) during it ends the cut, and the
+/// detector waits for the vehicle to hold still again; none means touchdown. In a steady
+/// descent the thrust is cut about every `still_s + cut_s`. A non-finite acceleration or rate
+/// isn't still, and ends a cut as a fall does. Touchdown latches until [`reset`](Self::reset).
+///
+/// PX4's land detector, with no vertical velocity, reads the ground from minimum thrust held 8 s
+/// and no rotation (`MulticopterLandDetector::_get_maybe_landed_state`); the cut asks the
+/// question in a fraction of a second.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight::VehicleState;
+/// use stable_flight::commanders::DescendTouchdown;
+///
+/// let mut detector = DescendTouchdown::default();
+/// let still = VehicleState::default();
+/// assert!(!detector.update(0.5, &still).cut_thrust);
+/// assert!(detector.update(0.6, &still).cut_thrust); // still for 1.1 s: cut
+/// let down = detector.update(0.25, &still); // still through the cut: down
+/// assert!(down.touched_down);
+/// ```
+#[derive(Debug, Default, Clone)]
+pub struct DescendTouchdown {
+    config: DescendTouchdownConfig,
+    /// Seconds held still since the last motion or cut.
+    still_s: f32,
+    /// Seconds into the thrust cut; `None` while not cutting.
+    cut_s: Option<f32>,
+    touched_down: bool,
+}
+
+/// What a [`DescendTouchdown`] asks of the descend this tick.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct DescendStep {
+    /// Cut the thrust ([`DescendCommand::cut_thrust`](crate::DescendCommand::cut_thrust)).
+    pub cut_thrust: bool,
+    /// The vehicle is on the ground.
+    pub touched_down: bool,
+}
+
+impl DescendTouchdown {
+    /// A detector that reads touchdown per `config`; [`Default`] uses
+    /// [`DescendTouchdownConfig::default`].
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] if `config` fails [`DescendTouchdownConfig::validate`].
+    pub fn new(config: DescendTouchdownConfig) -> Result<Self, InvalidConfig> {
+        config.validate()?;
+        Ok(Self {
+            config,
+            ..Self::default()
+        })
+    }
+
+    /// Advances by `dt` seconds on `state` (its world acceleration, up positive, and body
+    /// rates) and returns whether to cut the thrust and whether the vehicle is down.
+    pub fn update(&mut self, dt: f32, state: &VehicleState) -> DescendStep {
+        if self.touched_down {
+            return self.step();
+        }
+        let climb_accel_mps2 = state.acceleration_mps2.z;
+        match self.cut_s {
+            Some(cut_s) => {
+                // `>=` is false for NaN: an unknown acceleration ends the cut.
+                if climb_accel_mps2 >= -self.config.fall_accel_mps2 {
+                    let cut_s = cut_s + dt;
+                    self.touched_down = cut_s >= self.config.cut_s;
+                    self.cut_s = Some(cut_s);
+                } else {
+                    self.cut_s = None;
+                    self.still_s = 0.0;
+                }
+            }
+            None => {
+                let rotation_radps = state.angular_velocity_radps.xy().norm();
+                // `<` is false for NaN: an unknown reading isn't still.
+                let still = climb_accel_mps2.abs() < self.config.still_accel_mps2
+                    && rotation_radps < self.config.max_rotation_radps;
+                self.still_s = if still { self.still_s + dt } else { 0.0 };
+                if self.still_s >= self.config.still_s {
+                    self.cut_s = Some(0.0);
+                }
+            }
+        }
+        self.step()
+    }
+
+    /// Whether touchdown has been detected.
+    pub fn touched_down(&self) -> bool {
+        self.touched_down
+    }
+
+    /// Forgets the descent and any touchdown, for a new descend; keeps the config.
+    pub fn reset(&mut self) {
+        *self = Self {
+            config: self.config,
+            ..Self::default()
+        };
+    }
+
+    fn step(&self) -> DescendStep {
+        DescendStep {
+            cut_thrust: self.cut_s.is_some() && !self.touched_down,
+            touched_down: self.touched_down,
+        }
     }
 }

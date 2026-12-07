@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A flight controller descending on a lost height (`ControlMode::Descend`, #736) shows as
+  landing, and a ground station's land is accepted without replacing the descend.
 - Autotune from a ground station (#307): `MAV_CMD_DO_AUTOTUNE_ENABLE` with a non-zero param1
   starts the flight controller's autotune, 0 stops it and reverts its gains (mid-run, or after
   it ended), on a copter (`--vehicle-type copter`). Acked once the flight controller's report answers it.

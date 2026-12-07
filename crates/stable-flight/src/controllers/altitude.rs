@@ -219,6 +219,18 @@ impl AltitudeController {
         linear_thrust.clamp(0.0, 1.0)
     }
 
+    /// The linear thrust that holds a level hover as the loop has trimmed it: `hover_thrust`
+    /// plus what the integral adds to it.
+    pub(crate) fn hover_thrust(&self, config: &AltitudeControllerConfig) -> f32 {
+        let trim_mps2 = config.gains.i * self.integrated_error;
+        let trimmed = config.hover_thrust * (GRAVITY + trim_mps2) / GRAVITY;
+        if trimmed.is_finite() {
+            trimmed
+        } else {
+            config.hover_thrust
+        }
+    }
+
     /// The accumulated error, for tests of the composites' integrator policy.
     #[cfg(test)]
     pub(crate) fn integrated_error(&self) -> f32 {

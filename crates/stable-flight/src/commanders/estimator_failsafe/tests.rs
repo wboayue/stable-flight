@@ -4,7 +4,7 @@ use std::rc::Rc;
 use assert2::{assert, check};
 
 use super::*;
-use crate::{AltitudeHoldCommand, AttitudeCommand, Vec3, WaypointCommand};
+use crate::{AltitudeHoldCommand, AttitudeCommand, ControlMode, Vec3, WaypointCommand};
 
 const DT: f32 = 0.1;
 
@@ -69,6 +69,11 @@ fn land_level() -> ControlInput {
     ControlInput::Land(LandCommand {
         position_m: Vec2::repeat(f32::NAN),
     })
+}
+
+/// The failsafe's descend, no thrust cut.
+fn descend() -> ControlInput {
+    ControlInput::Descend(DescendCommand::default())
 }
 
 /// A failsafe over a commander asking to arm and fly `input`, and the script to change it.
@@ -168,22 +173,45 @@ fn an_arm_request_before_the_estimate_is_trusted_is_refused_until_asked_again() 
     check!(!failsafe.holds_disarmed());
     script.arm.set(true);
     check!(run(&mut failsafe, TRUSTED, &hovering(), 1).arm);
-    // Untrusted again: still armed, landing rather than disarming.
+    // Untrusted again: still armed, descending rather than disarming.
     check!(run(&mut failsafe, EstimatorHealth::default(), &hovering(), 20).arm);
-    check!(failsafe.is_landing());
+    check!(failsafe.is_descending());
 }
 
 #[test]
-fn lands_once_a_waypoint_has_lost_its_position() {
+fn reacts_to_a_lost_part_the_flight_needs() {
     let without_a_position = land_level();
     // (what, input, health, what it flies after the loss)
     let rows = [
-        ("height", hover(), losing(|h| h.vertical = false), hover()),
+        (
+            "height, holding altitude",
+            hover(),
+            losing(|h| h.vertical = false),
+            descend(),
+        ),
         (
             "height, on a waypoint",
             waypoint(),
             losing(|h| h.vertical = false),
+            descend(),
+        ),
+        (
+            "height, on a land",
+            land_level(),
+            losing(|h| h.vertical = false),
+            descend(),
+        ),
+        (
+            "height and position, on a waypoint",
             waypoint(),
+            losing(|h| (h.vertical, h.horizontal) = (false, false)),
+            descend(),
+        ),
+        (
+            "height, on attitude sticks",
+            ControlInput::Attitude(AttitudeCommand::default()),
+            losing(|h| h.vertical = false),
+            ControlInput::Attitude(AttitudeCommand::default()),
         ),
         (
             "position, on a waypoint",
@@ -231,8 +259,10 @@ fn lands_once_a_waypoint_has_lost_its_position() {
             format!("{:?}", command.input) == format!("{expected:?}"),
             "{what}"
         );
-        let lands = format!("{expected:?}") != format!("{input:?}");
-        check!(failsafe.is_landing() == lands, "{what}");
+        let reacts = format!("{expected:?}") != format!("{input:?}");
+        let descends = expected == descend();
+        check!(failsafe.is_landing() == (reacts && !descends), "{what}");
+        check!(failsafe.is_descending() == descends, "{what}");
     }
 }
 
@@ -341,7 +371,7 @@ fn a_waypoint_after_the_pilot_ends_the_land_lands_again_on_a_lost_position() {
 }
 
 #[test]
-fn a_disarm_is_honored_while_landing_and_ends_the_land() {
+fn a_disarm_is_honored_while_descending_and_ends_the_descend() {
     let (mut failsafe, script) = failsafe_over(waypoint());
     run(&mut failsafe, TRUSTED, &hovering(), 1);
     run(
@@ -350,10 +380,10 @@ fn a_disarm_is_honored_while_landing_and_ends_the_land() {
         &hovering(),
         LOST_TICKS,
     );
-    assert!(failsafe.is_landing());
+    assert!(failsafe.is_descending());
     script.arm.set(false);
     check!(!run(&mut failsafe, EstimatorHealth::default(), &hovering(), 1).arm);
-    check!(!failsafe.is_landing());
+    check!(!failsafe.is_descending());
 }
 
 #[test]
@@ -366,8 +396,131 @@ fn passes_the_inner_failsafe_state_through() {
         &hovering(),
         LOST_TICKS,
     );
-    assert!(failsafe.is_landing());
+    assert!(failsafe.is_descending());
     check!(failsafe.failsafe() == Some(FailsafeState::Primary));
+}
+
+#[test]
+fn a_land_that_loses_the_height_too_descends() {
+    let (mut failsafe, _) = failsafe_over(waypoint());
+    run(&mut failsafe, TRUSTED, &hovering(), 1);
+    run(
+        &mut failsafe,
+        losing(|h| h.horizontal = false),
+        &hovering(),
+        LOST_TICKS,
+    );
+    assert!(failsafe.is_landing());
+    let neither = losing(|h| (h.vertical, h.horizontal) = (false, false));
+    run(&mut failsafe, neither, &hovering(), LOST_TICKS - 2);
+    check!(failsafe.is_landing(), "before the loss has lasted");
+    let command = run(&mut failsafe, neither, &hovering(), 2);
+    check!(failsafe.is_descending());
+    check!(command.arm && command.input == descend());
+}
+
+/// A vehicle sinking steadily in the air: no vertical acceleration, as on the ground.
+fn sinking() -> VehicleState {
+    VehicleState {
+        velocity_mps: Vec3::new(0.0, 0.0, -1.0),
+        ..hovering()
+    }
+}
+
+/// `sinking`, accelerating down as a vehicle in the air does once its thrust is cut.
+fn falling() -> VehicleState {
+    VehicleState {
+        acceleration_mps2: Vec3::new(0.0, 0.0, -2.0),
+        ..sinking()
+    }
+}
+
+/// A failsafe that has just started descending on a lost height, over a commander that held
+/// altitude: the vehicle falls through the loss, so it hasn't held still yet.
+fn descending() -> (EstimatorFailsafe<Scripted>, Rc<Script>) {
+    let (mut failsafe, script) = failsafe_over(hover());
+    run(&mut failsafe, TRUSTED, &hovering(), 1);
+    run(
+        &mut failsafe,
+        losing(|h| h.vertical = false),
+        &falling(),
+        LOST_TICKS,
+    );
+    assert!(failsafe.is_descending());
+    (failsafe, script)
+}
+
+/// Ticks of `DT` the default still time takes, clear of rounding.
+const STILL_TICKS: usize = 11;
+
+#[test]
+fn the_descend_cuts_the_thrust_once_still_and_flies_on_when_the_vehicle_falls() {
+    let (mut failsafe, _) = descending();
+    let no_height = losing(|h| h.vertical = false);
+    let command = run(&mut failsafe, no_height, &sinking(), STILL_TICKS - 2);
+    check!(command.input == descend(), "still, but not for long enough");
+    let command = run(&mut failsafe, no_height, &sinking(), 2);
+    let cut = ControlInput::Descend(DescendCommand { cut_thrust: true });
+    check!(command.arm && command.input == cut);
+    let command = run(&mut failsafe, no_height, &falling(), 1);
+    check!(
+        command.arm && command.input == descend(),
+        "fell: in the air"
+    );
+    check!(failsafe.is_descending());
+}
+
+#[test]
+fn the_descend_disarms_once_a_cut_leaves_the_vehicle_still_and_holds_disarmed() {
+    let (mut failsafe, script) = descending();
+    // Trusted again: the descend carries on.
+    let command = run(&mut failsafe, TRUSTED, &hovering(), STILL_TICKS);
+    check!(command.arm && command.input.mode() == ControlMode::Descend);
+    let command = run(&mut failsafe, TRUSTED, &hovering(), 3);
+    check!(!command.arm, "still through the cut: down");
+    check!(!failsafe.is_descending());
+    check!(!run(&mut failsafe, TRUSTED, &hovering(), 5).arm);
+    check!(failsafe.holds_disarmed());
+    script.arm.set(false);
+    run(&mut failsafe, TRUSTED, &hovering(), 1);
+    script.arm.set(true);
+    let command = run(&mut failsafe, TRUSTED, &hovering(), 1);
+    check!(command.arm && command.input == hover());
+}
+
+#[test]
+fn the_pilot_ends_the_descend_only_in_a_mode_that_needs_no_height() {
+    let attitude = ControlInput::Attitude(AttitudeCommand::default());
+    let rate = ControlInput::Rate(Default::default());
+    let primary = Some(FailsafeState::Primary);
+    // (what, who flies, what they fly, ends the descend)
+    let rows = [
+        ("attitude", primary, attitude, true),
+        ("rates, no failsafe", None, rate, true),
+        ("an altitude hold", primary, hover(), false),
+        ("a waypoint at no position", primary, hold_altitude(), false),
+        ("a land at no position", primary, land_level(), false),
+        (
+            "the fallback's attitude",
+            Some(FailsafeState::Fallback),
+            attitude,
+            false,
+        ),
+    ];
+    let no_height = losing(|h| h.vertical = false);
+    for (what, flying, input, ends) in rows {
+        let (mut failsafe, script) = descending();
+        script.flying.set(flying);
+        script.input.set(input);
+        let command = run(&mut failsafe, no_height, &falling(), 1);
+        check!(command.arm, "{what}");
+        check!(failsafe.is_descending() == !ends, "{what}");
+        let flies = if ends { input } else { descend() };
+        check!(
+            format!("{:?}", command.input) == format!("{flies:?}"),
+            "{what}"
+        );
+    }
 }
 
 #[test]

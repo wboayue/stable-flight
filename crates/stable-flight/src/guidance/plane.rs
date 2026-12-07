@@ -9,7 +9,7 @@
 //! | [`ControlInput::AbsoluteAttitude`] | [`Setpoint::Plane`]: roll, pitch, and thrust as given (heading unused) |
 //! | [`ControlInput::AbsoluteRate`] | [`Setpoint::PlaneRate`]: rates and thrust as given |
 //! | [`ControlInput::Waypoint`] | [`Setpoint::Plane`]: with a leg velocity, L1 along the line through the waypoint in its direction; without one (a route's final hold, an offboard point), a clockwise loiter of [`loiter_radius_m`](PlaneGuidanceConfig::loiter_radius_m) around it; bank `atan(a/g)` capped at [`max_bank_rad`](PlaneGuidanceConfig::max_bank_rad). Pitch and thrust hold the waypoint's altitude and its `cruise_speed_mps` as airspeed by total energy control ([`TecsConfig`]: thrust for the total energy, pitch for its balance); without an airspeed or a speed target, pitch holds the altitude (a PI loop) and thrust is [`cruise_thrust`](PlaneGuidanceConfig::cruise_thrust) plus a climb's share |
-//! | [`ControlInput::Land`] | Neutral (level, zero thrust): a plane doesn't land here; a VTOL lands as a copter |
+//! | [`ControlInput::Land`], [`ControlInput::Descend`] | Neutral (level, zero thrust): a plane doesn't land here; a VTOL lands as a copter |
 //!
 //! Sticks and angles saturate (NaN as centered or level), throttle to `[0, 1]` (NaN as
 //! none). It flies only [`FlightRegime::Plane`], and reports a `Copter` request as
@@ -249,7 +249,9 @@ impl PlaneGuidance {
             ControlInput::Waypoint(waypoint) => {
                 Setpoint::Plane(self.navigate(dt, waypoint, state, pitch_cap_rad))
             }
-            ControlInput::Land(_) => Setpoint::Plane(PlaneSetpoint::default()),
+            ControlInput::Land(_) | ControlInput::Descend(_) => {
+                Setpoint::Plane(PlaneSetpoint::default())
+            }
         }
     }
 

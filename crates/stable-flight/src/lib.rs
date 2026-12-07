@@ -507,6 +507,13 @@ pub enum ControlInput {
     /// sinks at up to guidance's limits. For a ground station's sprung throttle (QGC's virtual
     /// joystick), whose released stick would otherwise ask for half thrust.
     AltitudeHold(AltitudeHoldCommand),
+
+    /// Come down level without a height: sink at a steady rate on the climb rate alone, with
+    /// the thrust held near hover, until the ground stops the vehicle. For a vehicle that has
+    /// lost its height estimate, where a land would fly the height it lost. Guidance only
+    /// descends; deciding it has touched down and disarming is the commander's job
+    /// ([`DescendTouchdown`](crate::commanders::DescendTouchdown)).
+    Descend(DescendCommand),
 }
 
 /// Zero-throttle, centered-stick [`ControlInput::Attitude`].
@@ -587,6 +594,7 @@ impl ControlInput {
     ///     ControlInput::AltitudeHold(Default::default()).mode(),
     ///     ControlMode::AltitudeHold,
     /// );
+    /// assert_eq!(ControlInput::Descend(Default::default()).mode(), ControlMode::Descend);
     /// ```
     pub fn mode(&self) -> ControlMode {
         match self {
@@ -597,6 +605,7 @@ impl ControlInput {
             ControlInput::Land(_) => ControlMode::Land,
             ControlInput::AbsoluteRate(_) => ControlMode::AbsoluteRate,
             ControlInput::AltitudeHold(_) => ControlMode::AltitudeHold,
+            ControlInput::Descend(_) => ControlMode::Descend,
         }
     }
 }
@@ -627,6 +636,8 @@ pub enum ControlMode {
     AbsoluteRate,
     /// [`ControlInput::AltitudeHold`].
     AltitudeHold,
+    /// Descent to touchdown without a height estimate ([`ControlInput::Descend`]).
+    Descend,
 }
 
 /// Represents direct manual control of an aircraft's attitude (orientation).
@@ -936,6 +947,26 @@ pub struct AbsoluteRateCommand {
     pub yaw_radps: f32,
     /// Collective thrust, `0.0` to `1.0`.
     pub thrust: f32,
+}
+
+/// How to descend, for [`ControlInput::Descend`].
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight::{ControlInput, DescendCommand};
+///
+/// let input = ControlInput::Descend(DescendCommand::default());
+/// // Cut to the descend's thrust floor: the commander's check for the ground.
+/// let probe = ControlInput::Descend(DescendCommand { cut_thrust: true });
+/// ```
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct DescendCommand {
+    /// Fly the descend's lowest thrust instead of its sink rate. A vehicle in the air
+    /// accelerates down at once; one the ground holds up doesn't, which is how a commander
+    /// tells the ground apart from a steady sink without a height.
+    pub cut_thrust: bool,
 }
 
 /// Where to land, for [`ControlInput::Land`]: guidance holds `position_m` while it descends.

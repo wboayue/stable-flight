@@ -68,7 +68,7 @@ pub use state::{
 /// | [`ControlMode::Attitude`] | `MANUAL_INPUT \| STABILIZE` |
 /// | [`ControlMode::Waypoint`] | `STABILIZE \| GUIDED \| AUTO` |
 /// | [`ControlMode::AbsoluteAttitude`] | `STABILIZE \| GUIDED` (offboard, not manual) |
-/// | [`ControlMode::Land`] | `STABILIZE \| GUIDED \| AUTO`, as waypoints |
+/// | [`ControlMode::Land`], [`ControlMode::Descend`] | `STABILIZE \| GUIDED \| AUTO`, as waypoints |
 /// | [`ControlMode::AbsoluteRate`] | `GUIDED` (offboard rates: neither manual nor stabilized) |
 ///
 /// A mode added to the core later reports no flags until it is mapped here.
@@ -91,7 +91,7 @@ pub fn heartbeat(vehicle_type: MavType, armed: bool, mode: ControlMode) -> HEART
             MavModeFlag::MAV_MODE_FLAG_MANUAL_INPUT_ENABLED
                 | MavModeFlag::MAV_MODE_FLAG_STABILIZE_ENABLED
         }
-        ControlMode::Waypoint | ControlMode::Land => {
+        ControlMode::Waypoint | ControlMode::Land | ControlMode::Descend => {
             MavModeFlag::MAV_MODE_FLAG_STABILIZE_ENABLED
                 | MavModeFlag::MAV_MODE_FLAG_GUIDED_ENABLED
                 | MavModeFlag::MAV_MODE_FLAG_AUTO_ENABLED

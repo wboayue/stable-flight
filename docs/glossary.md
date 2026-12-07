@@ -62,6 +62,10 @@ Code comments and docs link here instead of redefining a term.
 - **Offboard:** setpoints sent by a companion computer or ground station rather than sticks.
 - **Failsafe:** what the vehicle flies on its own when the link goes quiet: a fallback
   commander takes over ([architecture](architecture/link.md#link-failsafe)).
+- **Descend:** coming down without a height estimate: level, sinking at a steady rate on the
+  climb rate alone, until the ground stops the vehicle. Its touchdown is read by a **thrust
+  cut**: a vehicle still for a second gets a brief drop in thrust, which only one in the air
+  falls from ([architecture](architecture/flight-loop.md#estimator-failsafe)).
 
 **Frames and signs**
 

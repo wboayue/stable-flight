@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Carries `ControlInput::Descend` (`DescendCommand`) and `ControlMode::Descend` (#736), in
+  `PROTOCOL_VERSION` 14.
 - Carries `ControlInput::AltitudeHold` and `ControlMode::AltitudeHold` (#441), in the same
   `PROTOCOL_VERSION` 11.
 - Autotune over the link (#307): `Uplink::Autotune(AutotuneRequest::{Start, Stop})` and
@@ -20,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `PROTOCOL_VERSION` 14 (#736): `ControlInput::Descend` and
+  `ControlMode::Descend`.
 - **Breaking:** `Record` carries `elapsed` and `armed` (#81, #190); `PROTOCOL_VERSION` 13.
 - **Breaking (behavior):** `LinkPublisher` paces its streams on `TelemetryRecord::elapsed`, so
   they keep their rates when the loop overruns (#81), and `Downlink::Heartbeat`'s `armed` reports

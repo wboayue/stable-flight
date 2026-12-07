@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `FlightLoop::step_timed(dt, elapsed)` (#81): one tick, as `step`, recording the caller's
   measured time since the previous tick as `TelemetryRecord::elapsed`.
+- `ControlInput::Descend` (`DescendCommand`, `ControlMode::Descend`, #736): come down level
+  without a height. Copter guidance sinks at `DescendConfig::speed_mps` (1 m/s) on the climb rate
+  alone, the thrust held within `max_accel_mps2` (2 m/s²) of the hover the altitude loop trimmed
+  (params `GUID_DSC_SPD`, `GUID_DSC_ACC_MAX`); plane guidance flies it neutral and a VTOL hovers
+  for it, as for a land. `commanders::DescendTouchdown` reads its touchdown without a height:
+  held still for 1 s, it cuts the thrust for 0.2 s, and a vehicle that doesn't fall is down.
 - A land with no horizontal position (#421): a `LandCommand` whose `position_m` is NaN, or any
   land flown on an estimate with no horizontal position, flies level where it is, holds its
   heading, descends at `land_speed_mps`, and disarms on touchdown, as PX4's Descend does.
@@ -28,8 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parts of the estimate `EstimatorFailsafeConfig::arm_requires` names are trusted (tilt, heading,
   and height by default), holding disarmed until the request drops (`holds_disarmed`), and
   lands a waypoint or land to a position that has gone 1 s without a trusted one (`lost_for_s`,
-  ArduPilot's `ekf_check`) until touchdown or the pilot's input needs no position. The
-  application hands it `Estimator::health` each tick; a lost height reports only (#736).
+  ArduPilot's `ekf_check`) until touchdown or the pilot's input needs no position. An altitude
+  hold, waypoint, or land that has gone as long without a trusted height descends
+  (`ControlInput::Descend`, #736) until touchdown (`DescendTouchdown`) or the pilot's input needs
+  no height either. The application hands it `Estimator::health` each tick.
 - `Sensed::health` (#728): everything on the truth, the estimator's health on the estimate, for
   an `EstimatorFailsafe`. `AutotuneHold::inner_mut` reaches a commander it wraps, and
   `FailsafeCommander::primary_mut` its primary, to sync a link's arm request.
