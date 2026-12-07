@@ -57,9 +57,7 @@ const STANDARD_RESUME_SHARE: f64 = 0.96;
 ///     let stats = RunStats {
 ///         ticks: tick,
 ///         elapsed: Duration::from_millis(8 * tick),
-///         overruns: 0,
-///         skipped_ticks: 0,
-///         host_slow: false,
+///         ..Default::default()
 ///     };
 ///     rate.observe(&stats);
 /// }

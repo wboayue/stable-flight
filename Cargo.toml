@@ -20,7 +20,7 @@ libm = "0.2"
 # The board estimator (core's `fusion-nav` feature). `magnetic-model` stays off: its declination
 # table is read only where a GNSS fix places the origin, and core takes declination from config.
 fusion-nav = { version = "0.1", default-features = false }
-# no_std serde (derive only); core's `serde` feature and the link crate.
+# no_std serde (derive only); core's `serde` feature, the link crate, and sitl's sidecars.
 serde = { version = "1", default-features = false, features = ["derive"] }
 log = "0.4.25"
 thiserror = { version = "2.0", default-features = false }
@@ -29,7 +29,7 @@ clap = { version = "4", features = ["derive"] }
 # `mission_type`, which QGC sets.
 mavlink = { version = "0.17.1", features = ["emit-extensions"] }
 crc = "3.4"
-# JSON on the host: the bridge's QGC param metadata, `watch_run`'s `--json` report.
+# JSON on the host: the bridge's QGC param metadata, sitl's sidecars, `watch_run`'s `--json` report.
 serde_json = "1"
 approx = "0.5.1"
 assert2 = "0.4.0"

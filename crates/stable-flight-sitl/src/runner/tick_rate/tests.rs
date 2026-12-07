@@ -19,9 +19,7 @@ fn run(rate: &mut TickRate, start_us: u64, gaps_us: &[u64], ticks: usize) -> (Ve
         let stats = RunStats {
             ticks: tick as u64,
             elapsed: Duration::from_micros(elapsed_us),
-            overruns: 0,
-            skipped_ticks: 0,
-            host_slow: false,
+            ..RunStats::default()
         };
         verdicts.push(rate.observe(&stats));
     }

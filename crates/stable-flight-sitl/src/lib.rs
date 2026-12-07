@@ -48,6 +48,7 @@ pub mod estimation;
 pub mod recorder;
 pub mod runner;
 pub mod shutdown;
+pub mod sidecar;
 
 #[doc(inline)]
 pub use runner::RealTimeRunner;

@@ -1543,6 +1543,8 @@ dependencies = [
  "clap",
  "gilrs",
  "log",
+ "serde",
+ "serde_json",
  "signal-hook",
  "stable-flight",
  "thiserror",
