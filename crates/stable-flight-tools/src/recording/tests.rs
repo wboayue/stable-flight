@@ -122,3 +122,27 @@ fn reads_the_loop_fields_of_each_column_set() {
         }
     }
 }
+
+/// A recording an example wrote, with its run metadata beside it: the CSV parses as ever, and
+/// the metadata reads back as written.
+#[test]
+fn reads_the_run_meta_beside_a_recording() {
+    use stable_flight::{FlightMode, Vec3};
+    use stable_flight_sitl::recorder::CopterColumns;
+
+    let ticks = [recorded::tick(FlightMode::Copter, Vec3::zeros())];
+    let path = recorded::write_run("recording-meta", &recorded::csv(CopterColumns, &ticks));
+
+    let meta = run_meta(&path);
+    let csv = std::fs::read_to_string(&path).expect("CSV readable");
+    std::fs::remove_dir_all(path.parent().expect("a dir")).expect("dir removed");
+
+    check!(meta.ok().flatten() == Some(recorded::meta()));
+    check!(Recording::parse(&csv).map(|r| r.rows().len()).ok() == Some(1));
+}
+
+#[test]
+fn reads_no_run_meta_without_a_sidecar() {
+    let meta = run_meta(Path::new("/no-such-dir-recording/run.csv"));
+    check!(matches!(meta, Ok(None)));
+}

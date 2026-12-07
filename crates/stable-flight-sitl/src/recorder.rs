@@ -6,6 +6,9 @@
 //! [`CopterColumns`], [`TailsitterColumns`], and [`QuadPlaneColumns`]. Fan it out with the
 //! link as the flight loop's telemetry, `(link, recorder)`.
 //!
+//! [`RunMeta`] says what produced a recording (build, example, arguments, airframe, changed
+//! params), written beside it as `<stem>.meta.json`; [`ParamSnapshot`] finds the changed params.
+//!
 //! # Examples
 //!
 //! ```no_run
@@ -21,6 +24,10 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::time::Instant;
+
+mod meta;
+
+pub use meta::{ParamChange, ParamSnapshot, RunMeta};
 
 use stable_flight::nalgebra::UnitQuaternion;
 use stable_flight::{

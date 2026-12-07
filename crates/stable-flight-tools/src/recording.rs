@@ -3,6 +3,7 @@
 //!
 //! Columns are found by their header names, so any column set reads. Text cells (`sp_kind`)
 //! read as NaN, and a row of the wrong width (the last one of a stopped run) is dropped.
+//! [`run_meta`] reads what produced a recording, from the metadata sidecar beside it.
 //!
 //! # Examples
 //!
@@ -14,6 +15,10 @@
 //! assert_eq!(recording.rows()[1][altitude], 1.6);
 //! ```
 
+use std::io;
+use std::path::Path;
+
+use stable_flight_sitl::recorder::RunMeta;
 use thiserror::Error;
 
 #[cfg(test)]
@@ -25,6 +30,27 @@ pub const TIME: &str = "wall_s";
 /// `mode` in plane flight (every recorder column set: 0 copter, 1 plane, 2 to plane, 3 to
 /// copter, 9 other).
 pub const PLANE_MODE: f32 = 1.0;
+
+/// What produced the recording at `csv` (build, example, arguments, airframe, changed params),
+/// from the `<stem>.meta.json` sidecar the examples write beside it; `None` without one.
+///
+/// # Errors
+///
+/// When the sidecar exists but can't be read or isn't run metadata.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+///
+/// use stable_flight_tools::recording::run_meta;
+///
+/// let meta = run_meta(Path::new("no-such-run.csv")).expect("no sidecar isn't an error");
+/// assert!(meta.is_none());
+/// ```
+pub fn run_meta(csv: &Path) -> io::Result<Option<RunMeta>> {
+    RunMeta::read_beside(csv)
+}
 
 /// Why a CSV isn't a recording.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
