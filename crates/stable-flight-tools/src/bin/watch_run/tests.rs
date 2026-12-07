@@ -491,3 +491,30 @@ fn watches_a_copter_recording() {
     let stop = lines.find_map(|line| watchdog.observe(&header.row(line).expect("a whole row")));
     check!(let Some(Stop::Disarmed { .. }) = stop);
 }
+
+/// A wait that would panic converting to a `Duration` (NaN, infinite, huge, negative) is
+/// rejected when the arguments parse, before the run is under way.
+#[test]
+fn rejects_waits_that_are_not_a_duration() {
+    // (flag, value, accepted)
+    let rows = [
+        ("--disarm-grace-s", "2", true),
+        ("--disarm-grace-s", "0", true),
+        ("--disarm-grace-s", "3600", true),
+        ("--disarm-grace-s", "inf", false),
+        ("--disarm-grace-s", "1e20", false),
+        ("--disarm-grace-s", "NaN", false),
+        ("--disarm-grace-s", "-1", false),
+    ];
+    for (flag, value, accepted) in rows {
+        let parsed = Args::try_parse_from([
+            "watch_run",
+            "--pid",
+            "1",
+            "--csv",
+            "run.csv",
+            &format!("{flag}={value}"),
+        ]);
+        check!(parsed.is_ok() == accepted, "{flag} {value}");
+    }
+}
