@@ -116,6 +116,9 @@ impl EstimatorFailsafeConfig {
 ///   ([`TouchdownDetector`] for a land, [`DescendTouchdown`] for a descend, whose thrust cuts
 ///   pass through as [`DescendCommand::cut_thrust`]) the vehicle disarms, and stays disarmed
 ///   until the inner commander's arm request drops and comes back.
+/// - **A descend the inner commander asks for** ([`ControlInput::Descend`], on any health) is
+///   flown as the reaction's: it gets the thrust cuts and disarms on touchdown, since nothing
+///   else reads touchdown without a height.
 ///
 /// An inner commander that latches its arm request (a link's) only drops it on the next disarm
 /// request: while [`holds_disarmed`](Self::holds_disarmed), the application syncs it to
@@ -124,7 +127,7 @@ impl EstimatorFailsafeConfig {
 /// The inner commander runs every tick, flying or not, and its
 /// [`failsafe`](Commander::failsafe) state passes through: that reports the link, and
 /// [`is_landing`](Self::is_landing) and [`is_descending`](Self::is_descending) this
-/// failsafe's own.
+/// failsafe's land or descend.
 ///
 /// # Examples
 ///
@@ -199,7 +202,11 @@ impl Reaction {
     fn holds_against(self, input: &ControlInput) -> bool {
         match self {
             Reaction::Land => needs_position(input),
-            Reaction::Descend => needs_position(input) || needs_height(input),
+            Reaction::Descend => {
+                needs_position(input)
+                    || needs_height(input)
+                    || matches!(input, ControlInput::Descend(_))
+            }
         }
     }
 }
@@ -254,7 +261,8 @@ impl<C: Commander> EstimatorFailsafe<C> {
         self.reaction == Some(Reaction::Land)
     }
 
-    /// Whether the vehicle is descending on a lost height.
+    /// Whether the vehicle is descending: on a lost height, or because the inner commander asked
+    /// for a descend.
     pub fn is_descending(&self) -> bool {
         self.reaction == Some(Reaction::Descend)
     }
@@ -304,6 +312,11 @@ impl<C: Commander> EstimatorFailsafe<C> {
         {
             // The pilot took over in a flight the estimate can fly.
             self.reaction = None;
+        }
+        if self.reaction.is_none() && matches!(command.input, ControlInput::Descend(_)) {
+            // A descend the inner commander asks for is flown as the reaction is: its thrust
+            // cuts and touchdown are this commander's, or nothing would disarm it.
+            self.reaction = Some(Reaction::Descend);
         }
         if self.reaction != Some(Reaction::Descend) && self.last.arm {
             let flown = self.reaction.map_or(command.input, Reaction::input);

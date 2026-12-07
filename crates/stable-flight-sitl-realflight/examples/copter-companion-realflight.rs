@@ -284,7 +284,7 @@ fn main() {
             estimate_lost = reaction;
             match reaction {
                 (true, _) => warn!("position lost on a waypoint: landing"),
-                (_, true) => warn!("height lost: descending on the climb rate"),
+                (_, true) => warn!("descending without a height, on the climb rate"),
                 _ => {}
             }
         }
