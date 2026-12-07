@@ -69,10 +69,13 @@ todo-check:
     done < <(grep -rnoE --include='*.rs' --exclude-dir=target 'TODO\(#[0-9]+\)' crates firmware || true)
     exit $stale
 
-# Generate and save coverage report using tarpaulin
-cover:
-    cargo tarpaulin -o html
-    echo "coverage report saved to tarpaulin-report.html"
+# Nightly pinned for llvm-cov's branch coverage, which needs `-Z coverage-options=branch`
+coverage_toolchain := "nightly-2026-10-06"
+
+# Line and branch coverage of the workspace's tests (cargo-llvm-cov); examples and firmware excluded: tests never run them. Default: HTML at target/llvm-cov/html/index.html; CI passes `--lcov --output-path coverage/lcov.info`
+cover *ARGS="--html":
+    rustup toolchain install {{coverage_toolchain}} --profile minimal --component llvm-tools-preview
+    cargo +{{coverage_toolchain}} llvm-cov --workspace --all-features --branch --locked --ignore-filename-regex '(^|/)(firmware|examples)/' {{ARGS}}
 
 # Joystick-flown quadcopter in RealFlight, params and telemetry over the native link for `just bridge`, e.g. `just fly-manual --host 192.168.1.20:8080` or `just fly-manual --record flight.csv`
 fly-manual *ARGS:

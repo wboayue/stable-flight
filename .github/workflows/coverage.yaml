@@ -21,11 +21,10 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
-    - uses: dtolnay/rust-toolchain@stable
     - uses: Swatinem/rust-cache@v2
     - uses: taiki-e/install-action@v2
       with:
-        tool: cargo-tarpaulin
+        tool: cargo-llvm-cov,just
 
     - name: prerequisites
       # Skip `apt update` unless the runner image's package index is stale.
@@ -34,9 +33,8 @@ jobs:
           || { sudo apt-get update && sudo apt-get install -y --no-install-recommends libudev-dev; }
 
     - name: coverage
-      # Same tool as `just cover`, with the test job's features, as lcov for Coveralls.
-      run: |
-        cargo tarpaulin --locked --out Lcov --output-dir coverage
+      # `just cover` (pinned nightly, line and branch coverage) as lcov for Coveralls.
+      run: just cover --lcov --output-path coverage/lcov.info
 
     - name: upload to Coveralls
       uses: coverallsapp/github-action@v2

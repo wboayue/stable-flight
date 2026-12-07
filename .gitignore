@@ -21,8 +21,6 @@ target/
 /target
 **/.DS_Store
 
-tarpaulin-report.html
-
 /tasks
 
 # Firmware images from `just fw-bin`
@@ -37,3 +35,6 @@ firmware/*/*.bin
 # RealFlight models (RFX) downloaded for setup; linked from their source, not redistributed
 /models-cache
 
+# cargo mutants output
+mutants.out/
+mutants.out.old/
