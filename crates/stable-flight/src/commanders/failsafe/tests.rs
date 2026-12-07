@@ -5,7 +5,9 @@ use assert2::{assert, check};
 
 use super::*;
 use crate::commanders::{DEFAULT_STOPPED_MPS, DEFAULT_TOUCHDOWN_HOLD_S};
-use crate::{AbsoluteAttitudeCommand, AttitudeCommand, LandCommand, RateCommand, Vec3};
+use crate::{
+    AbsoluteAttitudeCommand, AltitudeHoldCommand, AttitudeCommand, LandCommand, RateCommand, Vec3,
+};
 
 const DT: f32 = 0.1;
 
@@ -746,7 +748,7 @@ fn attitude([throttle, roll, pitch, yaw]: [f32; 4]) -> ControlInput {
 
 /// Altitude-hold sticks: climb, roll, pitch, yaw.
 fn hold([climb, roll, pitch, yaw]: [f32; 4]) -> ControlInput {
-    ControlInput::AltitudeHold(crate::AltitudeHoldCommand {
+    ControlInput::AltitudeHold(AltitudeHoldCommand {
         climb,
         roll,
         pitch,
