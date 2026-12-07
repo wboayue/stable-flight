@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `TelemetryRecord::tick` and `TelemetryRecord::time` (#407): each tick's number from the
+  loop's first (wrapping at `u32::MAX`) and its start from the first tick's (the sum of the
+  measured `elapsed`), so a log's records carry their own timestamp and a sink's gaps show.
 - `FlightLoop::step_timed(dt, elapsed)` (#81): one tick, as `step`, recording the caller's
   measured time since the previous tick as `TelemetryRecord::elapsed`.
 - `ControlInput::Descend` (`DescendCommand`, `ControlMode::Descend`, #736): come down level
@@ -90,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `TelemetryRecord` and `testing::RecordedTick` gain `tick` and `time` (#407);
+  struct literals must set them.
 - **Breaking:** `TelemetryRecord` carries `elapsed`, the measured time since the previous tick
   started, and `armed`, the loop's arm gate this tick (#81, #190); struct literals need both.
   `FlightLoop::step` records `elapsed = dt`.

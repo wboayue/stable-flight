@@ -89,6 +89,9 @@ For a VTOL, name it: `just fly-tailsitter-companion` with `just bridge --vehicle
                                                   [default: copter]
 --throttle <MODE>    the joystick throttle: climb (a climb rate, centered
                      holds the height) or thrust  [default: climb]
+--log <PATH>         save everything the flight controller sends as a
+                     flight log (stable_flight_link::flight_log), for
+                     log_to_csv
 ```
 
 Logging goes through `env_logger` at `info` by default (`RUST_LOG=debug` shows dropped frames).

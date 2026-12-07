@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `--log <path>` (#409): saves every message the flight controller sends as a flight log
+  (`stable_flight_link::flight_log`), flushed after each pass that received any.
 - A flight controller descending on a lost height (`ControlMode::Descend`, #736) shows as
   landing, and a ground station's land is accepted without replacing the descend.
 - Autotune from a ground station (#307): `MAV_CMD_DO_AUTOTUNE_ENABLE` with a non-zero param1

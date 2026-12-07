@@ -28,14 +28,14 @@ README owns its usage.
 | Crate | Role | Key dependencies |
 |---|---|---|
 | `stable-flight` (core) | `no_std` flight control: pipeline traits and types (`lib.rs`), `FlightLoop`, `commanders`, `composition`, `controllers`, `estimation` (`Sensors`, `Estimator`, `complementary`, `synthetic`, `wind`), `guidance`, `stabilizers`, `mixers`, `params` (+ `params::metadata`, feature `param-metadata`), `timing`, `tuning` (autotune), `view`, `testing` (feature) | `nalgebra` (`libm`), `libm`, `thiserror`, `log`; `serde` (feature) |
-| `stable-flight-link` | `no_std` FC ⇄ companion protocol: messages, COBS frames, router, publisher, `ParamServer`, `autotune` (requests, reports), `FcLink` (wires them), `UdpLink` (`std`), `loopback` (`testing`) | core (`serde`), `postcard`, `heapless`, `cobs`, `crc` |
+| `stable-flight-link` | `no_std` FC ⇄ companion protocol: messages, COBS frames, router, publisher, `ParamServer`, `autotune` (requests, reports), `FcLink` (wires them), `flight_log` (the downlink saved as frames), `UdpLink` (`std`), `loopback` (`testing`) | core (`serde`), `postcard`, `heapless`, `cobs`, `crc` |
 | `stable-flight-mavlink` | Pure builders from core values to MAVLink payloads, plus origin, home, land, and ground trackers; `testing::MockConnection` | core, `mavlink` (`emit-extensions`: struct literals need v2 extension fields) |
 | `stable-flight-bridge` | Companion binary: native link ⇄ MAVLink v2 for ground stations (FC as sysid 1/compid 1); pure `Bridge` services, `Pump` for I/O, `http` for QGC param metadata | link (`std`), core (`param-metadata`), `stable-flight-mavlink`, `mavlink`, `crc`, `serde_json`, `clap` |
 | `stable-flight-sitl` | Simulator-independent SITL: commanders (joystick, Spektrum, script), `RealTimeRunner`, `TickRate`, `RunSummary`, `ShutdownSignal`, `recorder`, `sidecar` (files beside a recording), `estimation` (an estimate recorded beside the truth) | core, `gilrs`, `signal-hook`, `serde`, `serde_json` |
 | `stable-flight-sitl-realflight` | RealFlight backend: `RealFlightVehicle`, `ActuatorMapping`, `airframes`, `capture`, and the RealFlight examples | core, `realflight-bridge`; sitl and link as dev-dependencies |
 | `stable-flight-sitl-xplane` | X-Plane backend: `XPlaneVehicle`, `LocalOrigin`, `ActuatorMapping`, `airframes`, `sweep`, `capture`, and the X-Plane examples | core, `xplane-bridge`; sitl as a dev-dependency |
 | `stable-flight-sim` | Unpublished `no_std` deterministic simulator: copter, plane, tailsitter, and quadplane models (lockstep `StateSource` + `Actuator`), wind, perturbations, `airframes`; closed-loop tests in `tests/` (wiring in `tests/common`) | core, `libm`, `thiserror` |
-| `stable-flight-tools` | Unpublished dev binaries: `plot_flight`, `generate_figure_eight`, `link_pilot`, `check_frames`, `watch_run`, `lap_stats`, `estimator_stats`; `recording` (recorder CSV reader), `report` (`--format` output), `stats` | core, sitl, link, sitl-realflight, sitl-xplane, `plotters`, `clap` |
+| `stable-flight-tools` | Unpublished dev binaries: `plot_flight`, `generate_figure_eight`, `link_pilot`, `check_frames`, `watch_run`, `lap_stats`, `estimator_stats`, `log_to_csv`; `recording` (recorder CSV reader), `report` (`--format` output), `flight_log` (a flight log replayed), `stats` | core, sitl, link, sitl-realflight, sitl-xplane, `plotters`, `clap` |
 
 - Other crates use core's `nalgebra` re-export (`stable_flight::nalgebra`) and `Vec2`/`Vec3`
   aliases. sitl re-exports only the core crate (`stable_flight_sitl::stable_flight`); import core
@@ -64,7 +64,7 @@ cargo fmt --all
 just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), sim; then fw-build
 just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash
 just cover                                    # tarpaulin → tarpaulin-report.html (.tarpaulin.toml)
-just bridge                                   # native link ⇄ MAVLink for QGC (--link-bind/--link-peer/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle)
+just bridge                                   # native link ⇄ MAVLink for QGC (--link-bind/--link-peer/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle/--log)
 just fly-manual | fly-auto | fly-autotune      # RealFlight QuadCopterX: joystick, waypoint script, autotune (--airframe titan-cobra)
 just fly-companion | link-pilot                # copter flown from the link; link_pilot plays the companion (or just bridge + QGC)
 just fly-tailsitter | fly-tailsitter-auto | fly-tailsitter-companion  # RealFlight eXplora: joystick, script, link
@@ -83,6 +83,7 @@ cargo run --bin check_frames -- capture.csv   # capture vs the frame contract (-
 cargo run --release --bin watch_run -- --pid <pid> --csv run.csv --floor-m 100 --radius-m 9000 --timeout-s 1800 --json  # SIGTERM a run on a plane floor, radius, timeout, or disarm; exit status and JSON say which
 cargo run --release --bin lap_stats -- run.csv...  # plane lap metrics (peak sink, handoff dip, tracking RMS, bank, touchdown) as a markdown table (--format csv|json: as data)
 cargo run --release --bin estimator_stats -- run.csv...  # estimator error (tilt, heading, height, climb), health, and worst airborne second as a markdown table (--format csv|json: as data)
+cargo run --release --bin log_to_csv -- flight.log flight.csv  # a flight log (link_pilot or bridge --log) to a recorder CSV, with a summary (--json: as data)
 cargo run --example extreme_3d_commander      # joystick smoke test (spektrum_commander: Spektrum mapping)
 cargo run --example joystick_events           # every gilrs event as CSV, gamepad codes (--raw: without gilrs's filters)
 ```
@@ -109,8 +110,10 @@ Traits and their contracts are in core `src/lib.rs` rustdoc: read it before impl
   `PlaneRate`; the variant picks the controller); `Stabilizer` → `ControlOutput` (thrust,
   moments); `Mixer` → `ActuatorCommand` (`motors: [f32; 8]` in [0, 1], `servos: [f32; 8]` in
   [-1, 1]; the mixer sets each slot's meaning, the backend mapping its channel).
-- `TelemetryPublisher` gets a `TelemetryRecord` after `actuate`: the tick's `dt`, command,
-  setpoint, state, control, actuators, merged `Saturation`, failsafe state, and flight mode.
+- `TelemetryPublisher` gets a `TelemetryRecord` after `actuate`: the tick's number and time
+  since the first tick, `dt` and measured `elapsed`, the loop's armed state, command, setpoint,
+  state, control, actuators, merged `Saturation`, failsafe state, flight mode, wind, and ground
+  reading.
 - Tick order, `prime` (call once before the first `step`), and the arm gate:
   `docs/architecture/flight-loop.md#flight-stabilization-loop`. Timing: `docs/architecture/flight-loop.md#real-time-loop-management`.
 - Components own one config each and implement `Configurable` (validated `set_config`), reached

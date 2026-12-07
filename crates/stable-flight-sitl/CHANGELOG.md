@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the params set away from their defaults), written beside it as `<stem>.meta.json` and
   read back with `RunMeta::read_beside`. `recorder::ParamSnapshot` finds the changed params
   (`recorder::ParamChange`).
+- `CsvRecorder::on_loop_time` (#407): `wall_s` from each record's `TelemetryRecord::time`
+  rather than the host clock, for records replayed after the flight (`log_to_csv`).
 - `autotune::HostTiming` (#705): passes the runner's timing to an autotune supervisor each
   tick, a gap past `HostTiming::FREEZE_GAP` (50 ms) as a freeze (`note_stall`) and
   `RunStats::host_slow` as `set_host_slow`, logging when the host turns slow or recovers. The

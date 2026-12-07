@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `flight_log` (#407, #409): a flight log is a `LogHeader` frame (writer, start time), then each
+  `Downlink` as a companion received it, as link frames. `flight_log::frames` reads one back,
+  skipping empty frames and yielding each damaged frame's error before reading on;
+  `LogWriter` (`std`) writes one.
 - Carries `ControlInput::Descend` (`DescendCommand`) and `ControlMode::Descend` (#736), in
   `PROTOCOL_VERSION` 14. A link that goes quiet during a descend announces "Link quiet: landing".
 - Carries `ControlInput::AltitudeHold` and `ControlMode::AltitudeHold` (#441), in the same
@@ -22,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `Record` carries `tick`, `time`, `wind`, and `landed` (#407), so a logged
+  record is a whole `TelemetryRecord`; `PROTOCOL_VERSION` 15. The worst-case record frame is
+  343 of `MAX_FRAME_LEN`'s 384 bytes.
 - **Breaking:** `PROTOCOL_VERSION` 14 (#736): `ControlInput::Descend` and
   `ControlMode::Descend`.
 - **Breaking:** `Record` carries `elapsed` and `armed` (#81, #190); `PROTOCOL_VERSION` 13.

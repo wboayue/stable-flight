@@ -11,3 +11,8 @@ For flights through the companion link (QGC, `link_pilot`, offboard MAVLink).
   throttle and `SAT_*` displays: the bridge README's `VFR_HUD` and `NAMED_VALUE_INT` rows.
   QGC → bridge traffic: `nettop -p <bridge pid> -J bytes_in` (heartbeat only ≈ 21 B/s, joystick
   ≈ 600 B/s).
+- **Flight logs:** start the companion example with `--record-interval-ms 100` (records at
+  10 Hz) and `link_pilot` or the bridge with `--log <scratch>/run-N.log`, then
+  `./target/release/log_to_csv <scratch>/run-N.log <scratch>/run-N-log.csv --json`. The summary
+  gives the records, the interval in ticks, and the records lost; with `--record` on the example
+  too, the log's rows match the recording's at the same ticks (`wall_s` aside).
