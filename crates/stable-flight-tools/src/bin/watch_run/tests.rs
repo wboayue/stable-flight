@@ -312,7 +312,7 @@ fn reports_a_run_that_exits_first() {
     )
     .expect("written");
     let landed = watch(&args(ended.id(), &csv, ALL_LIMITS), poll).expect("a landing");
-    check!(landed.ending == Ending::Stopped(Stop::Disarmed { distance_m: 0.0 }));
+    check!(landed.ending == Ending::Recorded(Stop::Disarmed { distance_m: 0.0 }));
     std::fs::remove_dir_all(&dir).expect("cleaned up");
 }
 
@@ -336,7 +336,7 @@ fn ran(ending: Ending) -> Result<Outcome, WatchError> {
 /// limit, an exit on its own, or an error doesn't.
 #[test]
 fn reports_each_ending_with_its_own_status() {
-    let cases: [ReportCase; 6] = [
+    let cases: [ReportCase; 7] = [
         (
             "disarmed",
             ran(Ending::Stopped(Stop::Disarmed { distance_m: 0.164 })),
@@ -368,6 +368,15 @@ fn reports_each_ending_with_its_own_status() {
             r#"{"outcome":"timeout","timeout_s":1800.0,"after_s":412.3,"max_height_m":38.25}"#,
         ),
         (
+            "recorded radius",
+            ran(Ending::Recorded(Stop::Radius {
+                distance_m: 9012.0,
+                radius_m: 9000.0,
+            })),
+            4,
+            r#"{"outcome":"radius","distance_m":9012.0,"radius_m":9000.0,"after_s":412.3,"max_height_m":38.25}"#,
+        ),
+        (
             "exited",
             ran(Ending::Exited),
             6,
@@ -387,11 +396,16 @@ fn reports_each_ending_with_its_own_status() {
     }
 }
 
-/// The sentence stays as before: what tripped, or how long an exited run lasted.
+/// The sentence says what tripped (signaled, or recorded before the example exited), or how long
+/// an exited run lasted.
 #[test]
 fn reports_each_ending_as_a_sentence() {
     let landed = Report::new(&ran(Ending::Stopped(Stop::Disarmed { distance_m: 0.164 })));
     check!(landed.sentence == "watch_run: disarmed 0.16 m from the start: SIGTERM");
+    let recorded = Report::new(&ran(Ending::Recorded(Stop::Disarmed { distance_m: 0.164 })));
+    check!(
+        recorded.sentence == "watch_run: disarmed 0.16 m from the start (the example had exited)"
+    );
     let exited = Report::new(&ran(Ending::Exited));
     check!(exited.sentence == "watch_run: example exited after 412 s (max height 38.2 m)");
 }

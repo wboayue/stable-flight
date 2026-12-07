@@ -25,14 +25,14 @@
 //! | 5 | `timeout` | past `--timeout-s` | `timeout_s` |
 //! | 6 | `exited` | the example exited on its own: a scripted end or a crash, its log says which | |
 //!
-//! Rows the example recorded before exiting are read first, so a landing it recorded reports as
-//! `disarmed`. Every ending but `error` also has `after_s` (since `watch_run` started) and
+//! Rows the example recorded before exiting are read first, so a landing (or a limit) it recorded
+//! reports as one, unsignaled. Every ending but `error` also has `after_s` (since `watch_run` started) and
 //! `max_height_m` (above the first row). Status 2 is a usage error. A value that isn't a number
 //! is `null`.
 //!
 //! ```text
 //! RUST_LOG=info ./target/release/examples/<example> ... --record run.csv > run.log 2>&1 &
-//! cargo run --release --bin watch_run -- --pid $! --csv run.csv --floor-m 100 --radius-m 9000 --timeout-s 1800 --json > run.watch &
+//! cargo run --release --bin watch_run -- --pid $! --csv run.csv --floor-m 100 --radius-m 9000 --timeout-s 1800 --json > run.watch
 //! ```
 
 use std::fs::File;
@@ -158,6 +158,9 @@ struct Outcome {
 enum Ending {
     /// Stopped with SIGTERM.
     Stopped(Stop),
+    /// The example exited on its own after recording a row that trips `Stop`: reported as that
+    /// stop, with no grace and no signal to a process that's gone (its pid may be reused).
+    Recorded(Stop),
     /// The example exited on its own.
     Exited,
 }
@@ -230,6 +233,11 @@ impl Report {
                 format!("watch_run: {stop}: SIGTERM"),
                 stop.json_fields(),
             ),
+            Ending::Recorded(stop) => (
+                stop.status(),
+                format!("watch_run: {stop} (the example had exited)"),
+                stop.json_fields(),
+            ),
             Ending::Exited => (
                 EXITED_STATUS,
                 format!(
@@ -268,8 +276,12 @@ fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
         after_s: elapsed_s(),
         max_height_m,
     };
-    // The outcome is taken when the limit trips, before the disarm grace.
-    let stopped = |stop, max_height_m| {
+    // The outcome is taken when the limit trips, before the disarm grace. An example that has
+    // exited isn't signaled.
+    let stopped = |stop, max_height_m, exited: bool| {
+        if exited {
+            return Ok(outcome(Ending::Recorded(stop), max_height_m));
+        }
         let outcome = outcome(Ending::Stopped(stop), max_height_m);
         stop_run(args, stop).map(|()| outcome)
     };
@@ -278,7 +290,7 @@ fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
             return Err(WatchError::ExitedBeforeRecording);
         }
         if let Some(stop) = args.limits.timed_out(elapsed_s()) {
-            return stopped(stop, 0.0);
+            return stopped(stop, 0.0, false);
         }
         thread::sleep(poll);
     }
@@ -304,7 +316,7 @@ fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
                 continue;
             };
             if let Some(stop) = watchdog.observe(&row) {
-                return stopped(stop, watchdog.max_height_m);
+                return stopped(stop, watchdog.max_height_m, exited);
             }
         }
         let max_height_m = reader
@@ -314,7 +326,7 @@ fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
             return Ok(outcome(Ending::Exited, max_height_m));
         }
         if let Some(stop) = args.limits.timed_out(elapsed_s()) {
-            return stopped(stop, max_height_m);
+            return stopped(stop, max_height_m, false);
         }
         thread::sleep(poll);
     }
