@@ -36,6 +36,7 @@ fn stalled_tick_drops_the_backlog() {
 fn longest_tick_fires_once_without_overflowing() {
     let mut every = Every::new(Duration::from_millis(100));
     check!(every.ready(Duration::ZERO)); // the first call
-    check!(every.ready(Duration::MAX));
+    check!(!every.ready(Duration::from_millis(50)));
+    check!(every.ready(Duration::MAX)); // 50 ms + the longest tick
     check!(!every.ready(Duration::from_millis(99)));
 }
