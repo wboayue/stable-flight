@@ -20,11 +20,15 @@ const CONFIG: WingDesignConfig = WingDesignConfig {
     max_saturated_s: 0.042,
     time_constant_range_s: [0.2, 1.5],
     rise_per_time_constant: 2.2,
+    rate_step_radps: 8.0 * DEG,
+    rate_step_s: 1.0,
+    rate_step_max_overshoot: 0.05,
 };
 
 /// A roll axis like the test plant's wing.
 const ROLL: WingModel = WingModel {
     stiffness_per_s2: 0.0,
+    roll_in_per_s2: 0.0,
     damping_per_s: 8.0,
     control_radps2: 40.0,
     lag_s: 0.0,
@@ -36,6 +40,7 @@ const ROLL: WingModel = WingModel {
 /// The sweep's airplane pitch fit (#533).
 const PITCH: WingModel = WingModel {
     stiffness_per_s2: 15.3,
+    roll_in_per_s2: 0.0,
     damping_per_s: 7.05,
     control_radps2: 13.0,
     lag_s: 0.0,
@@ -82,6 +87,7 @@ fn designs_gains_whose_model_step_meets_the_targets() {
             "eXplora pitch: stiff",
             WingModel {
                 stiffness_per_s2: 566.0,
+                roll_in_per_s2: 0.0,
                 damping_per_s: 7.2,
                 control_radps2: 222.0,
                 path_turn_per_s: 41.0,
@@ -93,6 +99,7 @@ fn designs_gains_whose_model_step_meets_the_targets() {
             "Alia 250 pitch: slow, its surfaces lagged",
             WingModel {
                 stiffness_per_s2: 4.49,
+                roll_in_per_s2: 0.0,
                 damping_per_s: 0.32,
                 control_radps2: 0.61,
                 lag_s: 0.06,
@@ -156,6 +163,7 @@ fn a_stiff_axis_fitted_without_damping_designs_with_no_feedforward() {
     // The sim eXplora's pitch fitted from three times its gains (#618).
     let explora = WingModel {
         stiffness_per_s2: 95.7,
+        roll_in_per_s2: 0.0,
         damping_per_s: -0.72,
         control_radps2: 81.8,
         path_turn_per_s: 18.4,
@@ -249,6 +257,156 @@ fn a_model_it_cant_fly_fails() {
     }
 }
 
+/// A roll axis that rolls into its turns as the sim quadplane at 6 times its yaw rate's roll
+/// moment fits: 3.0/s² of roll-in on 7.8/s of damping and 10.7 rad/s² of control (#640).
+const ROLLING_IN: WingModel = WingModel {
+    roll_in_per_s2: 3.0,
+    damping_per_s: 7.8,
+    control_radps2: 10.7,
+    lag_s: 0.02,
+    ..ROLL
+};
+
+/// Where `CONFIG`'s rate step may end on a trimmed feedforward: its allowance.
+const ALLOWED_END: f32 = 1.0 + CONFIG.rate_step_max_overshoot;
+
+#[test]
+fn the_feedforward_holds_the_rate_step_on_a_wing_that_rolls_in() {
+    // (row, model, P, I, feedforward kept at the model's)
+    let rows = [
+        ("no roll-in", ROLL, 0.02, 0.08, true),
+        (
+            "rolls out",
+            WingModel {
+                roll_in_per_s2: -3.0,
+                ..ROLLING_IN
+            },
+            0.02,
+            0.08,
+            true,
+        ),
+        (
+            "roll-in NaN",
+            WingModel {
+                roll_in_per_s2: f32::NAN,
+                ..ROLLING_IN
+            },
+            0.02,
+            0.08,
+            true,
+        ),
+        // A little roll-in and a stiff rate loop: the step ends within the allowance.
+        (
+            "rolls in a little",
+            WingModel {
+                roll_in_per_s2: 0.3,
+                ..ROLLING_IN
+            },
+            0.8,
+            0.08,
+            true,
+        ),
+        ("rolls in, weak P", ROLLING_IN, 0.02, 0.08, false),
+        ("rolls in, more I", ROLLING_IN, 0.1, 0.63, false),
+    ];
+    for (row, model, p, i, kept) in rows {
+        let trim = RateStepTrim::new(&model, p, i, &CONFIG);
+        check!(
+            rate_step_feedforward(&model, p, i, &CONFIG) == trim.ff,
+            "{row}"
+        );
+        if kept {
+            check!(trim.ff == model.feedforward(), "{row}");
+            check!(trim.end <= ALLOWED_END, "{row}: {}", trim.end);
+            continue;
+        }
+        check!(trim.ff < model.feedforward(), "{row}");
+        check!(trim.ff >= 0.0, "{row}");
+        check!(
+            (trim.end - ALLOWED_END).abs() < 0.002,
+            "{row}: {}",
+            trim.end
+        );
+        check!(
+            trim.end == rate_step_end(&model, RateGains { p, i, ff: trim.ff }, &CONFIG),
+            "{row}"
+        );
+    }
+}
+
+/// On the model's feedforward, the [`ROLLING_IN`] wing's rate step runs past its target, as
+/// the sim quadplane's ran 1.26 (#640).
+#[test]
+fn a_wing_that_rolls_in_runs_its_rate_step_fast_on_the_models_feedforward() {
+    let gains = RateGains {
+        p: 0.0229,
+        i: 0.08,
+        ff: ROLLING_IN.feedforward(),
+    };
+    check!(rate_step_end(&ROLLING_IN, gains, &CONFIG) > 1.2);
+}
+
+/// A step its I runs past on its own keeps no feedforward and still ends past: at P 0.1 and
+/// I 2.51 the [`ROLLING_IN`] wing's step ends 1.12 with none, 1.16 on the model's.
+#[test]
+fn an_i_that_runs_the_rate_step_past_alone_takes_no_feedforward() {
+    let trim = RateStepTrim::new(&ROLLING_IN, 0.1, 2.51, &CONFIG);
+    check!(trim.ff == 0.0);
+    check!(
+        trim.end > ALLOWED_END + RATE_STEP_END_TOLERANCE,
+        "{}",
+        trim.end
+    );
+}
+
+/// A step the feedforward doesn't speed keeps the model's feedforward: at P 0.005 and I 3 the
+/// [`ROLLING_IN`] wing's I swings its step further past with no feedforward (1.15) than on the
+/// model's (1.11).
+#[test]
+fn a_feedforward_that_doesnt_speed_the_step_stays() {
+    let trim = RateStepTrim::new(&ROLLING_IN, 0.005, 3.0, &CONFIG);
+    check!(trim.ff == ROLLING_IN.feedforward());
+    check!(trim.end > ALLOWED_END, "{}", trim.end);
+}
+
+/// On a wing that rolls into its turns, the design's gains end the model's rate step within
+/// its allowance as well as meeting the attitude targets, and the feedforward is below the
+/// model's.
+#[test]
+fn designs_gains_that_hold_the_rate_step_on_a_wing_that_rolls_in() {
+    let (_, status) = run(WingDesign::new(ROLLING_IN, CONFIG));
+    let WingDesignStatus::Done(gains) = status else {
+        panic!("{status:?}");
+    };
+    check!(gains.rate.ff < ROLLING_IN.feedforward(), "{gains:?}");
+    let end = rate_step_end(&ROLLING_IN, gains.rate, &CONFIG);
+    check!(
+        end <= ALLOWED_END + RATE_STEP_END_TOLERANCE,
+        "{gains:?}: {end}"
+    );
+    let metrics = model_step(&ROLLING_IN, gains, &CONFIG);
+    check!(
+        metrics.is_some_and(|m| meets_targets(&m, gains.time_constant_s, &CONFIG)),
+        "{gains:?} {metrics:?}"
+    );
+}
+
+/// A wing that rolls out of its turns is designed as one that doesn't.
+#[test]
+fn a_wing_that_rolls_out_designs_as_one_that_doesnt() {
+    let rolls_out = WingModel {
+        roll_in_per_s2: -3.0,
+        ..ROLLING_IN
+    };
+    let level = WingModel {
+        roll_in_per_s2: 0.0,
+        ..ROLLING_IN
+    };
+    let design = WingDesign::new(rolls_out, CONFIG);
+    check!(design.model() == level);
+    check!(run(design).1 == run(WingDesign::new(level, CONFIG)).1);
+}
+
 #[test]
 fn advances_by_the_candidates_asked() {
     let mut design = WingDesign::new(ROLL, CONFIG);
@@ -287,6 +445,7 @@ fn the_alias_roll_design_holds_its_p_over_its_fits_scatter() {
         for control_radps2 in [1.5, 1.75, 2.0, 2.25, 2.5] {
             let model = WingModel {
                 stiffness_per_s2: 0.0,
+                roll_in_per_s2: 0.0,
                 damping_per_s,
                 control_radps2,
                 lag_s: 0.0,
@@ -332,6 +491,7 @@ fn the_alias_12_degps_roll_design_holds_its_gains_over_its_fits_scatter() {
         for feedforward in [2.8, 3.0, 3.15, 3.3] {
             let model = WingModel {
                 stiffness_per_s2: 0.0,
+                roll_in_per_s2: 0.0,
                 damping_per_s,
                 control_radps2: damping_per_s / feedforward,
                 lag_s: 0.0,
@@ -378,6 +538,7 @@ fn the_alias_pitch_design_holds_one_p_cell_over_its_fits_scatter() {
                 for path_turn_per_s in [1.05, 1.13] {
                     let model = WingModel {
                         stiffness_per_s2,
+                        roll_in_per_s2: 0.0,
                         damping_per_s,
                         control_radps2,
                         lag_s: 0.0,
@@ -535,6 +696,34 @@ fn validate_checks_each_field() {
             "rise_per_time_constant",
             WingDesignConfig {
                 rise_per_time_constant: 0.0,
+                ..CONFIG
+            },
+        ),
+        (
+            "rate_step_radps",
+            WingDesignConfig {
+                rate_step_radps: 0.0,
+                ..CONFIG
+            },
+        ),
+        (
+            "rate_step_s",
+            WingDesignConfig {
+                rate_step_s: f32::INFINITY,
+                ..CONFIG
+            },
+        ),
+        (
+            "rate_step_max_overshoot",
+            WingDesignConfig {
+                rate_step_max_overshoot: -0.01,
+                ..CONFIG
+            },
+        ),
+        (
+            "rate_step_max_overshoot",
+            WingDesignConfig {
+                rate_step_max_overshoot: f32::NAN,
                 ..CONFIG
             },
         ),

@@ -106,6 +106,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.10–1.15 times slower by design, and under a trim the baseline, flown before the bracket,
   isn't comparable to the verify after it (#761). `AutotuneEvent::StageDone::baseline` reports
   the start's steps flown again when the verify was judged against them.
+- **Breaking (behavior):** the plane design holds the roll feedforward to a rate step on a wing
+  that rolls into its turns (#640). The wing fit adds a roll-in (`WingModel::roll_in_per_s2`,
+  roll acceleration per rad of bank), which also moves its roll damping and control; where it
+  is above 0, the design lowers FF for each P and I until the model's 8°/s step ends within 5%
+  of its target and rejects P and I that end past it on no FF, and each verify nudge takes the
+  FF for its P and I. On damping over control alone the sim quadplane at 4–6× its yaw-rate roll
+  moment ended rate steps 1.15–1.33; now 1.04–1.07.
+- **Breaking:** `WingModel` gains `roll_in_per_s2`, and `WingDesignConfig` gains
+  `rate_step_radps`, `rate_step_s`, and `rate_step_max_overshoot` (#640): struct literals need
+  them. `PlaneDesignPlan::for_plane` sets them from `PLANE_RATE_STEP` and `PLANE_MAX_OVERSHOOT`.
 - **Breaking (behavior):** the plane design raises I by half on a pair whose steps end close
   together but either short of its target by more than three quarters of the settle band,
   ahead of a clip's time constant and a slow rise's P raise, as it does for steps that end

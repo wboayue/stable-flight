@@ -473,6 +473,9 @@ pub enum FitRecord {
         /// Pitch acceleration per rad of angle of attack, nose down for a positive one, in
         /// 1/s²; 0 on a roll axis.
         stiffness_per_s2: Option<f64>,
+        /// Roll acceleration per rad of bank, toward the bank, in 1/s²: positive on a wing
+        /// that rolls into its turns; 0 on a pitch axis.
+        roll_in_per_s2: Option<f64>,
         /// Rate acceleration per rad/s of body rate, against the rate, in 1/s.
         damping_per_s: Option<f64>,
         /// Rate acceleration per unit moment at full surface, in rad/s².
@@ -502,6 +505,7 @@ impl From<&WingModel> for FitRecord {
     fn from(model: &WingModel) -> Self {
         Self::Wing {
             stiffness_per_s2: rounded(model.stiffness_per_s2),
+            roll_in_per_s2: rounded(model.roll_in_per_s2),
             damping_per_s: rounded(model.damping_per_s),
             control_radps2: rounded(model.control_radps2),
             lag_s: rounded(model.lag_s),

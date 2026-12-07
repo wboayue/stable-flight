@@ -91,7 +91,8 @@ pub struct PlaneDesignPlan {
     pub verify_rise_margin: f32,
     /// Most pairs before the stage fails ([`AutotuneAbort::Unverified`]). Positive.
     pub max_verify_pairs: usize,
-    /// Design candidates stepped per update: about 4,000 multiplies each. Positive.
+    /// Design candidates stepped per update: about 4,000 multiplies each, and on a wing that
+    /// rolls into its turns two or three 1 s rate steps more. Positive.
     pub candidates_per_update: usize,
     /// Steady enough to start each probe.
     pub settle: Settle,
@@ -102,7 +103,8 @@ impl PlaneDesignPlan {
     /// at [`PLANE_IDENTIFY_SHARE`] of the axis's rate limit, a design to
     /// [`PLANE_MAX_OVERSHOOT`], [`PLANE_RISE_PER_TIME_CONSTANT`], and
     /// [`PLANE_MAX_SATURATED_S`] within [`PLANE_TIME_CONSTANT_RANGE_S`] and
-    /// [`PLANE_MOMENT_SHARE`] of the throw, the step [`StepTestPlan::plane`]'s, risen within
+    /// [`PLANE_MOMENT_SHARE`] of the throw, its feedforward ending a [`PLANE_RATE_STEP`] within
+    /// [`PLANE_MAX_OVERSHOOT`] of target, the step [`StepTestPlan::plane`]'s, risen within
     /// [`PLANE_VERIFY_RISE_MARGIN`] of the design's limit, up to 8 pairs, 4 candidates per
     /// update, from [`PLANE_STEP_SETTLE`].
     ///
@@ -146,6 +148,9 @@ impl PlaneDesignPlan {
                 max_saturated_s: PLANE_MAX_SATURATED_S,
                 time_constant_range_s: PLANE_TIME_CONSTANT_RANGE_S,
                 rise_per_time_constant: PLANE_RISE_PER_TIME_CONSTANT,
+                rate_step_radps: PLANE_RATE_STEP.amplitude,
+                rate_step_s: PLANE_RATE_STEP.duration_s,
+                rate_step_max_overshoot: PLANE_MAX_OVERSHOOT,
             },
             verify,
             verify_rise_margin: PLANE_VERIFY_RISE_MARGIN,

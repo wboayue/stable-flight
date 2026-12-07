@@ -169,6 +169,10 @@ Code comments and docs link here instead of redefining a term.
   growing with the angle of attack (the tail weathervaning into the airflow); damping a moment
   against the pitch rate. A held pitch rate needs the surface to beat both; a held roll rate
   only the damping. A plane autotune fits both in flight (`WingModel`).
+- **Roll-in:** a moment that rolls a banked wing further into its bank, growing with the bank:
+  the turn's yaw rate speeds the outer wing. A wing that rolls in runs a held roll rate fast
+  and keeps speeding it up, so the plane autotune fits it (`WingModel::roll_in_per_s2`) and
+  lowers the roll feedforward against it.
 - **Static margin:** how far the center of gravity sits ahead of the point the wing's lift
   pivots about, as a share of the chord. The pitch stiffness grows with it times the lift
   slope: a tailed plane's is large, a flying wing's a few percent.

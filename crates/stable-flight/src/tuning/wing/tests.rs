@@ -21,11 +21,13 @@ const CONFIG: IdentifyConfig = IdentifyConfig {
 /// The rate loop the tests close around the wing: moment per rad/s of rate error.
 const RATE_P: f32 = 0.2;
 
-/// A wing axis as [`WingModel`] describes it, stepped at [`DT`]: `α′ = rate − path_turn·α`.
+/// A wing axis as [`WingModel`] describes it, stepped at [`DT`]: `α′ = rate − path_turn·α`,
+/// `bank′ = rate`.
 struct Axis {
     model: WingModel,
     rate_radps: f32,
     alpha_rad: f32,
+    bank_rad: f32,
     surface: f32,
     queue: VecDeque<f32>,
 }
@@ -37,6 +39,7 @@ impl Axis {
             model,
             rate_radps: 0.0,
             alpha_rad: 0.0,
+            bank_rad: 0.0,
             surface: 0.0,
             queue: VecDeque::from(vec![0.0; delay_ticks]),
         }
@@ -48,9 +51,11 @@ impl Axis {
         let felt = self.queue.pop_front().unwrap_or(moment);
         let share = DT / (DT + m.lag_s);
         self.surface += share * (felt - self.surface);
-        let accel = -m.stiffness_per_s2 * self.alpha_rad - m.damping_per_s * self.rate_radps
+        let accel = -m.stiffness_per_s2 * self.alpha_rad + m.roll_in_per_s2 * self.bank_rad
+            - m.damping_per_s * self.rate_radps
             + m.control_radps2 * self.surface;
         self.alpha_rad += (self.rate_radps - m.path_turn_per_s * self.alpha_rad) * DT;
+        self.bank_rad += self.rate_radps * DT;
         self.rate_radps += accel * DT;
     }
 }
@@ -80,6 +85,7 @@ fn fitted(status: WingStatus) -> WingModel {
 /// The sweep's fitted airplane pitch axis (#533): stiff, damped, quick surfaces.
 const PITCH: WingModel = WingModel {
     stiffness_per_s2: 15.0,
+    roll_in_per_s2: 0.0,
     damping_per_s: 7.0,
     control_radps2: 13.0,
     lag_s: 0.0,
@@ -88,9 +94,10 @@ const PITCH: WingModel = WingModel {
     trim_moment: 0.0,
 };
 
-/// A roll axis: no stiffness, no path turn.
+/// A roll axis: no stiffness, no path turn, no roll-in.
 const ROLL: WingModel = WingModel {
     stiffness_per_s2: 0.0,
+    roll_in_per_s2: 0.0,
     damping_per_s: 8.0,
     control_radps2: 40.0,
     lag_s: 0.0,
@@ -101,7 +108,8 @@ const ROLL: WingModel = WingModel {
 
 /// The body rate per unit moment `model` answers with at `w_radps`: the moment through the
 /// surfaces' lag and delay, against the damping and, through the angle of attack
-/// (`α = rate / (jω + path_turn)`), the stiffness.
+/// (`α = rate / (jω + path_turn)`), the stiffness, helped by the roll-in through the bank
+/// (`bank = rate / jω`).
 fn response(model: &WingModel, w_radps: f32) -> Complex<f32> {
     let jw = Complex::new(0.0, w_radps);
     let late_rad = -w_radps * model.delay_s;
@@ -111,7 +119,8 @@ fn response(model: &WingModel, w_radps: f32) -> Complex<f32> {
     } else {
         Complex::new(model.stiffness_per_s2, 0.0) / (jw + model.path_turn_per_s)
     };
-    surface * model.control_radps2 / (jw + model.damping_per_s + stiffness)
+    let roll_in = Complex::new(model.roll_in_per_s2, 0.0) / jw;
+    surface * model.control_radps2 / (jw + model.damping_per_s + stiffness - roll_in)
 }
 
 #[test]
@@ -123,6 +132,23 @@ fn recovers_a_wing_axis() {
             "roll, lagged",
             WingModel {
                 lag_s: 0.06,
+                ..ROLL
+            },
+            false,
+        ),
+        // The sim quadplane's at 6 times its yaw rate's roll moment fits 3.0/s² (#640).
+        (
+            "roll, rolling into its turns",
+            WingModel {
+                roll_in_per_s2: 3.0,
+                ..ROLL
+            },
+            false,
+        ),
+        (
+            "roll, rolling out of its turns",
+            WingModel {
+                roll_in_per_s2: -3.0,
                 ..ROLL
             },
             false,
@@ -192,7 +218,7 @@ fn fit_recorded(ticks: &[(f32, f32)]) -> WingModel {
     for &(rate_radps, last_moment) in ticks {
         window.record(DT, rate_radps, last_moment, 0.0);
     }
-    fit(&window).expect("a fit")
+    fit(&mut window).expect("a fit")
 }
 
 /// Most a roll fit's feedforward may differ over the X-Plane Alia's three windows, as a ratio:
@@ -219,6 +245,7 @@ const REFINE_SAMPLE_S: f32 = DT * DECIMATION as f32;
 
 /// The roll terms `refine_case`'s window is simulated from.
 const TRUE_ROLL: RollTerms = RollTerms {
+    roll_in_per_s2: 2.0,
     damping_per_s: 8.0,
     control_radps2: 3.0,
     constant_radps2: 0.1,
@@ -233,13 +260,16 @@ const RUNAWAY_ROLL: RollTerms = RollTerms {
 };
 
 /// A full window whose rate `TRUE_ROLL` simulates exactly from a ±`amplitude` surface square
-/// wave of 1 s, with no delay, and the surface.
+/// wave of 1 s and the bank the rate sums to, with no delay; the window holds the bank, as the
+/// fit leaves it, and the surface.
 fn refine_case(amplitude: f32) -> (Window, [f32; WINDOW_CAPACITY]) {
     let mut window = Window::new();
     let mut surface = [0.0f32; WINDOW_CAPACITY];
     let h = f64::from(REFINE_SAMPLE_S);
     let half_damping = 0.5 * h * TRUE_ROLL.damping_per_s;
     let mut rate = TRUE_ROLL.start_radps;
+    // The bank as `Window::fill_bank` sums it, in f32: the sample's and the last one's.
+    let (mut bank_rad, mut last_bank_rad) = (0.0f32, 0.0f32);
     for k in 0..WINDOW_CAPACITY {
         let half_period = (k as f32 * REFINE_SAMPLE_S / 0.5) as usize;
         surface[k] = if half_period.is_multiple_of(2) {
@@ -248,21 +278,27 @@ fn refine_case(amplitude: f32) -> (Window, [f32; WINDOW_CAPACITY]) {
             -amplitude
         };
         if k > 0 {
-            let push = TRUE_ROLL.control_radps2 * f64::from(surface[k]) + TRUE_ROLL.constant_radps2;
+            let between_rad = f64::from(0.5 * (bank_rad + last_bank_rad));
+            let push = TRUE_ROLL.roll_in_per_s2 * between_rad
+                + TRUE_ROLL.control_radps2 * f64::from(surface[k])
+                + TRUE_ROLL.constant_radps2;
             rate = ((1.0 - half_damping) * rate + h * push) / (1.0 + half_damping);
         }
         window.rates_radps[k] = rate as f32;
         window.moments[k] = surface[k];
+        last_bank_rad = bank_rad;
+        bank_rad += rate as f32 * REFINE_SAMPLE_S;
     }
     window.len = WINDOW_CAPACITY;
+    window.fill_bank(REFINE_SAMPLE_S);
     (window, surface)
 }
 
-/// A least squares fit holding `terms` (stiffness 0).
+/// A least squares fit holding `terms`.
 fn fit_holding(terms: &RollTerms) -> Fit {
     Fit {
         terms: SVector::<f64, TERMS>::new(
-            0.0,
+            terms.roll_in_per_s2,
             -terms.damping_per_s,
             terms.control_radps2,
             terms.constant_radps2,
@@ -274,6 +310,7 @@ fn fit_holding(terms: &RollTerms) -> Fit {
 #[test]
 fn refines_roll_terms_or_keeps_the_start() {
     let biased = RollTerms {
+        roll_in_per_s2: 0.0,
         damping_per_s: 4.0,
         control_radps2: 1.5,
         ..TRUE_ROLL
@@ -297,8 +334,10 @@ fn refines_roll_terms_or_keeps_the_start() {
         let refined =
             refine_roll_terms(&window, &surface, 0, REFINE_SAMPLE_S, &fit_holding(&start));
         for (got, want) in [
+            (refined.roll_in_per_s2, expected.roll_in_per_s2),
             (refined.damping_per_s, expected.damping_per_s),
             (refined.control_radps2, expected.control_radps2),
+            (refined.constant_radps2, expected.constant_radps2),
         ] {
             check!(
                 (got - want).abs() <= 1e-3 * want.abs().max(1.0),
@@ -322,6 +361,30 @@ fn a_roll_axis_fits_no_stiffness() {
     let model = fitted(identify(ROLL, false));
     check!(model.stiffness_per_s2 == 0.0);
     check!(model.path_turn_per_s == 0.0);
+}
+
+#[test]
+fn a_pitch_axis_fits_no_roll_in() {
+    let model = fitted(identify(PITCH, true));
+    check!(model.roll_in_per_s2 == 0.0);
+}
+
+/// The roll-in a roll axis fits, `(row, true roll-in)`: within a tenth of the damping, the
+/// size the response check in [`recovers_a_wing_axis`] tells apart.
+#[test]
+fn a_roll_axis_fits_its_roll_in() {
+    let rows = [("none", 0.0), ("rolls in", 3.0), ("rolls out", -3.0)];
+    for (row, roll_in_per_s2) in rows {
+        let truth = WingModel {
+            roll_in_per_s2,
+            ..ROLL
+        };
+        let model = fitted(identify(truth, false));
+        check!(
+            (model.roll_in_per_s2 - roll_in_per_s2).abs() < 0.1 * ROLL.damping_per_s,
+            "{row}: {model:?}"
+        );
+    }
 }
 
 #[test]
@@ -350,7 +413,7 @@ fn holds_a_non_finite_tick_at_the_last_value() {
     check!(window.len == 2);
     check!(window.rates_radps[..2] == [0.1, 0.1]);
     check!(window.moments[..2] == [0.2, 0.4]);
-    check!(window.alphas_rad[..2] == [0.3, 0.7]);
+    check!(window.angles_rad[..2] == [0.3, 0.7]);
     assert_relative_eq!(window.sample_s(), 2.0 * DT);
 }
 

@@ -56,11 +56,23 @@ pub struct WingDesignConfig {
     pub time_constant_range_s: [f32; 2],
     /// The 10–90% rise allowed, in time constants: a first-order response rises in 2.2.
     pub rise_per_time_constant: f32,
+    /// The rate step the feedforward is held to, in rad/s: on a wing that rolls into its
+    /// turns, the design lowers the feedforward until a step of this rate held for
+    /// `rate_step_s` ends no further past it than `rate_step_max_overshoot` ([`WingDesign`]).
+    pub rate_step_radps: f32,
+    /// How long the rate step is held, in s. Longer: the bank, and so the roll-in, grows
+    /// further, and the feedforward that ends the step within the allowance is lower.
+    pub rate_step_s: f32,
+    /// How far past its target the rate step may end, as a fraction of the step, before the
+    /// design lowers the feedforward to end it there. Lower: a lower feedforward on more
+    /// wings; at 0 the I's push through the rise alone lowers it on any wing.
+    pub rate_step_max_overshoot: f32,
 }
 
 impl WingDesignConfig {
-    /// Checks that every field is positive and finite (`max_overshoot` and `max_saturated_s`
-    /// may be 0, `max_moment` at most 1) and the time constant range is in order.
+    /// Checks that every field is positive and finite (`max_overshoot`, `max_saturated_s`, and
+    /// `rate_step_max_overshoot` may be 0, `max_moment` at most 1) and the time constant range
+    /// is in order.
     ///
     /// # Examples
     ///
@@ -78,6 +90,9 @@ impl WingDesignConfig {
     ///     max_saturated_s: 0.042,
     ///     time_constant_range_s: [0.2, 1.5],
     ///     rise_per_time_constant: 2.2,
+    ///     rate_step_radps: 0.14,
+    ///     rate_step_s: 1.0,
+    ///     rate_step_max_overshoot: 0.05,
     /// };
     /// assert!(config.validate().is_ok());
     /// assert!(WingDesignConfig { max_moment: 1.5, ..config }.validate().is_err());
@@ -110,7 +125,14 @@ impl WingDesignConfig {
             most > least && most.is_finite(),
             "finite and above time_constant_range_s[0]",
         )?;
-        check_positive("rise_per_time_constant", self.rise_per_time_constant)
+        check_positive("rise_per_time_constant", self.rise_per_time_constant)?;
+        check_positive("rate_step_radps", self.rate_step_radps)?;
+        check_positive("rate_step_s", self.rate_step_s)?;
+        check(
+            "rate_step_max_overshoot",
+            self.rate_step_max_overshoot >= 0.0 && self.rate_step_max_overshoot.is_finite(),
+            "non-negative and finite",
+        )
     }
 }
 
@@ -132,12 +154,18 @@ pub enum WingDesignStatus {
 /// The feedforward is the model's: the moment that holds a rate against the damping. On a
 /// stiff axis (stiffness above 0, a wing's pitch) a damping fitted at or below 0 is read as
 /// none, so no feedforward: the angle of attack follows the rate, and the fit splits the
-/// damping loosely between the two. For P, I,
-/// and the time constant τ, each candidate flies an attitude step on the model through the
-/// plane's loops (the rate target the error over τ within the rate limit, the moment its P, I,
-/// and feedforward terms within the limit) and passes when the step overshoots by no more than
-/// the allowance, settles, rises within `rise_per_time_constant` × τ, and clips for no longer
-/// than allowed: the plane spec's targets. τ is bisected to the quickest at which some P and I
+/// damping loosely between the two. On a wing that rolls into its turns, the bank a held rate
+/// builds adds a moment the feedforward doesn't hold against, so the rate runs fast and keeps
+/// speeding up: there each P and I take the feedforward that ends the model's rate step
+/// (`rate_step_radps` held `rate_step_s`) no further past its target than
+/// `rate_step_max_overshoot`, no more than the model's, and P and I whose step ends further
+/// past even with none fail. On the model's feedforward the sim quadplane at 4 and 6 times its
+/// yaw rate's roll moment ended 8°/s steps 1.17 and 1.26, and RealFlight's Titan Cobra 1.27
+/// (#640). For P, I, and the time constant τ, each candidate flies an attitude step on the
+/// model through the plane's loops (the rate target the error over τ within the rate limit,
+/// the moment its P, I, and feedforward terms within the limit) and passes when the step
+/// overshoots by no more than the allowance, settles, rises within `rise_per_time_constant` ×
+/// τ, and clips for no longer than allowed: the plane spec's targets. τ is bisected to the quickest at which some P and I
 /// on a coarse grid pass (16 × 12), then raised by 15% for margin; at that τ the design takes
 /// the passing P and I deepest inside what passes, counted along P and along I, the middle of
 /// what works, so a model a little off still flies. An I too small to hold the model's trim
@@ -146,7 +174,8 @@ pub enum WingDesignStatus {
 /// off its held attitude, slowed 1.75 m/s, and its stage timed out settling (#534).
 ///
 /// Each candidate is a step of up to `step_duration_s` on the model at 250 Hz, a few thousand
-/// multiplies; a design takes up to about 1,350. [`advance`](Self::advance) runs a given number
+/// multiplies, and on a wing that rolls in two or three rate steps of `rate_step_s` more; a
+/// design takes up to about 1,350. [`advance`](Self::advance) runs a given number
 /// of candidates, so a host spreads the design over its updates.
 ///
 /// # Examples
@@ -156,6 +185,7 @@ pub enum WingDesignStatus {
 ///
 /// let model = WingModel {
 ///     stiffness_per_s2: 0.0,
+///     roll_in_per_s2: 0.0,
 ///     damping_per_s: 8.0,
 ///     control_radps2: 40.0,
 ///     lag_s: 0.02,
@@ -174,6 +204,9 @@ pub enum WingDesignStatus {
 ///     max_saturated_s: 0.042,
 ///     time_constant_range_s: [0.2, 1.5],
 ///     rise_per_time_constant: 2.2,
+///     rate_step_radps: 0.14,
+///     rate_step_s: 1.0,
+///     rate_step_max_overshoot: 0.05,
 /// };
 /// let mut design = WingDesign::new(model, config);
 /// while design.advance(100) == WingDesignStatus::Running {}
@@ -228,8 +261,11 @@ impl WingDesign {
         let usable = model.control_radps2 > 0.0
             && (model.damping_per_s > 0.0 || stiff)
             && model.feedforward().is_finite();
+        // A wing that rolls out of its turns is designed as one that doesn't: the sim Alia 250
+        // fits −1.2/s² and found no gains with it, where it tunes without (#640).
         let model = WingModel {
             damping_per_s: model.damping_per_s.max(0.0),
+            roll_in_per_s2: model.roll_in_per_s2.max(0.0),
             ..model
         };
         let [least_s, most_s] = config.time_constant_range_s;
@@ -251,6 +287,12 @@ impl WingDesign {
             min_i: integral_trim / (TRIM_INTEGRAL_SHARE * config.max_integral),
             phase,
         }
+    }
+
+    /// The model the design flies: the fit's, its damping read as none at or below 0 on a
+    /// stiff axis.
+    pub fn model(&self) -> WingModel {
+        self.model
     }
 
     /// Steps up to `candidates` candidates on the model, and returns where the design stands.
@@ -381,26 +423,42 @@ impl WingDesign {
 
     /// The axis gains at grid `cell` and `tau_s`.
     fn gains(&self, cell: usize, tau_s: f32) -> PlaneAxisGains {
-        PlaneAxisGains {
-            rate: RateGains {
-                p: P_GRID[cell / I_GRID.len()],
-                i: I_GRID[cell % I_GRID.len()],
-                ff: self.model.feedforward(),
-            },
-            time_constant_s: tau_s,
-        }
+        self.trimmed(cell, tau_s).0
     }
 
-    /// Whether the step on the model at grid `cell` and `tau_s` meets the targets.
+    /// The axis gains at grid `cell` and `tau_s`, and where the model's rate step ends on them
+    /// ([`RateStepTrim`]).
+    fn trimmed(&self, cell: usize, tau_s: f32) -> (PlaneAxisGains, f32) {
+        let (p, i) = (P_GRID[cell / I_GRID.len()], I_GRID[cell % I_GRID.len()]);
+        let trim = RateStepTrim::new(&self.model, p, i, &self.config);
+        let gains = PlaneAxisGains {
+            rate: RateGains { p, i, ff: trim.ff },
+            time_constant_s: tau_s,
+        };
+        (gains, trim.end)
+    }
+
+    /// Whether the steps on the model at grid `cell` and `tau_s` meet the targets: the
+    /// attitude step, and the rate step within its allowance.
     fn passes(&self, cell: usize, tau_s: f32) -> bool {
-        let gains = self.gains(cell, tau_s);
+        let (gains, rate_step_end) = self.trimmed(cell, tau_s);
         if gains.rate.i < self.min_i {
+            return false;
+        }
+        let allowed_end = 1.0 + self.config.rate_step_max_overshoot + RATE_STEP_END_TOLERANCE;
+        // NaN-safe: a step that ends nowhere fails.
+        let rate_step_held = rate_step_end <= allowed_end;
+        if !rate_step_held {
             return false;
         }
         model_step(&self.model, gains, &self.config)
             .is_some_and(|metrics| meets_targets(&metrics, tau_s, &self.config))
     }
 }
+
+/// How far past its allowance a trimmed rate step may end on the model, as a share of the step:
+/// rounding in the two steps that place the feedforward.
+const RATE_STEP_END_TOLERANCE: f32 = 0.005;
 
 /// The margin on the quickest passing time constant: a model a little off still settles.
 const TAU_MARGIN: f32 = 1.15;
@@ -426,53 +484,173 @@ fn model_step(
     gains: PlaneAxisGains,
     config: &WingDesignConfig,
 ) -> Option<StepMetrics> {
-    let RateGains { p, i, ff } = gains.rate;
-    let surface_share = MODEL_DT / (MODEL_DT + model.lag_s);
-    let delay_ticks = libm::roundf(model.delay_s / MODEL_DT) as usize;
     let mut probe = StepProbe::new(StepConfig {
         amplitude: config.amplitude_rad,
         duration_s: config.step_duration_s,
         settle_band: 0.1,
         filter_hz: 0.0,
     });
-    // Moments on their way to the surfaces, oldest first, as a ring.
-    let mut queue = [0.0f32; MAX_MODEL_DELAY_TICKS];
-    let delay_ticks = delay_ticks.min(MAX_MODEL_DELAY_TICKS);
-    let (mut angle_rad, mut rate_radps, mut alpha_rad) = (0.0f32, 0.0f32, 0.0f32);
-    let (mut surface, mut integral, mut clipped) = (0.0f32, 0.0f32, false);
+    let mut axis = ModelAxis::new(model, gains.rate, config);
     let peak_limit = 1.0 + config.max_overshoot;
-    let mut tick = 0usize;
     loop {
-        let target_rad = probe.step(MODEL_DT, angle_rad, clipped);
+        let target_rad = probe.step(MODEL_DT, axis.angle_rad, axis.clipped);
         match probe.status() {
             StepStatus::Running { .. } => {}
             StepStatus::Done(metrics) => return Some(metrics),
             StepStatus::Aborted(_) => return None,
         }
-        if angle_rad > peak_limit * config.amplitude_rad {
+        if axis.angle_rad > peak_limit * config.amplitude_rad {
             return None;
         }
-        let rate_target_radps = ((target_rad - angle_rad) / gains.time_constant_s)
+        let rate_target_radps = ((target_rad - axis.angle_rad) / gains.time_constant_s)
             .clamp(-config.max_rate_radps, config.max_rate_radps);
-        let error_radps = rate_target_radps - rate_radps;
-        integral =
-            (integral + error_radps * MODEL_DT).clamp(-config.max_integral, config.max_integral);
-        let raw = p * error_radps + i * integral + ff * rate_target_radps;
+        axis.step(rate_target_radps);
+    }
+}
+
+/// The feedforward for rate P `p` and I `i` on `model` ([`RateStepTrim`]).
+pub(crate) fn rate_step_feedforward(
+    model: &WingModel,
+    p: f32,
+    i: f32,
+    config: &WingDesignConfig,
+) -> f32 {
+    RateStepTrim::new(model, p, i, config).ff
+}
+
+/// A rate loop's feedforward held to a rate step on a wing that rolls into its turns.
+struct RateStepTrim {
+    /// The feedforward: the model's own (`damping / control`), or lower.
+    ff: f32,
+    /// Where the model's rate step ends on it, as a share of the step; 0 on an axis not
+    /// trimmed (it ends near its target).
+    end: f32,
+}
+
+impl RateStepTrim {
+    /// The trim for rate P `p` and I `i` on `model`: the model's feedforward, or, on a wing
+    /// that rolls into its turns (`roll_in_per_s2` above 0) where a rate step of `config`'s
+    /// (`rate_step_radps` for `rate_step_s`, from level and still) ends further past its
+    /// target than `rate_step_max_overshoot`, the lower one that ends the step there. Any
+    /// other axis keeps the model's: a pitch axis's step can end past on its I alone, which a
+    /// lower feedforward would only trade for a slower rise.
+    ///
+    /// The step's end is linear in the feedforward while the moment doesn't clip, so two
+    /// steps, without and with the model's feedforward, place the one that ends at the
+    /// allowance, never below 0. A step that ends past on its I alone, with no feedforward,
+    /// stays past: the design rejects those gains.
+    fn new(model: &WingModel, p: f32, i: f32, config: &WingDesignConfig) -> Self {
+        let held = model.feedforward();
+        // NaN-safe: a roll-in that isn't above 0 rolls nothing in.
+        let rolls_in = model.roll_in_per_s2 > 0.0;
+        if !rolls_in {
+            return Self { ff: held, end: 0.0 };
+        }
+        let allowed_end = 1.0 + config.rate_step_max_overshoot;
+        let ends_at = |ff| rate_step_end(model, RateGains { p, i, ff }, config);
+        let with_held = ends_at(held);
+        let ends_past = with_held > allowed_end;
+        if !ends_past {
+            return Self {
+                ff: held,
+                end: with_held,
+            };
+        }
+        let without = ends_at(0.0);
+        // A feedforward that doesn't speed the step can't slow it either.
+        let speeds = with_held > without;
+        if !speeds {
+            return Self {
+                ff: held,
+                end: with_held,
+            };
+        }
+        let ff = (held * (allowed_end - without) / (with_held - without)).clamp(0.0, held);
+        Self {
+            ff,
+            end: ends_at(ff),
+        }
+    }
+}
+
+/// Where a rate step of `config`'s ends on `model` at `gains`, as a share of the step.
+fn rate_step_end(model: &WingModel, gains: RateGains, config: &WingDesignConfig) -> f32 {
+    let mut axis = ModelAxis::new(model, gains, config);
+    let ticks = libm::roundf(config.rate_step_s / MODEL_DT) as usize;
+    for _ in 0..ticks {
+        axis.step(config.rate_step_radps);
+    }
+    axis.rate_radps / config.rate_step_radps
+}
+
+/// A wing axis as [`WingModel`] describes it, flown by the plane's rate loop at 250 Hz from
+/// level and still: the moment its P, I, and feedforward terms within the limit, through the
+/// delay and the surfaces' lag.
+struct ModelAxis<'a> {
+    model: &'a WingModel,
+    gains: RateGains,
+    config: &'a WingDesignConfig,
+    surface_share: f32,
+    delay_ticks: usize,
+    /// Moments on their way to the surfaces, oldest first, as a ring.
+    queue: [f32; MAX_MODEL_DELAY_TICKS],
+    tick: usize,
+    /// The attitude from level, in rad: the bank on a roll axis.
+    angle_rad: f32,
+    rate_radps: f32,
+    alpha_rad: f32,
+    surface: f32,
+    integral: f32,
+    /// Whether the last moment clipped at the limit.
+    clipped: bool,
+}
+
+impl<'a> ModelAxis<'a> {
+    fn new(model: &'a WingModel, gains: RateGains, config: &'a WingDesignConfig) -> Self {
+        let delay_ticks = libm::roundf(model.delay_s / MODEL_DT) as usize;
+        Self {
+            model,
+            gains,
+            config,
+            surface_share: MODEL_DT / (MODEL_DT + model.lag_s),
+            delay_ticks: delay_ticks.min(MAX_MODEL_DELAY_TICKS),
+            queue: [0.0; MAX_MODEL_DELAY_TICKS],
+            tick: 0,
+            angle_rad: 0.0,
+            rate_radps: 0.0,
+            alpha_rad: 0.0,
+            surface: 0.0,
+            integral: 0.0,
+            clipped: false,
+        }
+    }
+
+    /// One tick toward `rate_target_radps`.
+    fn step(&mut self, rate_target_radps: f32) {
+        let (model, config) = (self.model, self.config);
+        let RateGains { p, i, ff } = self.gains;
+        let error_radps = rate_target_radps - self.rate_radps;
+        self.integral = (self.integral + error_radps * MODEL_DT)
+            .clamp(-config.max_integral, config.max_integral);
+        let raw = p * error_radps + i * self.integral + ff * rate_target_radps;
         let moment = raw.clamp(-config.max_moment, config.max_moment);
-        clipped = raw.abs() > config.max_moment;
-        let felt = if delay_ticks == 0 {
+        self.clipped = raw.abs() > config.max_moment;
+        let felt = if self.delay_ticks == 0 {
             moment
         } else {
-            let slot = tick % delay_ticks;
-            core::mem::replace(&mut queue[slot], moment)
+            let slot = self.tick % self.delay_ticks;
+            core::mem::replace(&mut self.queue[slot], moment)
         };
-        surface += surface_share * (felt - surface);
-        let accel_radps2 = -model.stiffness_per_s2 * alpha_rad - model.damping_per_s * rate_radps
-            + model.control_radps2 * surface;
-        alpha_rad += (rate_radps - model.path_turn_per_s * alpha_rad) * MODEL_DT;
-        angle_rad += rate_radps * MODEL_DT;
-        rate_radps += accel_radps2 * MODEL_DT;
-        tick += 1;
+        self.surface += self.surface_share * (felt - self.surface);
+        // Nose-down stiffness against the angle of attack, roll-in toward the bank.
+        let accel_radps2 = -model.stiffness_per_s2 * self.alpha_rad
+            + model.roll_in_per_s2 * self.angle_rad
+            - model.damping_per_s * self.rate_radps
+            + model.control_radps2 * self.surface;
+        self.alpha_rad += (self.rate_radps - model.path_turn_per_s * self.alpha_rad) * MODEL_DT;
+        self.angle_rad += self.rate_radps * MODEL_DT;
+        self.rate_radps += accel_radps2 * MODEL_DT;
+        self.tick += 1;
     }
 }
 

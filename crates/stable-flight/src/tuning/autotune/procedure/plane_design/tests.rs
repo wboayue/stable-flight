@@ -8,6 +8,7 @@ use crate::tuning::{IdentifyAbort, StepAbort, WingModel};
 /// A roll axis like the test plant's wing.
 const ROLL: WingModel = WingModel {
     stiffness_per_s2: 0.0,
+    roll_in_per_s2: 0.0,
     damping_per_s: 8.0,
     control_radps2: 40.0,
     lag_s: 0.0,
@@ -313,6 +314,75 @@ fn a_missed_pair_nudges_the_candidate() {
                 gains: nudged(candidate)
             },
             "{row}"
+        );
+    }
+}
+
+/// A roll axis that rolls into its turns, as the sim quadplane at 4 times its yaw rate's roll
+/// moment fits (#640).
+const ROLLING_IN: WingModel = WingModel {
+    roll_in_per_s2: 1.2,
+    damping_per_s: 7.7,
+    control_radps2: 10.6,
+    lag_s: 0.02,
+    ..ROLL
+};
+
+/// On a wing that rolls into its turns, the designed candidate's feedforward is below the
+/// model's, and a pair that raises I hands the next candidate the feedforward that ends the
+/// model's rate step at the raised I: lower again, as a higher I speeds the step. A pair that
+/// only slows the time constant keeps it.
+#[test]
+fn a_nudged_candidate_takes_the_feedforward_for_its_rate_step() {
+    let design_config = plan().design;
+    // (row, the second step, raises I)
+    let rows: [(&str, SecondStep, bool); 2] = [
+        (
+            "holds past",
+            |tau_s| StepMetrics {
+                overshoot: 0.12,
+                bounce_back: 0.02,
+                ..good_step(tau_s)
+            },
+            true,
+        ),
+        (
+            "overshoots",
+            |tau_s| StepMetrics {
+                overshoot: 0.2,
+                bounce_back: 0.15,
+                ..good_step(tau_s)
+            },
+            false,
+        ),
+    ];
+    for (row, second, raises_i) in rows {
+        let mut design = PlaneDesign::new(plan());
+        design.next(Decide::Start);
+        design.next(fitted(ROLLING_IN));
+        let Action::Hold { gains: candidate } = design.next(Decide::Computing) else {
+            panic!("{row}: no candidate");
+        };
+        check!(
+            candidate.rate.ff < ROLLING_IN.feedforward(),
+            "{row}: {candidate:?}"
+        );
+        let tau_s = candidate.time_constant_s;
+        design.next(Decide::Held { settled: true });
+        design.next(stepped(good_step(tau_s)));
+        design.next(Decide::Held { settled: true });
+        let Action::Hold { gains: next } = design.next(stepped(second(tau_s))) else {
+            panic!("{row}: no next candidate");
+        };
+        check!(
+            (next.rate.i > candidate.rate.i) == raises_i,
+            "{row}: {next:?}"
+        );
+        let trimmed = rate_step_feedforward(&ROLLING_IN, next.rate.p, next.rate.i, &design_config);
+        check!(next.rate.ff == trimmed, "{row}: {next:?}");
+        check!(
+            (next.rate.ff < candidate.rate.ff) == raises_i,
+            "{row}: {candidate:?} then {next:?}"
         );
     }
 }
