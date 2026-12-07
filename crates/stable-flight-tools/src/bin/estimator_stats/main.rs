@@ -1,5 +1,6 @@
 //! An estimator's error against the truth, from recorder CSVs (`--record` with sitl's
-//! `EstimationColumns`), as a markdown table to paste on an issue or PR.
+//! `EstimationColumns`), as a markdown table to paste on an issue or PR, or
+//! (`--format csv|json`) as data.
 //!
 //! Per CSV, over the airborne rows (armed, and more than 0.5 m above the first row's true
 //! altitude):
@@ -20,8 +21,15 @@
 //!
 //! An error cell that reads NaN (an estimate not yet made) is skipped.
 //!
+//! CSV and JSON (`stable_flight_tools::report`) name them `run` (the file stem), `airborne_s`,
+//! `worst_second_ticks` (empty or `null` for none), `tilt_rms_deg`, `tilt_worst_deg`,
+//! `heading_rms_deg`, `heading_worst_deg`, `height_rms_m`, `height_worst_m`, `climb_rms_mps`,
+//! `climb_worst_mps`, then per health flag `<flag>_share` (0 to 1) and `<flag>_switches`
+//! (`est_tilt_ok_share`, `est_tilt_ok_switches`, ...).
+//!
 //! ```text
 //! cargo run --release --bin estimator_stats -- run-4.csv run-5.csv
+//! cargo run --release --bin estimator_stats -- --format json run-*.csv
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -32,7 +40,7 @@ use thiserror::Error;
 
 use stable_flight::wrap_angle;
 use stable_flight_tools::recording::{Recording, RecordingError};
-use stable_flight_tools::report::run_name;
+use stable_flight_tools::report::{Fields, Format, Output, json_number, run_name};
 use stable_flight_tools::stats::rms;
 
 #[cfg(test)]
@@ -56,6 +64,9 @@ struct Args {
     /// Recorder CSVs with `EstimationColumns`, one table row each.
     #[arg(required = true)]
     csvs: Vec<PathBuf>,
+    /// Output: a markdown table, CSV, or JSON lines.
+    #[arg(long, value_enum, default_value_t)]
+    format: Format,
 }
 
 /// Why a CSV has no estimator figures.
@@ -71,11 +82,20 @@ enum StatsError {
 
 fn main() {
     let args = Args::parse();
-    println!("{}", table_header());
+    let mut output = Output::new(args.format, table_header());
+    if let Some(header) = output.header() {
+        println!("{header}");
+    }
     let mut failed = false;
     for path in &args.csvs {
         match read(path) {
-            Ok(stats) => println!("{}", table_row(&run_name(path), &stats)),
+            Ok(stats) => {
+                let name = run_name(path);
+                println!(
+                    "{}",
+                    output.row(&name, &table_row(&name, &stats), &stats.fields())
+                );
+            }
             Err(error) => {
                 eprintln!("{}: {error}", path.display());
                 failed = true;
@@ -198,6 +218,34 @@ impl EstimatorStats {
                     .count(),
             }),
         })
+    }
+}
+
+impl EstimatorStats {
+    /// The figures as CSV and JSON columns, in the table's order.
+    fn fields(&self) -> Fields {
+        let field = |name: String, value: f32| (name, json_number(value));
+        let mut fields = vec![
+            field("airborne_s".into(), self.airborne_s),
+            (
+                "worst_second_ticks".into(),
+                self.worst_second_ticks
+                    .map_or(serde_json::Value::Null, Into::into),
+            ),
+        ];
+        for (name, error) in [("tilt", self.tilt_deg), ("heading", self.heading_deg)] {
+            fields.push(field(format!("{name}_rms_deg"), error.rms));
+            fields.push(field(format!("{name}_worst_deg"), error.worst));
+        }
+        fields.push(field("height_rms_m".into(), self.height_m.rms));
+        fields.push(field("height_worst_m".into(), self.height_m.worst));
+        fields.push(field("climb_rms_mps".into(), self.climb_mps.rms));
+        fields.push(field("climb_worst_mps".into(), self.climb_mps.worst));
+        for ((column, _), flag) in HEALTH.iter().zip(&self.health) {
+            fields.push(field(format!("{column}_share"), flag.airborne_share));
+            fields.push((format!("{column}_switches"), flag.switches.into()));
+        }
+        fields
     }
 }
 

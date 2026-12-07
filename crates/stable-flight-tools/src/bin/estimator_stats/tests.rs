@@ -412,3 +412,76 @@ fn prints_a_dash_without_a_worst_second() {
     let worst_second = row.split('|').nth(3).map(str::trim);
     check!(worst_second == Some("—"), "{row}");
 }
+
+/// JSON's numbers rebuild the markdown row, a missing worst second as null; CSV carries JSON's
+/// values (`report`'s tests).
+#[test]
+fn machine_formats_carry_the_table_numbers() {
+    let error = |rms, worst| ErrorStats { rms, worst };
+    let flag = |airborne_share, switches| HealthStats {
+        airborne_share,
+        switches,
+    };
+    let measured = EstimatorStats {
+        airborne_s: 107.1,
+        worst_second_ticks: Some(242),
+        tilt_deg: error(2.86, 4.91),
+        heading_deg: error(3.67, 5.75),
+        height_m: error(0.34, 1.07),
+        climb_mps: error(0.26, 0.98),
+        health: [flag(1.0, 1), flag(0.97, 3), flag(0.5, 2), flag(0.0, 0)],
+    };
+    let short = EstimatorStats {
+        worst_second_ticks: None,
+        ..measured.clone()
+    };
+    for stats in [measured, short] {
+        let markdown = table_row("run-4", &stats);
+        let mut output = Output::new(Format::Json, table_header());
+        let line = output.row("run-4", &markdown, &stats.fields());
+        let values: serde_json::Value = serde_json::from_str(&line).expect("JSON");
+        check!(values["run"] == "run-4");
+        check!(values["worst_second_ticks"].is_null() == stats.worst_second_ticks.is_none());
+        check!(
+            table_row("run-4", &from_json(&values)) == markdown,
+            "{line}"
+        );
+    }
+}
+
+/// The figures a JSON line holds, each by its column name.
+fn from_json(values: &serde_json::Value) -> EstimatorStats {
+    let number = |name: &str| values[name].as_f64().expect(name) as f32;
+    let count = |name: &str| values[name].as_u64().map(|count| count as usize);
+    let error = |name: &str, unit: &str| ErrorStats {
+        rms: number(&format!("{name}_rms_{unit}")),
+        worst: number(&format!("{name}_worst_{unit}")),
+    };
+    EstimatorStats {
+        airborne_s: number("airborne_s"),
+        worst_second_ticks: count("worst_second_ticks"),
+        tilt_deg: error("tilt", "deg"),
+        heading_deg: error("heading", "deg"),
+        height_m: error("height", "m"),
+        climb_mps: error("climb", "mps"),
+        health: HEALTH.map(|(column, _)| HealthStats {
+            airborne_share: number(&format!("{column}_share")),
+            switches: count(&format!("{column}_switches")).expect("switches"),
+        }),
+    }
+}
+
+/// Markdown unless `--format` says otherwise.
+#[test]
+fn prints_markdown_by_default() {
+    for (flags, format) in [
+        (&[][..], Some(Format::Markdown)),
+        (&["--format", "csv"][..], Some(Format::Csv)),
+        (&["--format", "json"][..], Some(Format::Json)),
+        (&["--format", "xml"][..], None),
+    ] {
+        let args = ["estimator_stats", "a.csv"].iter().chain(flags);
+        let parsed = Args::try_parse_from(args).ok().map(|args| args.format);
+        check!(parsed == format, "{flags:?}");
+    }
+}
