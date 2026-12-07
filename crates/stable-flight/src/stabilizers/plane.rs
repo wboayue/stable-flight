@@ -102,7 +102,8 @@ pub struct PlaneStabilizerConfig {
     pub min_airspeed_mps: f32,
     /// Above this airspeed the scale stops shrinking, in m/s.
     pub max_airspeed_mps: f32,
-    /// Linear throttle → motor command exponent (1 passes throttle through). A tailsitter uses
+    /// Linear throttle → motor command exponent: 1/n for a motor whose thrust goes as
+    /// command^n (1 passes throttle through, 0.5 undoes a prop's command²). A tailsitter uses
     /// its hover stabilizer's, so a handoff keeps motor commands continuous.
     pub thrust_curve_exponent: f32,
 }

@@ -19,7 +19,7 @@ use crate::quadplane_model::{LiftRotors, QuadPlaneModel};
 use crate::start::Start;
 
 use super::plane::{aerosonde_inertia, cruise_thrust, plane};
-use super::{hover_thrust, max_thrust_n, x_moment_arm_m};
+use super::{VTOL_THRUST_CURVE_EXPONENT, hover_thrust, max_thrust_n, x_moment_arm_m};
 use crate::motors::QUADRATIC;
 
 /// A simulated quadplane: its physics, the mixer that drives its lift rotors, pusher, and
@@ -140,6 +140,7 @@ pub fn quadplane() -> QuadPlaneAirframe {
             pitch_gains: angle,
             ..defaults.attitude
         },
+        thrust_curve_exponent: VTOL_THRUST_CURVE_EXPONENT,
         ..defaults
     };
     let mixer_config = MixerConfig::default();

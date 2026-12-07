@@ -44,7 +44,7 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
             max_rate_radps: 2.0,
         },
         full_scale_rates_radps: Vec3::new(3.0, 3.0, 3.0),
-        thrust_curve_exponent: 2.0,
+        thrust_curve_exponent: 0.5,
         gyro_cutoff_hz: 40.0,
         gyro_notch: NotchConfig::default(),
     };
@@ -52,9 +52,9 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
 
     let guidance = CopterGuidanceConfig {
         altitude: AltitudeControllerConfig {
-            gains: gains(1.5, 0.2, 2.0),
+            gains: gains(6.0, 0.8, 8.0),
             max_integral: 5.0,
-            hover_thrust: 0.82,
+            hover_thrust: 0.453,
             integration_band_m: 1.0,
         },
         lateral: LateralControllerConfig {
@@ -118,6 +118,30 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
         wind: WindConfig::default(),
     };
     assert_eq!(airframe.guidance, guidance, "guidance");
+}
+
+/// Mean motor command that holds the QuadCopterX's settled hover in RealFlight.
+const QUADCOPTER_X_HOVER_MOTOR: f32 = 0.606;
+
+/// `hover_thrust`, through the square-root thrust curve that linearizes the QuadCopterX's
+/// quadratic props (#360) and the mixer, lands every motor on the measured hover command.
+#[test]
+fn quadcopter_x_hover_thrust_reaches_the_measured_hover_motor() {
+    let airframe = quadcopter_x();
+    let curved = airframe
+        .guidance
+        .altitude
+        .hover_thrust
+        .powf(airframe.stabilizer.thrust_curve_exponent);
+    let mut mixer = airframe.mixer;
+    let output = mixer.mix(&stable_flight::ControlOutput::new(curved, Vec3::zeros()));
+    for motor in &output.motors[..4] {
+        assert!(
+            (motor - QUADCOPTER_X_HOVER_MOTOR).abs() < 0.001,
+            "motors {:?}",
+            output.motors
+        );
+    }
 }
 
 /// Steady yaw moment (normalized, nose right) QuadCopterX needs to hover in RealFlight,

@@ -1,5 +1,5 @@
-//! Altitude hold (`ControlInput::AltitudeHold`) on the sim's `quad_x`, which hovers at thrust
-//! 0.84 as RealFlight's QuadCopterX does at 0.82: it idles on the ground until the climb stick
+//! Altitude hold (`ControlInput::AltitudeHold`) on the sim's `quad_x`, which hovers at motor
+//! 0.65 as RealFlight's QuadCopterX does at 0.61: it idles on the ground until the climb stick
 //! rises, takes off, holds its height on a centered stick, climbs and sinks at the configured
 //! rates, stops near where the stick is let go, and idles again after a descent the ground
 //! stops. A ground station's virtual joystick flies this way through the bridge (#441).

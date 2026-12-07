@@ -91,12 +91,15 @@ Params in degrees are marked (deg); thrusts are linear (before the thrust curve)
 | Param | Field | eXplora |
 |---|---|---|
 | `GUID_ALT_HOVER` | `hover.altitude.hover_thrust` | 0.84 |
-| `STAB_THR_EXPO` | `hover.thrust_curve_exponent` | 2 (default) |
+| `STAB_THR_EXPO` | `hover.thrust_curve_exponent` | 2 (default 0.5, #759) |
 
 - **What it does:** the altitude loop feeds it forward, so the integral only trims what's left.
 - **Measure it:** hold a level hover and read the mean motor command. Through the thrust curve
   and the mixer's thrust factor *k*, hover thrust = (mean motor / *k*)^(1/expo).
   - eXplora: mean motor 0.63, *k* = 0.9, so √(0.63 / 0.9) = 0.84.
+- **The exponent** linearizes the motors: 1/*n* for thrust that goes as command^*n*, 0.5 for
+  props, so the altitude loop answers as hard at any throttle. The eXplora flies 2, which its
+  gains and transition thrusts were tuned on ([#759](https://github.com/wboayue/stable-flight/issues/759)).
 - **Symptom when wrong:** waypoint holds settle off target at first, then creep onto it as the
   integral winds.
 - **The integral's band** (`GUID_ALT_IBAND`, `hover.altitude.integration_band_m`, 1 m): the

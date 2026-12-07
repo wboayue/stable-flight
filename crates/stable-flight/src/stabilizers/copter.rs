@@ -121,8 +121,12 @@ pub struct CopterStabilizerConfig {
     /// component must be non-negative and finite: an infinite or NaN scale makes even a neutral
     /// stick a non-finite rate, which zeroes that axis's moment.
     pub full_scale_rates_radps: Vec3,
-    /// Exponent of the thrust curve applied to the linear thrust setpoint. Must be positive
-    /// and finite: a negative exponent maps zero throttle to full thrust.
+    /// Exponent of the thrust curve: the motor command is the linear thrust setpoint raised
+    /// to it. Set it to 1/n for motors whose thrust goes as command^n, so thrust comes out
+    /// linear in the setpoint and the altitude loop's gain holds at any throttle. Higher than
+    /// 1/n: thrust grows faster than the setpoint, and the altitude loop answers harder near
+    /// full throttle and softer near idle. Must be positive and finite: a negative exponent
+    /// maps zero throttle to full thrust. Defaults to [`DEFAULT_THRUST_CURVE_EXPONENT`].
     pub thrust_curve_exponent: f32,
     /// Cutoff of the low-pass on the body rates the rate loop flies, in Hz; 0 turns it off,
     /// and so does one at or past Nyquist. Non-negative and finite. Lower: less gyro noise
@@ -142,6 +146,12 @@ pub struct CopterStabilizerConfig {
     pub gyro_notch: NotchConfig,
 }
 
+/// [`CopterStabilizerConfig::thrust_curve_exponent`]'s default: the square root that undoes
+/// a prop's thrust going as the square of the motor command. RealFlight's QuadCopterX lifts off
+/// at 1.23–2.79 g from motor commands 0.65–1.00: thrust as command^1.85, which command² fits
+/// to 3% rms and a linear motor to 13% (#360).
+pub const DEFAULT_THRUST_CURVE_EXPONENT: f32 = 0.5;
+
 /// [`CopterStabilizerConfig::gyro_cutoff_hz`]'s default, in Hz.
 pub const DEFAULT_GYRO_CUTOFF_HZ: f32 = 40.0;
 
@@ -153,7 +163,7 @@ impl Default for CopterStabilizerConfig {
             attitude: AttitudeControllerConfig::default(),
             yaw: YawControllerConfig::default(),
             full_scale_rates_radps: Vec3::new(3.0, 3.0, 3.0),
-            thrust_curve_exponent: 2.0,
+            thrust_curve_exponent: DEFAULT_THRUST_CURVE_EXPONENT,
             gyro_cutoff_hz: DEFAULT_GYRO_CUTOFF_HZ,
             gyro_notch: NotchConfig::default(),
         }
@@ -225,10 +235,10 @@ impl CopterStabilizerConfig {
 /// use stable_flight::{AttitudeSetpoint, Setpoint, Stabilizer, VehicleState};
 ///
 /// let mut stabilizer = CopterStabilizer::new(CopterStabilizerConfig::default());
-/// let hover = Setpoint::Attitude(AttitudeSetpoint { thrust: 0.5, ..Default::default() });
+/// let hover = Setpoint::Attitude(AttitudeSetpoint { thrust: 0.25, ..Default::default() });
 ///
 /// let output = stabilizer.stabilize(0.004, &hover, &VehicleState::default());
-/// assert_eq!(output.thrust, 0.25); // 0.5 through the default quadratic thrust curve
+/// assert_eq!(output.thrust, 0.5); // 0.25 through the default square-root thrust curve
 /// ```
 pub struct CopterStabilizer {
     /// Gains and limits, passed into each controller every tick.
@@ -590,8 +600,8 @@ impl CopterStabilizer {
 
     /// Applies a nonlinear thrust curve to a linear thrust command.
     ///
-    /// Maps a linear thrust value (0.0 to 1.0) to a nonlinear output using the configured thrust curve exponent.
-    /// This compensates for nonlinear motor responses. Out-of-range input saturates (flagging
+    /// Maps a linear thrust value (0.0 to 1.0) to a motor command using the configured thrust
+    /// curve exponent, which undoes the motors' nonlinear thrust (`math::thrust_curve`). Out-of-range input saturates (flagging
     /// `thrust`) and NaN becomes 0 (motors off), per the input policy.
     ///
     /// # Arguments

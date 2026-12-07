@@ -105,9 +105,10 @@ fn each_limit_reports_itself() {
             }),
         ),
         (
-            // Near idle the mixer can't shift the motors up enough for the moment.
+            // Near idle (motors at 0.002) the mixer can't shift the motors up enough for the
+            // moment.
             "a roll near idle",
-            rates(6.0, 0.0, 0.05),
+            rates(6.0, 0.0, 6.25e-6),
             flagged(|s| {
                 s.moments[0] = true;
                 s.mixer_moments = true;

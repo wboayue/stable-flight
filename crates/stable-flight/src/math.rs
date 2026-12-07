@@ -330,8 +330,9 @@ pub(crate) fn saturate_rates(rates: Vec3, limits: Vec3) -> Vec3 {
 }
 
 /// A stabilizer's thrust curve: linear thrust (saturated to [0, 1], NaN as 0) raised to
-/// `exponent`, the motor command that gives it (2 when thrust goes as the square of the motor
-/// command, 1 for a throttle passed through).
+/// `exponent`, the motor command that gives it. Motors whose thrust goes as command^n take
+/// `exponent` 1/n, so thrust comes out linear in the setpoint: 0.5 for props (thrust as
+/// command²), 1 for a throttle passed through.
 pub(crate) fn thrust_curve(linear_thrust: f32, exponent: f32) -> f32 {
     libm::powf(saturate_throttle(linear_thrust), exponent).clamp(0.0, 1.0)
 }

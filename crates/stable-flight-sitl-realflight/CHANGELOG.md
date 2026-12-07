@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** `airframes::quadcopter_x` flies core's square-root thrust curve, which
+  linearizes its quadratic props (#360), at `hover_thrust` 0.453 (the same 0.606 hover motor),
+  with altitude gains P 6, I 0.8, D 8: 4× core's, the hover response the squared curve flew
+  them at. The loop now answers alike at any throttle, where it answered harder above hover
+  and softer below.
+  `explora_vtol` and `titan_cobra` stay on the squared curve they were tuned on (#759).
 - **Breaking (behavior):** on the ground, `RealFlightVehicle` reports the body rates the attitude
   turned through since the last tick, not RealFlight's, which are false there
   (`docs/findings/realflight-ground-rates.md`, #728).

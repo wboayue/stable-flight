@@ -200,12 +200,16 @@ impl TelemetryPublisher for ThrustLog {
 }
 
 /// A descent or a land from a settled hover speeds up at `descent_accel_mps2` rather than
-/// stepping to its speed, so thrust dips no more than that acceleration asks: hover · a / g,
-/// 0.086 at ArduPilot's `WP_ACC_Z` of 1 m/s² (`libraries/AC_WPNav/AC_WPNav.cpp`). Measured
-/// on `quad_x`: 0.030 for the descent, 0.028 for the land; stepping dipped them 0.52 (to
-/// 3 m/s) and 0.121 (to the 0.7 m/s land speed). #417: on the RealFlight eXplora, a descent
-/// step took thrust to its floor and dropped the nose 10°; #476: a land step set off a roll
-/// cycle.
+/// stepping to its speed, so thrust dips about as far as that acceleration asks: hover · a / g,
+/// 0.051 at ArduPilot's `WP_ACC_Z` of 1 m/s² (`libraries/AC_WPNav/AC_WPNav.cpp`), within
+/// [`DESCENT_START_OVERSHOOT`]. #417: on the RealFlight eXplora, a descent step took thrust to
+/// its floor and dropped the nose 10°; #476: a land step set off a roll cycle.
+/// How far past the asked acceleration a descent's start may dip the thrust: the altitude loop
+/// chases the speeding-up target 1.32× past it on `quad_x`'s descent and 1.24× on its land, on
+/// thrust linear in the setpoint (#360); 1.5 leaves margin. A step to the descent speed dips
+/// 0.52 (to 3 m/s), 10× the asked 0.051.
+const DESCENT_START_OVERSHOOT: f32 = 1.5;
+
 #[test]
 fn starts_a_descent_without_a_thrust_step() {
     const DESCEND_AT_S: f32 = 15.0;
@@ -238,7 +242,8 @@ fn starts_a_descent_without_a_thrust_step() {
             .iter()
             .copied()
             .fold(f32::INFINITY, f32::min);
-        let allowed = hover * airframe.guidance.descent_accel_mps2 / stable_flight::GRAVITY;
+        let allowed = hover * airframe.guidance.descent_accel_mps2 / stable_flight::GRAVITY
+            * DESCENT_START_OVERSHOOT;
         check!(
             hover - lowest < allowed,
             "{case}: hover {hover}, lowest {lowest}"

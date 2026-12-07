@@ -53,9 +53,10 @@ pub struct Airframe<G, S, M> {
 /// [QuadCopterX](https://github.com/ArduPilot/SITL_Models/tree/master/RealFlight/Released_Models/Multicopters/QuadCopterX)
 /// in RealFlight.
 ///
-/// The stabilizer gains are hand-tuned in attitude mode; guidance uses the core defaults
-/// (lateral and altitude gains and the tilt cap are flight-checked on this model) with this
-/// model's measured hover thrust. The QuadCopterX examples fly this set. The model is four
+/// The stabilizer gains are hand-tuned in attitude mode, on core's square-root thrust curve,
+/// which linearizes this model's quadratic props (#360). Guidance uses the core defaults
+/// (lateral gains and the tilt cap are flight-checked on this model) with this model's
+/// measured hover thrust and 4× core's altitude gains. The QuadCopterX examples fly this set. The model is four
 /// motors on channels 0–3; its other channels drive nothing (#271).
 ///
 /// # Examples
@@ -86,9 +87,18 @@ pub fn quadcopter_x() -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, 
     Airframe {
         guidance: CopterGuidanceConfig {
             altitude: AltitudeControllerConfig {
-                // Measured: a settled hover holds at mean motor 0.606 = 0.9 · 0.82², through
-                // the squared thrust curve and the mixer's thrust factor.
-                hover_thrust: 0.82,
+                // Measured: a settled hover holds at mean motor 0.606 = 0.9 · √0.453, through
+                // the square-root thrust curve and the mixer's thrust factor.
+                hover_thrust: 0.453,
+                // 4× core's: the hover response flight-checked on this model (#96), which the
+                // squared thrust curve flew at 4× core's gains' strength on its quadratic props
+                // (#360). Near ArduPilot's defaults, `PSC_POSZ_P` 1 into `PSC_VELZ_P` 5 (P 5,
+                // D 5). Lower: softer holds, deeper sinks braking a descent onto a waypoint.
+                gains: Gains {
+                    p: 6.0,
+                    i: 0.8,
+                    d: 8.0,
+                },
                 ..CopterGuidanceConfig::default().altitude
             },
             ..CopterGuidanceConfig::default()
@@ -131,6 +141,10 @@ pub fn quadcopter_x() -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, 
         body_rotation: UnitQuaternion::identity(),
     }
 }
+
+/// The thrust curve exponent the eXplora and the Titan Cobra fly on both sides: squared, the
+/// motor command the linear setpoint's square, which their gains and thrusts were tuned on.
+const VTOL_THRUST_CURVE_EXPONENT: f32 = 2.0;
 
 /// The eXplora's plane airspeeds, in m/s: least and most (guesses until plane flights measure
 /// them, #124).
@@ -319,6 +333,11 @@ pub fn explora_vtol()
                     max_angles_rad: Vec2::new(PI / 6.0, PI / 6.0),
                     max_rate_radps: Vec2::new(2.0, 2.0),
                 },
+                // Squared, which its hover, transition thrusts, and gains were flown on. Its
+                // props read about linear (`docs/findings/explora-thrust.md`), which 1 would
+                // linearize.
+                // TODO(#759): measure its curve and linearize it.
+                thrust_curve_exponent: VTOL_THRUST_CURVE_EXPONENT,
                 // The default 40 Hz gyro low-pass, which the autotune tuned on (#539).
                 ..Default::default()
             },
@@ -354,7 +373,7 @@ pub fn explora_vtol()
                 time_constant_s: Vec2::new(0.226, 0.226),
                 // The hover side's thrust curve, so a handoff keeps the motor commands
                 // continuous.
-                thrust_curve_exponent: 2.0,
+                thrust_curve_exponent: VTOL_THRUST_CURVE_EXPONENT,
                 // A guess until plane flights measure it (#124).
                 trim_airspeed_mps: 14.0,
                 min_airspeed_mps: EXPLORA_MIN_AIRSPEED_MPS,
@@ -579,6 +598,10 @@ pub fn titan_cobra() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerCon
                     max_angles_rad: Vec2::new(PI / 4.0, PI / 4.0),
                     max_rate_radps: Vec2::new(3.0, 3.0),
                 },
+                // Squared, which its hover thrust and gains were flown on; its lift rotors'
+                // curve is unmeasured.
+                // TODO(#759): measure its curve and linearize it.
+                thrust_curve_exponent: VTOL_THRUST_CURVE_EXPONENT,
                 ..Default::default()
             },
             plane: PlaneStabilizerConfig {
