@@ -441,14 +441,14 @@ fn updraft_in_a_transition_moves_the_hover_thrust_smoothly() {
 /// A quadplane cruising on its wings that loses its height estimate descends (the estimator
 /// failsafe's reaction) and disarms on the ground, not in the back transition: there the wings
 /// hold it up through a thrust cut, which reads as no fall, and only its ground speed shows it
-/// is still flying. Measured: the descend starts 1 s after the loss and disarms on the ground
-/// 26–41 s later, never in the air (#736).
+/// is still flying. Measured: the descend starts 1 s after the loss, and the vehicle disarms
+/// on the ground 41.5–41.7 s after it, never in the air (#736).
 #[test]
 fn a_cruise_that_loses_its_height_descends_and_disarms_on_the_ground() {
     /// Height under which the vehicle is on the ground, in m (as in the copter's descend test).
     const ON_GROUND_M: f32 = 0.03;
-    /// How long after the loss, in s, the vehicle must be disarmed: 26–41 s measured, from 30 m
-    /// at the descend's 1 m/s sink, with the 30 s back transition before it.
+    /// How long after the loss, in s, the vehicle must be disarmed: 41.5–41.7 s measured, from
+    /// 30 m at the descend's 1 m/s sink; the rest is margin.
     const DISARMED_WITHIN_S: f32 = 60.0;
     let trusted = EstimatorHealth {
         tilt: true,
