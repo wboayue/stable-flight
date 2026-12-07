@@ -65,7 +65,7 @@ just embedded                                 # no_std check on thumbv7em-none-e
 just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash
 just cover                                    # line + branch coverage (cargo-llvm-cov, pinned nightly) → target/llvm-cov/html
 cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml); CARGO_TARGET_DIR unset
-cargo mutants -p <crate> --test-package <crate> --all-features --in-diff <(git diff origin/main...)  # any other crate: without --test-package only core + sim tests run, and every mutant reads missed
+cargo mutants -p <crate> --test-package <crate> --all-features --in-diff <(git diff origin/main...)  # a crate other than core or sim: without --test-package only core + sim tests run, and every mutant reads missed
 just bridge                                   # native link ⇄ MAVLink for QGC (--link-bind/--link-peer/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle/--log)
 just fly-manual | fly-auto | fly-autotune      # RealFlight QuadCopterX: joystick, waypoint script, autotune (--airframe titan-cobra)
 just fly-companion | link-pilot                # copter flown from the link; link_pilot plays the companion (or just bridge + QGC)

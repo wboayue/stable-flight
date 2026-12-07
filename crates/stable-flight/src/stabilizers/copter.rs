@@ -149,7 +149,7 @@ pub struct CopterStabilizerConfig {
 /// [`CopterStabilizerConfig::thrust_curve_exponent`]'s default: the square root that undoes
 /// a prop's thrust going as the square of the motor command. RealFlight's QuadCopterX lifts off
 /// at 1.23–2.79 g from motor commands 0.65–1.00: thrust as command^1.85, which command² fits
-/// to 3% rms and a linear motor to 13% (#360).
+/// to 3% rms and a linear motor to 13% (`docs/findings/quadcopterx-thrust.md`).
 pub const DEFAULT_THRUST_CURVE_EXPONENT: f32 = 0.5;
 
 /// [`CopterStabilizerConfig::gyro_cutoff_hz`]'s default, in Hz.

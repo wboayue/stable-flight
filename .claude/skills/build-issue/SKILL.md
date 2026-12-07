@@ -6,9 +6,9 @@ description: Build one stable-flight issue as a spawned builder agent, alone or 
 # Build an issue
 
 The builder's job is in AGENTS.md (**Builder and verifier**, **Workflow**, **Pre-PR checklist**);
-follow it. This adds what holds when you were spawned to build one issue, often beside other
-agents on the same machine. Whoever spawned you is "main": it runs simulator flights, spawns the
-verifier, and merges.
+follow it. This adds what holds when the maintainer's agent spawns you to build one issue, often
+beside other agents on the same machine; its paths and commit identity are the maintainer's.
+Whoever spawned you is "main": it runs simulator flights, spawns the verifier, and merges.
 
 ## Steps
 
@@ -20,7 +20,7 @@ verifier, and merges.
    main checkout.
 3. Implement with tests; show each guarding test fails with the fix reverted (AGENTS.md,
    **Testing**). Mutants per the file's criticality level: `CARGO_TARGET_DIR` unset, and
-   `--test-package <crate>` for any crate but core (AGENTS.md, **Commands**).
+   `--test-package <crate>` for any crate but core and sim (AGENTS.md, **Commands**).
 4. Run the **Pre-PR checklist**. Commit with the maintainer's identity
    (`-c user.email=wil@wsblabs.com -c user.name="Wil Boayue"`), no Claude attribution.
 5. Push and open the PR with `gh pr create --body-file`: summary, scenario and repro, numbers
@@ -32,9 +32,11 @@ verifier, and merges.
 
 ## Sharing the machine
 
-- **Load:** before each heavy build, test, sweep, or mutants run, wait (sleep loop) until the
-  1-minute load (`sysctl -n vm.loadavg`) is under 12. Build with `-j 4` at most: three builders
-  at full parallelism pushed the load to 40–78.
+- **Load:** before each heavy build, test, sweep, or mutants run, wait until the 1-minute load
+  (`sysctl -n vm.loadavg`) is under 12, with an until-loop run in the background (a foreground
+  `sleep` is blocked). Set `CARGO_BUILD_JOBS=4`, which covers cargo, `just`, and the builds
+  inside `cargo mutants`, and give `cargo mutants` `-j 2` at most (each job builds and tests on
+  its own): three builders at full parallelism held the load at 40–78.
 - **HOLD:** main sends HOLD before a simulator flight. Stop running cargo with SIGINT, start
   nothing, and wait for RESUME. Git and reading are fine.
 - **No simulator:** never launch RealFlight or X-Plane. When the issue needs a flight, finish
