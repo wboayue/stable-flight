@@ -81,8 +81,8 @@ cargo run -p stable-flight-sitl-realflight --example exchange-latency-realflight
 cargo run -p stable-flight-sitl-realflight --example surface-probe-realflight                             # quadplane surface directions in flight (Cobra)
 cargo run --bin check_frames -- capture.csv   # capture vs the frame contract (--pitch-deg: body rotation, 90 for the eXplora; --sim xplane for X-Plane captures)
 cargo run --release --bin watch_run -- --pid <pid> --csv run.csv --floor-m 100 --radius-m 9000 --timeout-s 1800 --json  # SIGTERM a run on a plane floor, radius, timeout, or disarm; exit status and JSON say which
-cargo run --release --bin lap_stats -- run.csv...  # plane lap metrics (peak sink, handoff dip, tracking RMS, bank, touchdown) as a markdown table
-cargo run --release --bin estimator_stats -- run.csv...  # estimator error (tilt, heading, height, climb), health, and worst airborne second as a markdown table
+cargo run --release --bin lap_stats -- run.csv...  # plane lap metrics (peak sink, handoff dip, tracking RMS, bank, touchdown) as a markdown table (--format csv|json: as data)
+cargo run --release --bin estimator_stats -- run.csv...  # estimator error (tilt, heading, height, climb), health, and worst airborne second as a markdown table (--format csv|json: as data)
 cargo run --example extreme_3d_commander      # joystick smoke test (spektrum_commander: Spektrum mapping)
 cargo run --example joystick_events           # every gilrs event as CSV, gamepad codes (--raw: without gilrs's filters)
 ```
@@ -389,7 +389,7 @@ Related code sits together, so a reviewer reads one behavior in one place.
    - **Agent-operable:** could an agent run, stop, and judge the change unattended? Started
      from the command line or a script, its effect visible in telemetry or a recorder column,
      its tunables exposed as params with ranges, a new tool's output and exit status parseable
-     ([design principles](architecture.md#design-principles); existing gaps #741–#745).
+     ([design principles](architecture.md#design-principles); existing gaps #741–#743, #745).
 2. Before designing around external software (QGC, MAVLink peers, simulator clients, other
    flight stacks), verify its behavior in its source, not from memory, and record where it
    lives (module and function or parameter, no line numbers) in the issue or PR. This repo is
