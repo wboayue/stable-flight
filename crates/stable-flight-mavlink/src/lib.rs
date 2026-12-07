@@ -16,8 +16,9 @@
 //!
 //! What the state messages need beyond one `VehicleState` lives here too, so both callers derive
 //! it the same way: a [`GeodeticOrigin`] and its [`FlatEarth`] projection for global position,
-//! [`HomeTracker`](stable_flight::home::HomeTracker) for home, [`LandDetector`] for the landed state, and [`GroundTracker`]
-//! combining the two. They hold state across updates but, like the builders, no clock or I/O.
+//! [`LandDetector`] for the landed state, and [`GroundTracker`] pairing it with the flight
+//! controller's home (core [`Home`](stable_flight::home::Home)). They hold state across updates
+//! but, like the builders, no clock or I/O.
 //!
 //! # Examples
 //!

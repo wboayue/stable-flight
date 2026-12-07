@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `home` (#722): `Home`, the takeoff point (altitude and horizontal position, each once known),
+  and `HomeTracker`, which latches it at each arming (moved from `stable-flight-mavlink`), so the
+  flight controller keeps home.
 - `TelemetryRecord::tick` and `TelemetryRecord::time` (#407): each tick's number from the
   loop's first (wrapping at `u32::MAX`) and its start from the first tick's (the sum of the
   measured `elapsed`), so a log's records carry their own timestamp and a sink's gaps show.

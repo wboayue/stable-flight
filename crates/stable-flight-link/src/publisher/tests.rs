@@ -2,7 +2,8 @@ use assert2::check;
 use heapless::spsc::Queue;
 use stable_flight::{
     ActuatorCommand, AttitudeSetpoint, Command, ControlInput, ControlMode, ControlOutput,
-    FlightMode, FlightModeReport, FlightRegime, ModeRefusal, Saturation, Setpoint, VehicleState,
+    FlightMode, FlightModeReport, FlightRegime, ModeRefusal, Saturation, Setpoint, Vec2, Vec3,
+    VehicleState, home::Home,
 };
 
 use super::*;
@@ -192,6 +193,10 @@ fn heartbeat_reports_the_armed_state_and_mode() {
                     flight_mode: FlightModeReport::copter_only(FlightRegime::Plane),
                     link_ok: true,
                     landed: None,
+                    home: Home {
+                        position_m: Some(Vec2::zeros()),
+                        altitude_m: Some(0.0),
+                    },
                 }),
             "{input:?}"
         );
@@ -270,6 +275,43 @@ fn heartbeat_carries_the_ground_reading() {
                 _ => None,
             });
         check!(heartbeat == Some(landed), "{landed:?}");
+    }
+}
+
+#[test]
+fn heartbeat_carries_home_from_the_latest_arming() {
+    let loopback = Loopback::<64>::new();
+    let (fc, mut companion) = loopback.split();
+    let config = LinkPublisherConfig {
+        heartbeat_interval: MS(4),
+        ..Default::default()
+    };
+    let mut publisher = LinkPublisher::new(fc, config);
+    let home_at = |north_m, altitude_m| Home {
+        position_m: Some(Vec2::new(north_m, 0.0)),
+        altitude_m: Some(altitude_m),
+    };
+    // (armed, position_m, expected home): the home latch itself is core's (`HomeTracker`); this
+    // checks the publisher feeds it every record and sends what it holds.
+    let ticks = [
+        (false, [1.0, 0.0, 2.0], home_at(1.0, 2.0)), // first position
+        (false, [3.0, 0.0, 2.0], home_at(1.0, 2.0)), // moved on the ground
+        (true, [3.0, 0.0, 2.5], home_at(3.0, 2.5)),  // armed: takeoff point
+        (true, [9.0, 0.0, 12.0], home_at(3.0, 2.5)), // flying
+    ];
+    for (i, (armed, position_m, home)) in ticks.into_iter().enumerate() {
+        let mut record = tick(MS(4), armed);
+        record.state.position_m = Vec3::from(position_m);
+
+        publisher.publish(&record.telemetry());
+
+        let heartbeat = received(&mut companion)
+            .into_iter()
+            .find_map(|msg| match msg {
+                Downlink::Heartbeat { home, .. } => Some(home),
+                _ => None,
+            });
+        check!(heartbeat == Some(home), "tick {i}");
     }
 }
 

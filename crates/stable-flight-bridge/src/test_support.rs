@@ -3,6 +3,7 @@
 use assert2::check;
 use mavlink::MavHeader;
 use mavlink::common::*;
+use stable_flight_link::stable_flight::home::Home;
 use stable_flight_link::stable_flight::nalgebra::UnitQuaternion;
 use stable_flight_link::stable_flight::view::tailsitter_rotation;
 use stable_flight_link::stable_flight::{ControlMode, FlightModeReport, VehicleState};
@@ -71,14 +72,28 @@ pub(crate) fn param_value_of(msg: &MavMessage) -> Option<(String, f32, u16, u16)
     ))
 }
 
-/// The flight controller's heartbeat, in attitude mode.
+/// The flight controller's heartbeat, in attitude mode, with no home yet.
 pub(crate) fn heartbeat(armed: bool) -> Downlink {
+    heartbeat_home(armed, Home::default())
+}
+
+/// The flight controller's heartbeat, in attitude mode, with `home`.
+pub(crate) fn heartbeat_home(armed: bool, home: Home) -> Downlink {
     Downlink::Heartbeat {
         armed,
         mode: ControlMode::Attitude,
         flight_mode: FlightModeReport::default(),
         link_ok: true,
         landed: None,
+        home,
+    }
+}
+
+/// Home at `altitude_m` over the local origin.
+pub(crate) fn home_at(altitude_m: f32) -> Home {
+    Home {
+        position_m: Some([0.0, 0.0].into()),
+        altitude_m: Some(altitude_m),
     }
 }
 
@@ -108,6 +123,16 @@ pub(crate) fn home_zs(msgs: &[MavMessage]) -> Vec<f32> {
     msgs.iter()
         .filter_map(|m| match m {
             MavMessage::HOME_POSITION(d) => Some(d.z),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The relative altitude of each `ALTITUDE` in `msgs`.
+pub(crate) fn relative_altitudes_m(msgs: &[MavMessage]) -> Vec<f32> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            MavMessage::ALTITUDE(d) => Some(d.altitude_relative),
             _ => None,
         })
         .collect()

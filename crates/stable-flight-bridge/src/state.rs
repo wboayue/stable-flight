@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use mavlink::common::*;
 use stable_flight_link::Output;
+use stable_flight_link::stable_flight::home::Home;
 use stable_flight_link::stable_flight::{ControlMode, FlightMode, Vec2, VehicleState};
 use stable_flight_mavlink::{FlatEarth, GroundTracker};
 
@@ -27,10 +28,11 @@ mod tests;
 /// its hover view: [`VehicleKind::shown`]).
 ///
 /// The flight controller streams state faster than this (50 Hz by default); only the latest is
-/// kept, but every one updates home and the landed state, with the arm state from its latest
-/// heartbeat. `GLOBAL_POSITION_INT` and `HOME_POSITION` need an origin ([`FlatEarth`]) and a
-/// finite horizontal position. `ALTITUDE` needs neither and always goes out: QGC ignores
-/// `GLOBAL_POSITION_INT`'s altitudes once it has seen one
+/// kept, but every one updates the landed state, with the arm state and home from its latest
+/// heartbeat. Home is the flight controller's ([`Home`]), kept since its arming, so a restarted
+/// bridge reports the same home. `GLOBAL_POSITION_INT` and `HOME_POSITION` need an origin
+/// ([`FlatEarth`]) and a finite horizontal position. `ALTITUDE` needs neither and always goes
+/// out: QGC ignores `GLOBAL_POSITION_INT`'s altitudes once it has seen one
 /// ([`altitude`](stable_flight_mavlink::altitude)). `VFR_HUD`'s throttle is the commanded thrust
 /// from the latest [`Output`], 0 until one arrives. A saturation flag reads 1 if any `Output`
 /// since the last stream reported it, so a short saturation still shows.
@@ -57,7 +59,7 @@ struct Session {
     /// Thrust from the latest output, and every saturation reported since the last stream.
     output: Output,
     ground: GroundTracker,
-    /// Home was latched since the last poll: send `HOME_POSITION` now.
+    /// Home changed since the last poll: send `HOME_POSITION` now.
     home_changed: bool,
     /// The landed state changed since the last poll: send `EXTENDED_SYS_STATE` now.
     landed_changed: bool,
@@ -96,16 +98,19 @@ impl StateService {
     }
 
     /// A state from the flight controller, whose latest heartbeat reported `armed` in `mode`,
-    /// with its ground reading `landed`.
+    /// with its ground reading `landed` and its `home`.
     pub(crate) fn on_state(
         &mut self,
         state: &VehicleState,
         armed: bool,
         mode: ControlMode,
         landed: Option<bool>,
+        home: Home,
     ) {
         let session = &mut self.session;
-        let changes = session.ground.update(armed, mode, landed, state.position_m);
+        let changes = session
+            .ground
+            .update(armed, mode, landed, home, state.position_m);
         session.home_changed |= changes.home;
         session.landed_changed |= changes.landed;
         session.latest = Some(state.clone());
@@ -146,7 +151,8 @@ impl StateService {
             .map_or(Duration::ZERO, |boot| now.saturating_duration_since(boot));
         // Truncates after about 49 days, like any `time_boot_ms`.
         let time_boot_ms = since_boot.as_millis() as u32;
-        let home_m = session.ground.home_m();
+        let home = session.ground.home();
+        let home_m = home.local_m();
 
         if self.stream.due(now) {
             out.to_gcs
@@ -168,7 +174,7 @@ impl StateService {
                 .push(MavMessage::ALTITUDE(stable_flight_mavlink::altitude(
                     self.earth.as_ref(),
                     state,
-                    session.ground.home_altitude_m(),
+                    home.altitude_m,
                     since_boot.as_micros() as u64,
                 )));
             out.to_gcs

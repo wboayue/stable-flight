@@ -25,8 +25,8 @@ fn latches_home_at_the_first_finite_position_then_at_each_arming() {
     let mut home = HomeTracker::default();
     for (i, (armed, position_m, latched, home_m)) in ticks.into_iter().enumerate() {
         check!(home.update(armed, position_m.into()) == latched, "tick {i}");
-        check!(home.home_m() == home_m.map(Vec3::from), "tick {i}");
-        check!(home.home_altitude_m() == home_m.map(|m| m[2]), "tick {i}");
+        check!(home.home().local_m() == home_m.map(Vec3::from), "tick {i}");
+        check!(home.home().altitude_m == home_m.map(|m| m[2]), "tick {i}");
     }
 }
 
@@ -94,7 +94,7 @@ fn latches_altitude_and_horizontal_position_apart() {
     let mut home = HomeTracker::default();
     for (i, (armed, position_m, latched, altitude_m, home_m)) in ticks.into_iter().enumerate() {
         check!(home.update(armed, position_m.into()) == latched, "tick {i}");
-        check!(home.home_altitude_m() == altitude_m, "tick {i}");
-        check!(home.home_m() == home_m.map(Vec3::from), "tick {i}");
+        check!(home.home().altitude_m == altitude_m, "tick {i}");
+        check!(home.home().local_m() == home_m.map(Vec3::from), "tick {i}");
     }
 }

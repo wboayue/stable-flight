@@ -45,6 +45,15 @@ forwarded unchanged, so the flight controller stays the only judge of a value. S
 failsafe, and arm decisions stay on the flight controller; the bridge translates and never
 decides. What it translates: the [bridge README](../../crates/stable-flight-bridge/README.md).
 
+Home is the flight controller's too: `LinkPublisher` keeps it from each arming (core
+`HomeTracker`) and sends it in every `Downlink::Heartbeat`, so a bridge restarted in flight
+reports the same takeoff point instead of wherever the vehicle was when it came back. PX4 and
+ArduPilot answer a reconnecting ground station the same way, from home kept on the vehicle
+(PX4's `HOME_POSITION` stream from Commander's `HomePosition`; ArduPilot's
+`GCS_MAVLINK::send_home_position` from AHRS home). In the heartbeat rather than a request after
+a reconnect (a new uplink, and a window with no home) or the 50 Hz state (bytes for a value that
+changes at arming); riding with `armed`, it never pairs one arming's state with another's home.
+
 ### Flight logs
 
 A companion saves the downlink as a flight log (`flight_log`): a header frame naming the writer

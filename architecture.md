@@ -14,10 +14,10 @@ where it goes. The [link](docs/architecture/link.md#link) between them is the bo
 * **The flight controller** owns everything that closes a loop at tick rate or that the vehicle
   needs with the companion gone: state estimation, stabilization and mixing, guidance to the
   targets it is given (hover, waypoint, land, transition, loiter), the arm gate and its checks
-  ([#136](https://github.com/wboayue/stable-flight/issues/136), planned), failsafes, home and
-  return to launch ([#468](https://github.com/wboayue/stable-flight/issues/468), planned; home is
-  tracked in the bridge today), and params. Guidance flies the current target; a horizon of the
-  current target and the next is planned
+  ([#136](https://github.com/wboayue/stable-flight/issues/136), planned), failsafes, home (the
+  takeoff point, sent on the link heartbeat for the bridge to mirror), return to launch
+  ([#468](https://github.com/wboayue/stable-flight/issues/468), planned), and params. Guidance
+  flies the current target; a horizon of the current target and the next is planned
   ([#658](https://github.com/wboayue/stable-flight/issues/658)), never a whole mission.
 * **The companion** owns everything above that horizon: mission storage, sequencing, and
   replanning ([#350](https://github.com/wboayue/stable-flight/issues/350), planned), and the
@@ -99,7 +99,7 @@ Solid arrows are dependencies, dashed ones dev-dependencies (examples and tests)
 * **`stable-flight-link`**: the flight controller ⇄ companion wire protocol ([Link](docs/architecture/link.md#link)).
   `no_std`; depends only on the core (`serde` feature).
 * **`stable-flight-mavlink`**: pure functions from core values to `mavlink` payloads, plus the
-  telemetry-only estimates they need (home, landed state, geodetic projection). Depends only on
+  telemetry-only estimates they need (landed state, geodetic projection). Depends only on
   the core and `mavlink`, so the bridge's encoding is testable without I/O and reusable by an
   onboard MAVLink option ([#156](https://github.com/wboayue/stable-flight/issues/156)).
 * **`stable-flight-bridge`**: the companion binary that translates the native link to MAVLink.

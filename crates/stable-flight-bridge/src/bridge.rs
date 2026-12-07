@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use mavlink::MavHeader;
 use mavlink::common::*;
+use stable_flight_link::stable_flight::home::Home;
 use stable_flight_link::stable_flight::{ControlMode, FlightModeReport};
 use stable_flight_link::{Control, Downlink, Uplink};
 use stable_flight_mavlink::FlatEarth;
@@ -94,6 +95,7 @@ struct FcStatus {
     mode: ControlMode,
     flight_mode: FlightModeReport,
     landed: Option<bool>,
+    home: Home,
 }
 
 /// Presents a flight controller on the native link as a MAVLink autopilot. The message-by-message
@@ -180,6 +182,7 @@ impl Bridge {
                 mode,
                 flight_mode,
                 landed,
+                home,
                 ..
             } => {
                 if alive.is_none() {
@@ -193,6 +196,7 @@ impl Bridge {
                     mode: *mode,
                     flight_mode: *flight_mode,
                     landed: *landed,
+                    home: *home,
                 });
                 self.state.on_flight_mode(flight_mode.mode);
                 self.commands
@@ -201,7 +205,8 @@ impl Bridge {
             Downlink::Param(param) => self.params.on_param(param, out),
             Downlink::State(state) => {
                 if let Some(fc) = alive {
-                    self.state.on_state(state, fc.armed, fc.mode, fc.landed);
+                    self.state
+                        .on_state(state, fc.armed, fc.mode, fc.landed, fc.home);
                 }
             }
             Downlink::Output(output) if alive.is_some() => {
