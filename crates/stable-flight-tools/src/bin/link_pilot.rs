@@ -23,7 +23,7 @@
 //! `--log <path>` saves everything the flight controller sends as a flight log
 //! (`stable_flight_link::flight_log`), which `log_to_csv` turns into a CSV. The records in it
 //! come at the flight controller's record interval (`--record-interval-ms` on the companion
-//! examples).
+//! examples). A failed log write is reported and ends the log, not the flight.
 //!
 //! It binds the bridge's link address, so run it instead of the bridge.
 //!
@@ -175,8 +175,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Read everything waiting; note home from the first state.
         let mut latest = None;
         while let Some(msg) = link.recv_message::<Downlink>(&mut buf)? {
-            if let Some(log) = &mut log {
-                log.write(&msg)?;
+            if let Some(writer) = &mut log
+                && let Err(e) = writer.write(&msg)
+            {
+                stop_logging(&mut log, &e);
             }
             match msg {
                 Downlink::State(state) => latest = Some(state.position_m),
@@ -202,8 +204,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         // Flushed every pass: Ctrl-C ends the process without unwinding, and a log loses only
         // what arrived since.
-        if let Some(log) = &mut log {
-            log.flush()?;
+        if let Some(writer) = &mut log
+            && let Err(e) = writer.flush()
+        {
+            stop_logging(&mut log, &e);
         }
         if home.is_none()
             && let Some(position_m) = latest.filter(|p| p.z.is_finite())
@@ -243,11 +247,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
+/// Reports a failed log write and drops the log: the flight goes on without it, as the bridge's
+/// does.
+fn stop_logging<W>(log: &mut Option<LogWriter<W>>, error: &std::io::Error) {
+    eprintln!("flight log failed, logging stopped: {error}");
+    *log = None;
+}
+
 #[cfg(test)]
 mod tests {
     use assert2::check;
 
     use super::*;
+
+    /// A failed log write drops the log, so the flight goes on unlogged.
+    #[test]
+    fn a_failed_log_write_drops_the_log() {
+        let mut log = Some(LogWriter::new(Vec::new(), &LogHeader::new("test", 0)).expect("header"));
+        stop_logging(&mut log, &std::io::Error::other("disk full"));
+        check!(log.is_none());
+    }
 
     /// An autotune flight lands once the run ends, however it ends, and not before.
     #[test]
