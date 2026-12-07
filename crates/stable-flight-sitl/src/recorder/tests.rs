@@ -599,3 +599,29 @@ fn a_failed_row_write_is_ignored() {
     let writer = recorder.into_writer().expect("a writer");
     check!(writer.written.len() == header_len);
 }
+
+/// On loop time, `wall_s` is each record's time since the first tick, not the host clock's, so
+/// records replayed later keep their flight's timing.
+#[test]
+fn on_loop_time_writes_each_records_time() {
+    let mut recorder =
+        CsvRecorder::on_loop_time(Some(Vec::new()), CopterColumns).expect("header written");
+    for time_ms in [0, 4, 1_234_567] {
+        let tick = RecordedTick {
+            time: Duration::from_millis(time_ms),
+            ..tick(
+                Setpoint::Attitude(AttitudeSetpoint::default()),
+                ControlInput::default(),
+            )
+        };
+        recorder.publish(&tick.as_record());
+    }
+
+    let csv = String::from_utf8(recorder.into_writer().expect("a writer")).expect("UTF-8");
+    let times: Vec<&str> = csv
+        .lines()
+        .skip(1)
+        .map(|row| row.split(',').next().expect("a time"))
+        .collect();
+    check!(times == ["0.0000", "0.0040", "1234.5670"]);
+}

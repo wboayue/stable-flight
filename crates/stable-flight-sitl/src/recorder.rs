@@ -1,10 +1,11 @@
 //! Per-tick CSV recording of a flight, for reading a run after it lands.
 //!
 //! [`CsvRecorder`] is a [`TelemetryPublisher`] that writes one row per tick: `wall_s` (seconds
-//! since the recorder was made), the loop's own fields (its measured tick time, failsafe state,
-//! and saturation: see [`CsvRecorder`]), then a [`Columns`] set's fields. Three sets ship:
-//! [`CopterColumns`], [`TailsitterColumns`], and [`QuadPlaneColumns`]. Fan it out with the
-//! link as the flight loop's telemetry, `(link, recorder)`.
+//! since the recorder was made; from the first tick, [`TelemetryRecord::time`], for one made
+//! [`on_loop_time`](CsvRecorder::on_loop_time)), the loop's own fields (its measured tick time,
+//! failsafe state, and saturation: see [`CsvRecorder`]), then a [`Columns`] set's fields. Three
+//! sets ship: [`CopterColumns`], [`TailsitterColumns`], and [`QuadPlaneColumns`]. Fan it out
+//! with the link as the flight loop's telemetry, `(link, recorder)`.
 //!
 //! [`RunMeta`] says what produced a recording (build, example, arguments, airframe, changed
 //! params), written beside it as `<stem>.meta.json`; [`ParamSnapshot`] finds the changed params.
@@ -84,7 +85,8 @@ pub trait Columns {
 ///
 /// Each row starts with the tick's loop fields, the same for every [`Columns`] set:
 ///
-/// - `wall_s`: seconds since the recorder was made.
+/// - `wall_s`: seconds since the recorder was made, or since the first tick for one made
+///   [`on_loop_time`](Self::on_loop_time).
 /// - `elapsed_s`: the measured time since the previous tick ([`TelemetryRecord::elapsed`]),
 ///   longer than the nominal period when the loop overran.
 /// - `failsafe`: which commander a failsafe let fly ([`TelemetryRecord::failsafe`]): 0 the
@@ -129,7 +131,9 @@ pub trait Columns {
 /// ```
 pub struct CsvRecorder<C: Columns, W: Write = BufWriter<File>> {
     out: Option<W>,
-    start: Instant,
+    /// When `wall_s` counts from; `None` reads it from each record's
+    /// [`time`](TelemetryRecord::time).
+    start: Option<Instant>,
     columns: C,
 }
 
@@ -153,13 +157,28 @@ impl<C: Columns, W: Write> CsvRecorder<C, W> {
     /// # Errors
     ///
     /// If the header can't be written.
-    pub fn new(mut out: Option<W>, columns: C) -> io::Result<Self> {
+    pub fn new(out: Option<W>, columns: C) -> io::Result<Self> {
+        Self::with_start(out, columns, Some(Instant::now()))
+    }
+
+    /// As [`new`](Self::new), with `wall_s` from each record's [`time`](TelemetryRecord::time)
+    /// rather than the host clock: for records replayed after the flight, as `log_to_csv` does
+    /// with a flight log.
+    ///
+    /// # Errors
+    ///
+    /// If the header can't be written.
+    pub fn on_loop_time(out: Option<W>, columns: C) -> io::Result<Self> {
+        Self::with_start(out, columns, None)
+    }
+
+    fn with_start(mut out: Option<W>, columns: C, start: Option<Instant>) -> io::Result<Self> {
         if let Some(out) = &mut out {
             writeln!(out, "wall_s,{LOOP_HEADER},{}", columns.header())?;
         }
         Ok(Self {
             out,
-            start: Instant::now(),
+            start,
             columns,
         })
     }
@@ -175,7 +194,10 @@ impl<C: Columns, W: Write> TelemetryPublisher for CsvRecorder<C, W> {
         let Some(out) = &mut self.out else {
             return;
         };
-        let wall_s = self.start.elapsed().as_secs_f32();
+        let wall_s = self
+            .start
+            .map_or(record.time, |start| start.elapsed())
+            .as_secs_f64();
         // A failed write loses diagnostics, not flight: ignore it.
         let _ = write!(out, "{wall_s:.4},")
             .and_then(|()| write_loop_fields(out, record))
