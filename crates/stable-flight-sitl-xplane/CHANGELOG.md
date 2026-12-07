@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The examples that take `--record x.csv` also write the run summary as `x.summary.json`
+  (#741): ticks, average rate, overruns, skipped ticks, and slow stretches.
+
 ### Changed
 
 - **Breaking (behavior):** `airframes::alia250()`'s plane roll rate limit is 12°/s

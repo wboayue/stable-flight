@@ -306,7 +306,9 @@ sequenceDiagram
   replaying them, since a long burst would step stale state; heavy resyncing therefore slows
   `dt`-based clocks. Feeding the pipeline the measured time instead was rejected: a stall would
   hand the integrators one huge step.
-* Returns `RunStats` (ticks, elapsed, average rate, overruns, skipped ticks).
+* Returns `RunStats` (ticks, elapsed, average rate, overruns, skipped ticks, slow stretches and
+  time slow). The examples write it beside the recording as a `RunSummary` sidecar
+  (`<stem>.summary.json`), so a run's tick rate is screened from data, not log lines.
 
 Wiring a vehicle means one implementation per trait (commander, `RealFlightVehicle`, guidance and
 stabilizer with an airframe's gains, the airframe's mixer, `LinkPublisher` via `FcLink`), a

@@ -16,7 +16,7 @@
 - **Stopping:** a kill instead of SIGTERM leaves RC with the example, so the next run fails on
   "Preexisting controller reference", and truncates capture CSVs.
 - **Disconnects:** flight examples reconnect on their own and log "Reconnected to RealFlight"
-  (`capture-state-realflight` doesn't). Heavy `ticks skipped` in the exit log makes a run
+  (`capture-state-realflight` doesn't). Heavy `skipped_ticks` in the run summary makes a run
   incomparable ([tick rate](comparable-runs.md#tick-rate)).
 - **Runtime:** a 10-minute background limit stops a loop of several long runs mid-run; run one
   per background command, or a few short (~2 min) runs in one foreground call with a long

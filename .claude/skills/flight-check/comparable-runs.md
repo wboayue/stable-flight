@@ -18,16 +18,20 @@
 
 ## Tick rate
 
-- Screen each run's `RUST_LOG=info` log with `grep "host slow"`: the runner logs each stretch
-  under 225 Hz (over 0.5 s, until back over 240 Hz) with its start, rate, and length in seconds
-  since priming, about the recorder's `wall_s`, and the stretches' total at exit.
+- Screen each run from its summary, `run-N.summary.json` beside the CSV:
+  `jq '{average_hz, nominal_hz, skipped_ticks, slow_stretches, slow_s}' run-*.summary.json`.
+  `slow_stretches` counts the stretches under 225 Hz (over 0.5 s, until back over 240 Hz), and
+  `slow_s` their total. A run with none, few skipped ticks, and `average_hz` near `nominal_hz`
+  kept time. When it had some, the `RUST_LOG=info` log's `host slow at` lines give each
+  stretch's start, rate, and length in seconds since priming (about the recorder's `wall_s`),
+  to tell whether one overlapped the event the run measures.
 - Around the event a run measures, count the `wall_s` rows per wall-clock second too, and drop
   a run below about 245 Hz there ([finding](../../../docs/findings/low-tick-rate-slows-clocks.md)).
   The recorder's `elapsed_s` is each tick's measured time since the previous one (4 ms at
   250 Hz): rows well over it place a stall to the tick.
 - A release build skips less but doesn't stop it; RealFlight's own pacing is the larger cause
   ([realflight.md](realflight.md)). The runner drops time lost to a stall over 100 ms, so heavy
-  `ticks skipped` in the exit log slows the clocks the same way.
+  `skipped_ticks` in the summary slows the clocks the same way.
 - For a run that records an estimator beside the truth, count the `wall_s` rows per wall-clock
   second over the airborne rows too (`estimator_stats`' worst second): seconds near 200 ticks
   or below, in a turn, skewed the estimate and can leave its learned gyro bias wrong, though

@@ -31,7 +31,7 @@ README owns its usage.
 | `stable-flight-link` | `no_std` FC ⇄ companion protocol: messages, COBS frames, router, publisher, `ParamServer`, `autotune` (requests, reports), `FcLink` (wires them), `UdpLink` (`std`), `loopback` (`testing`) | core (`serde`), `postcard`, `heapless`, `cobs`, `crc` |
 | `stable-flight-mavlink` | Pure builders from core values to MAVLink payloads, plus origin, home, land, and ground trackers; `testing::MockConnection` | core, `mavlink` (`emit-extensions`: struct literals need v2 extension fields) |
 | `stable-flight-bridge` | Companion binary: native link ⇄ MAVLink v2 for ground stations (FC as sysid 1/compid 1); pure `Bridge` services, `Pump` for I/O, `http` for QGC param metadata | link (`std`), core (`param-metadata`), `stable-flight-mavlink`, `mavlink`, `crc`, `serde_json`, `clap` |
-| `stable-flight-sitl` | Simulator-independent SITL: commanders (joystick, Spektrum, script), `RealTimeRunner`, `TickRate`, `ShutdownSignal`, `recorder`, `estimation` (an estimate recorded beside the truth) | core, `gilrs`, `signal-hook` |
+| `stable-flight-sitl` | Simulator-independent SITL: commanders (joystick, Spektrum, script), `RealTimeRunner`, `TickRate`, `RunSummary`, `ShutdownSignal`, `recorder`, `sidecar` (files beside a recording), `estimation` (an estimate recorded beside the truth) | core, `gilrs`, `signal-hook`, `serde_json` |
 | `stable-flight-sitl-realflight` | RealFlight backend: `RealFlightVehicle`, `ActuatorMapping`, `airframes`, `capture`, and the RealFlight examples | core, `realflight-bridge`; sitl and link as dev-dependencies |
 | `stable-flight-sitl-xplane` | X-Plane backend: `XPlaneVehicle`, `LocalOrigin`, `ActuatorMapping`, `airframes`, `sweep`, `capture`, and the X-Plane examples | core, `xplane-bridge`; sitl as a dev-dependency |
 | `stable-flight-sim` | Unpublished `no_std` deterministic simulator: copter, plane, tailsitter, and quadplane models (lockstep `StateSource` + `Actuator`), wind, perturbations, `airframes`; closed-loop tests in `tests/` (wiring in `tests/common`) | core, `libm`, `thiserror` |
@@ -389,7 +389,7 @@ Related code sits together, so a reviewer reads one behavior in one place.
    - **Agent-operable:** could an agent run, stop, and judge the change unattended? Started
      from the command line or a script, its effect visible in telemetry or a recorder column,
      its tunables exposed as params with ranges, a new tool's output and exit status parseable
-     ([design principles](architecture.md#design-principles); existing gaps #741–#743).
+     ([design principles](architecture.md#design-principles); existing gaps #742–#743).
 2. Before designing around external software (QGC, MAVLink peers, simulator clients, other
    flight stacks), verify its behavior in its source, not from memory, and record where it
    lives (module and function or parameter, no line numbers) in the issue or PR. This repo is

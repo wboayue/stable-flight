@@ -57,8 +57,8 @@ Read the file for the simulator before a run:
 3. **Watchdog** in the same command as the launch, so `$!` is the example:
    `./target/release/watch_run --pid $! --csv <scratch>/run-N.csv --floor-m … --radius-m … --timeout-s … --json > <scratch>/run-N.watch 2>&1`.
    It SIGTERMs the example on landing (disarmed after arming), drift past the radius, plane
-   flight under the floor (height above the first row), or the timeout; each limit is off
-   unless given. Per-simulator values are in [realflight.md](realflight.md) and
+   flight under the floor (height above the first row), or the timeout, then waits up to 5 s
+   for the example to exit (`--exit-wait-s`); each limit is off unless given. Per-simulator values are in [realflight.md](realflight.md) and
    [xplane.md](xplane.md). It ends last and in the foreground, with the whole command run as a
    background task, so the task's exit status is `watch_run`'s: 0 landed, 3 floor, 4 radius,
    5 timeout, 6 the example exited on its own (read its log), 1 couldn't watch. The `.watch`
@@ -66,10 +66,12 @@ Read the file for the simulator before a run:
    numbers; `watch_run`'s rustdoc has the table).
 4. **Stop with SIGTERM** (or Ctrl-C), never a kill: `ShutdownSignal` lets the vehicle hand
    control back. `--record` columns are in `stable_flight_sitl::recorder` (e.g.
-   `TailsitterColumns`). Then read the exit lines (`Ran N ticks at X Hz`, `ticks skipped`, the
-   `host slow` total). The log's first runner line, `build <commit>[-dirty.<hash>]`, names what
-   flew: quote it with the run.
-5. **Screen the tick rate** before reading anything else ([comparable-runs.md](comparable-runs.md#tick-rate)).
+   `TailsitterColumns`). On stopping, the example writes the run summary beside the CSV,
+   `<scratch>/run-N.summary.json` (`ticks`, `elapsed_s`, `nominal_hz`, `average_hz`,
+   `overruns`, `skipped_ticks`, `slow_stretches`, `slow_s`; sitl's `RunSummary`). The log's
+   first runner line, `build <commit>[-dirty.<hash>]`, names what flew: quote it with the run.
+5. **Screen the tick rate** from the summary before reading anything else
+   ([comparable-runs.md](comparable-runs.md#tick-rate)).
 6. **Report** each run as a row against the earlier ones (plane laps:
    `./target/release/lap_stats <scratch>/run-*.csv` prints the table; an estimator recorded
    beside the truth: `./target/release/estimator_stats <scratch>/run-*.csv`). Both take

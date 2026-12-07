@@ -72,11 +72,29 @@ let mut flight_loop = FlightLoop::new(commander, vehicle, guidance, stabilizer, 
 let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
 
 // Prime the loop, then tick at 250 Hz until shutdown.
-let stats = RealTimeRunner::new(250.0)
-    .expect("valid loop frequency")
-    .run(&mut flight_loop, &shutdown);
+let runner = RealTimeRunner::new(250.0).expect("valid loop frequency");
+let stats = runner.run(&mut flight_loop, &shutdown);
+// `--record flight.csv` also gets `flight.summary.json`; `None` writes nothing.
+runner.summary(&stats).write_beside(args.record.as_deref());
 ```
 
-Before the first tick the runner logs `build <commit>` at `info` (`stable_flight_sitl::BUILD`: the commit, plus `-dirty.` and a hash of any uncommitted changes to the crates, `Cargo.toml`, or `Cargo.lock`), so a run's log names what flew. `run` returns `RunStats` (ticks, elapsed, overruns, and the ticks skipped by resyncing after a stall). `run_with` takes a closure called with `&mut FlightLoop` and the `RunStats` so far before each tick, for changes that must land between ticks (param writes from a link, config swaps) and for reacting to stalls (`skipped_ticks` growing). `TickRate` watches the rate the runner achieves over a sliding window of ticks and reports the host slow from when it falls under one share of nominal until it is back over a higher one: every tick gets the nominal `dt`, so a slow host slows every `dt`-based clock. The runner keeps a `TickRate::standard` (0.5 s, slow under 90% of nominal, keeping time again over 96%), logs each slow stretch at `info` (`host slow at …`, `host keeping time at …`) with the stretches' total at shutdown, and passes the verdict in `RunStats::host_slow`, for an autotune to wait out (`Autotune::set_host_slow`). `ShutdownSignal::new()` gives an unconnected flag you can `trigger()` yourself, e.g. in tests. To set params before takeoff from the command line, as the link would, parse `--param NAME=VALUE` arguments with `cli::parse_param` and pass each to the loop's `set_param`. Pacing and shutdown behaviour are described in [`docs/architecture/flight-loop.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/flight-loop.md#real-time-loop-management).
+Before the first tick the runner logs `build <commit>` at `info` (`stable_flight_sitl::BUILD`: the commit, plus `-dirty.` and a hash of any uncommitted changes to the crates, `Cargo.toml`, or `Cargo.lock`), so a run's log names what flew. `run` returns `RunStats` (ticks, elapsed, overruns, the ticks skipped by resyncing after a stall, and the host's slow stretches and time slow), and `RealTimeRunner::summary` turns them into a `RunSummary` to write beside the recording (see **Sidecars** below). `run_with` takes a closure called with `&mut FlightLoop` and the `RunStats` so far before each tick, for changes that must land between ticks (param writes from a link, config swaps) and for reacting to stalls (`skipped_ticks` growing). `TickRate` watches the rate the runner achieves over a sliding window of ticks and reports the host slow from when it falls under one share of nominal until it is back over a higher one: every tick gets the nominal `dt`, so a slow host slows every `dt`-based clock. The runner keeps a `TickRate::standard` (0.5 s, slow under 90% of nominal, keeping time again over 96%), logs each slow stretch at `info` (`host slow at …`, `host keeping time at …`) with the stretches' total at shutdown, and passes the verdict in `RunStats::host_slow` (the totals in `slow_stretches` and `slow_time`), for an autotune to wait out (`Autotune::set_host_slow`). `ShutdownSignal::new()` gives an unconnected flag you can `trigger()` yourself, e.g. in tests. To set params before takeoff from the command line, as the link would, parse `--param NAME=VALUE` arguments with `cli::parse_param` and pass each to the loop's `set_param`. Pacing and shutdown behaviour are described in [`docs/architecture/flight-loop.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/flight-loop.md#real-time-loop-management).
+
+### Sidecars
+
+What a run reports as data sits beside its recording, in files named from the `--record` path with the extension swapped for the file's kind: `run-3.csv` gets `run-3.summary.json`, and a `*.csv` glob never matches one. The `sidecar` module holds the convention (`sidecar::path`, `sidecar::write_json`, `sidecar::rounded`):
+
+- A `.json` sidecar is one compact JSON object, and a stream is JSON Lines (`.jsonl`).
+- Keys are snake_case with unit suffixes (`elapsed_s`, `average_hz`), and a value that doesn't exist is `null`.
+- Numbers are rounded to 3 decimals.
+- Adding a key isn't breaking; renaming or removing one is.
+
+No `--record` means no sidecar, and a failed write is logged, never fatal.
+
+| Sidecar | Holds |
+|---|---|
+| `<stem>.summary.json` | `RunSummary`: `ticks`, `elapsed_s`, `nominal_hz`, `average_hz`, `overruns`, `skipped_ticks`, `slow_stretches`, `slow_s` |
+
+The RealFlight and X-Plane examples that take `--record` write the summary when the run stops, for example `{"ticks":45012,"elapsed_s":180.312,"nominal_hz":250.0,"average_hz":249.633,"overruns":2,"skipped_ticks":61,"slow_stretches":1,"slow_s":3.4}`.
 
 An autotune flight (each backend's `copter-autotune-*` example) uses the `autotune` module. Its `ThenLand` commander hovers on a script until the autotune ends, then lands and disarms on touchdown. `ThenLand::at_hover_point` says when to start the autotune, and `is_inverted` when to stop the run (a tilt past 90° in the frame the stabilizer probes in, `Tunable::probe_frame`). `HostTiming::update` passes each tick's `RunStats` to the supervisor: a gap since the last tick past `HostTiming::FREEZE_GAP` (50 ms) as `note_stall`, and `host_slow` as `set_host_slow`, logging each change (`autotune waits`, `autotune goes on`). `log_event` logs each `AutotuneEvent` and, on completion, prints the tuned gains as an airframe snippet.
