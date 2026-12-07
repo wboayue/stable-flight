@@ -27,7 +27,8 @@
 //!
 //! Rows the example recorded before exiting are read first, so a landing (or a limit) it recorded
 //! reports as one, unsignaled. Every ending but `error` also has `after_s` (since `watch_run`
-//! started) and `max_height_m` (above the first row). Status 2 is a usage error. A value that
+//! started), `max_height_m` (above the first row), and `signaled` (whether `watch_run` sent the
+//! example SIGTERM). Status 2 is a usage error. A value that
 //! isn't a number is `null`.
 //!
 //! ```text
@@ -227,6 +228,7 @@ impl Report {
             after_s,
             max_height_m,
         } = *outcome;
+        let signaled = matches!(ending, Ending::Stopped(_));
         let (status, sentence, (name, mut fields)) = match ending {
             Ending::Stopped(stop) => (
                 stop.status(),
@@ -249,6 +251,7 @@ impl Report {
         fields.extend([("after_s", after_s), ("max_height_m", max_height_m)]);
         let mut json = serde_json::Map::new();
         json.insert("outcome".into(), name.into());
+        json.insert("signaled".into(), signaled.into());
         for (key, value) in fields {
             json.insert(key.into(), json_number(value));
         }

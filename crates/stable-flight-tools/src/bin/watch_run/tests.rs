@@ -341,7 +341,7 @@ fn reports_each_ending_with_its_own_status() {
             "disarmed",
             ran(Ending::Stopped(Stop::Disarmed { distance_m: 0.164 })),
             0,
-            r#"{"outcome":"disarmed","distance_m":0.164,"after_s":412.3,"max_height_m":38.25}"#,
+            r#"{"outcome":"disarmed","distance_m":0.164,"signaled":true,"after_s":412.3,"max_height_m":38.25}"#,
         ),
         (
             "floor",
@@ -350,7 +350,7 @@ fn reports_each_ending_with_its_own_status() {
                 floor_m: 100.0,
             })),
             3,
-            r#"{"outcome":"floor","height_m":87.25,"floor_m":100.0,"after_s":412.3,"max_height_m":38.25}"#,
+            r#"{"outcome":"floor","height_m":87.25,"floor_m":100.0,"signaled":true,"after_s":412.3,"max_height_m":38.25}"#,
         ),
         (
             "radius",
@@ -359,13 +359,13 @@ fn reports_each_ending_with_its_own_status() {
                 radius_m: 9000.0,
             })),
             4,
-            r#"{"outcome":"radius","distance_m":9012.0,"radius_m":9000.0,"after_s":412.3,"max_height_m":38.25}"#,
+            r#"{"outcome":"radius","distance_m":9012.0,"radius_m":9000.0,"signaled":true,"after_s":412.3,"max_height_m":38.25}"#,
         ),
         (
             "timeout",
             ran(Ending::Stopped(Stop::Timeout { timeout_s: 1800.0 })),
             5,
-            r#"{"outcome":"timeout","timeout_s":1800.0,"after_s":412.3,"max_height_m":38.25}"#,
+            r#"{"outcome":"timeout","timeout_s":1800.0,"signaled":true,"after_s":412.3,"max_height_m":38.25}"#,
         ),
         (
             "recorded radius",
@@ -374,13 +374,13 @@ fn reports_each_ending_with_its_own_status() {
                 radius_m: 9000.0,
             })),
             4,
-            r#"{"outcome":"radius","distance_m":9012.0,"radius_m":9000.0,"after_s":412.3,"max_height_m":38.25}"#,
+            r#"{"outcome":"radius","distance_m":9012.0,"radius_m":9000.0,"signaled":false,"after_s":412.3,"max_height_m":38.25}"#,
         ),
         (
             "exited",
             ran(Ending::Exited),
             6,
-            r#"{"outcome":"exited","after_s":412.3,"max_height_m":38.25}"#,
+            r#"{"outcome":"exited","signaled":false,"after_s":412.3,"max_height_m":38.25}"#,
         ),
         (
             "error",
@@ -419,6 +419,7 @@ fn reports_a_nan_as_null() {
         max_height_m: f32::NAN,
     }));
     check!(
-        parsed(&report.json) == parsed(r#"{"outcome":"exited","after_s":1.0,"max_height_m":null}"#)
+        parsed(&report.json)
+            == parsed(r#"{"outcome":"exited","signaled":false,"after_s":1.0,"max_height_m":null}"#)
     );
 }

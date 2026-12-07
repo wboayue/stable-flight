@@ -62,7 +62,7 @@ Read the file for the simulator before a run:
    [xplane.md](xplane.md). It ends last and in the foreground, with the whole command run as a
    background task, so the task's exit status is `watch_run`'s: 0 landed, 3 floor, 4 radius,
    5 timeout, 6 the example exited on its own (read its log), 1 couldn't watch. The `.watch`
-   file holds the same ending as JSON (`outcome`, `after_s`, `max_height_m`, the limit's
+   file holds the same ending as JSON (`outcome`, `signaled`, `after_s`, `max_height_m`, the limit's
    numbers; `watch_run`'s rustdoc has the table).
 4. **Stop with SIGTERM** (or Ctrl-C), never a kill: `ShutdownSignal` lets the vehicle hand
    control back. `--record` columns are in `stable_flight_sitl::recorder` (e.g.
