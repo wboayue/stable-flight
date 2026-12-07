@@ -154,8 +154,8 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   `actuate`, and telemetry, but skips guidance, the stabilizer, and the mixer: it actuates
   `ActuatorCommand::default()` (motors off) and records `armed: false`, a neutral, idle
   setpoint at the current heading with zero control and a copter flight mode, so nothing winds
-  up on the ground. Each
-  disarmed → armed edge (including the first armed tick) re-primes guidance, then the
+  up on the ground.
+  Each disarmed → armed edge (including the first armed tick) re-primes guidance, then the
   stabilizer, from the fresh estimate, so integrals start from zero and the heading hold latches
   where the vehicle points. Armed at [ground idle](../glossary.md), `CopterStabilizer` holds its
   integrals and keeps them out of the moments for the same reason, so they neither wind up
