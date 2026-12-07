@@ -625,3 +625,34 @@ fn on_loop_time_writes_each_records_time() {
         .collect();
     check!(times == ["0.0000", "0.0040", "1234.5670"]);
 }
+
+/// Every column set records the nominal period beside the measured one, and a copter's rows
+/// carry its body-rate setpoint and all eight motor slots.
+#[test]
+fn records_the_nominal_period_and_a_copters_rate_setpoint_and_motors() {
+    let mut tick = tick(
+        Setpoint::BodyRate(BodyRateSetpoint {
+            roll_radps: 0.5,
+            pitch_radps: -0.25,
+            yaw_radps: 0.125,
+            thrust: 0.4,
+            idle: false,
+        }),
+        attitude_sticks(0.0),
+    );
+    tick.actuators.motors = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+    let lines = recorded(CopterColumns, &[tick.clone()]);
+    let copter = |name: &str| field(&lines[0], &lines[1], name).to_owned();
+    check!(copter("dt_s") == "0.00400");
+    check!([copter("sp_p"), copter("sp_q"), copter("sp_r")] == ["0.5000", "-0.2500", "0.1250"]);
+    let motors: Vec<String> = (0..8).map(|i| copter(&format!("motor_{i}"))).collect();
+    check!(
+        motors
+            == [
+                "0.1000", "0.2000", "0.3000", "0.4000", "0.5000", "0.6000", "0.7000", "0.8000"
+            ]
+    );
+
+    let lines = recorded(QuadPlaneColumns, &[tick]);
+    check!(field(&lines[0], &lines[1], "dt_s") == "0.00400");
+}
