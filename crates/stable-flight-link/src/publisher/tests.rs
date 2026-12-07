@@ -358,9 +358,10 @@ fn failed_sends_are_counted_not_returned() {
 #[test]
 fn announces_each_failsafe_change_once() {
     use FailsafeState::{AwaitingSticks, Fallback, Primary};
-    let (sticks, land) = (
+    let (sticks, land, descend) = (
         ControlInput::default(),
         ControlInput::Land(Default::default()),
+        ControlInput::Descend(Default::default()),
     );
     // (failsafe this tick, input flown, expected status text sent)
     let ticks = [
@@ -376,6 +377,8 @@ fn announces_each_failsafe_change_once() {
         (Some(Primary), land, None),
         (Some(Fallback), land, Some("Link quiet: landing")), // the fallback finishes it
         (Some(Primary), land, Some("Flying from the link")),
+        (Some(Fallback), descend, Some("Link quiet: landing")), // a lost height's descend
+        (Some(Primary), sticks, Some("Flying from the link")),
         (None, sticks, None), // no failsafe: nothing to announce
     ];
     let loopback = Loopback::<64>::new();
