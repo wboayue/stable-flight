@@ -22,7 +22,8 @@
 //!
 //! CSV and JSON (`stable_flight_tools::report`) name them `run` (the file stem), `plane_s`,
 //! `peak_sink_mps`, `handoff_dip_m` (empty or `null` for none), `roll_rms_deg`,
-//! `pitch_rms_deg`, `peak_bank_deg`, and `touchdown_m`.
+//! `pitch_rms_deg`, `peak_bank_deg`, and `touchdown_m`. A non-finite figure (markdown's `NaN`)
+//! is also empty or `null`.
 //!
 //! ```text
 //! cargo run --release --bin lap_stats -- lap-branch.csv lap-main.csv
