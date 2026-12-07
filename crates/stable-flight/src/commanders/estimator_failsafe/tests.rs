@@ -500,6 +500,7 @@ fn the_pilot_ends_the_descend_only_in_a_mode_that_needs_no_height() {
         ("an altitude hold", primary, hover(), false),
         ("a waypoint at no position", primary, hold_altitude(), false),
         ("a land at no position", primary, land_level(), false),
+        ("the pilot's own descend", primary, descend(), false),
         (
             "the fallback's attitude",
             Some(FailsafeState::Fallback),
@@ -521,6 +522,23 @@ fn the_pilot_ends_the_descend_only_in_a_mode_that_needs_no_height() {
             "{what}"
         );
     }
+}
+
+/// A descend the inner commander asks for, on a trusted estimate, gets the reaction's thrust
+/// cuts and disarms on touchdown: nothing else would disarm it.
+#[test]
+fn a_descend_the_inner_commander_asks_for_disarms_on_touchdown() {
+    let (mut failsafe, _) = failsafe_over(descend());
+    run(&mut failsafe, TRUSTED, &hovering(), 1);
+    check!(failsafe.is_descending());
+    // Still since the first tick: the hold ends and the cut starts.
+    let command = run(&mut failsafe, TRUSTED, &hovering(), STILL_TICKS - 1);
+    check!(
+        command.arm && command.input == ControlInput::Descend(DescendCommand { cut_thrust: true })
+    );
+    let command = run(&mut failsafe, TRUSTED, &hovering(), 3);
+    check!(!command.arm, "still through the cut: down");
+    check!(failsafe.holds_disarmed());
 }
 
 #[test]
