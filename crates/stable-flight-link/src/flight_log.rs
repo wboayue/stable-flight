@@ -2,13 +2,14 @@
 //!
 //! A log is a [`LogHeader`] frame, then each [`Downlink`] in the order it arrived, every one a
 //! link frame (COBS, `0x00`-delimited, with [`PROTOCOL_VERSION`](crate::PROTOCOL_VERSION) and a
-//! CRC). The records
-//! ([`Downlink::Record`]) are the log's data; status text, autotune reports, and params ride
-//! along, as a MAVLink telemetry log keeps every message.
+//! CRC) after a `0x00` of its own. The records ([`Downlink::Record`]) are the log's data;
+//! status text, autotune reports, and params ride along, as a MAVLink telemetry log keeps every
+//! message.
 //!
-//! The framing bounds the damage: a corrupted byte fails one frame's CRC, a torn write cuts
-//! one frame short, and the reader resumes at the next delimiter. A zero-filled gap (an SD
-//! card's unwritten block) reads as empty frames, which [`frames`] skips. A
+//! The framing bounds the damage: a corrupted byte fails one frame's CRC, and the reader
+//! resumes at the next delimiter. A torn write cuts one frame short; the `0x00` before the next
+//! frame ends it there, so the next frame still reads. A zero-filled gap (an SD card's
+//! unwritten block) reads as empty frames, which [`frames`] skips. A
 //! [`Record::time`](crate::Record::time) gap past the record interval shows records lost (the
 //! publisher paces records on measured time), and [`Record::tick`](crate::Record::tick) says
 //! which ticks they were.
@@ -150,8 +151,9 @@ impl Iterator for LogFrames<'_> {
     }
 }
 
-/// Writes a log: its [`LogHeader`] on creation, then each [`Downlink`] it's given, as frames.
-/// The writer buffers nothing itself; wrap a file in a `BufWriter`.
+/// Writes a log: its [`LogHeader`] on creation, then each [`Downlink`] it's given, as frames,
+/// each after a `0x00` that ends a frame torn before it. The writer buffers nothing itself;
+/// wrap a file in a `BufWriter`.
 #[cfg(feature = "std")]
 #[derive(Debug)]
 pub struct LogWriter<W> {
@@ -186,5 +188,7 @@ impl<W: std::io::Write> LogWriter<W> {
 fn write_frame<M: Message>(out: &mut impl std::io::Write, message: &M) -> std::io::Result<()> {
     let mut frame = [0u8; MAX_FRAME_LEN];
     let len = message.encode(&mut frame).map_err(std::io::Error::other)?;
+    // A delimiter first: a write torn before this one ends here instead of running into it.
+    out.write_all(&[0])?;
     out.write_all(&frame[..len])
 }
