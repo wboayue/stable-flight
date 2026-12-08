@@ -155,8 +155,8 @@ pub enum WingDesignStatus {
 /// stiff axis (stiffness above 0, a wing's pitch) a damping fitted at or below 0 is read as
 /// none, so no feedforward: the angle of attack follows the rate, and the fit splits the
 /// damping loosely between the two. On a wing that rolls into its turns, the bank a held rate
-/// builds adds a moment (through the roll-in's lag) the feedforward doesn't hold against, so the rate runs fast and keeps
-/// speeding up: there each P and I take the feedforward that ends the model's rate step
+/// builds adds a lagged moment the feedforward doesn't hold against, so the rate runs fast and
+/// keeps speeding up: there each P and I take the feedforward that ends the model's rate step
 /// (`rate_step_radps` held `rate_step_s`) no further past its target than
 /// `rate_step_max_overshoot`, no more than the model's, and P and I whose step ends further
 /// past even with none fail. On the model's feedforward the sim quadplane at 4 and 6 times its
