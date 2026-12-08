@@ -38,7 +38,8 @@ const CAPACITY: usize = 256;
 /// Fed each frame's simulator time and arrival, it reads the simulator time the window
 /// covers over the wall time it covers. It reads 1 (the host's clock) until the window spans
 /// half a second, while X-Plane is paused (its clock stands still, and the loop keeps the
-/// wall's as before), and after a jump in simulator time until the window fills again. It
+/// wall's as before), and after a jump in simulator time or a [`restart`](Self::restart)
+/// until the window fills again. It
 /// stays within [0.5, 2].
 ///
 /// `sim_time_s` is X-Plane's `total_running_time_sec`, an `f32`: its steps reach 8 ms after 18
@@ -82,6 +83,12 @@ impl ClockRatio {
             self.frames.pop_front();
         }
         self.frames.push_back((sim_time_s, arrived));
+    }
+
+    /// Starts the window over, as after a pause: for a stream that went silent, whose
+    /// simulator clock may not have run meanwhile.
+    pub(super) fn restart(&mut self) {
+        self.frames.clear();
     }
 
     /// Simulator seconds per host second over the window, or 1 (see [`ClockRatio`]).
