@@ -113,7 +113,8 @@ pub struct FusionNavConfig {
     /// The filter's own configuration: IMU noise, gates, timeouts, the accuracy each validity
     /// flag asks for, and the position hold that keeps the tilt bounded without GNSS. Must pass
     /// [`Config::validate`]. Defaults to [`Config::default`] with its tilt accuracy at
-    /// [`DEFAULT_TILT_ACCURACY_RAD`].
+    /// [`DEFAULT_TILT_ACCURACY_RAD`]. [`FusionNav::new`] replaces its heading uncertainty at the
+    /// start (`init.sigma_yaw`) with [`heading_noise_rad`](Self::heading_noise_rad).
     pub filter: Config,
     /// Standard deviation of a barometer altitude, in m. Higher: the height leans on the
     /// accelerometer, and barometer noise moves it less. Must be positive and finite. Defaults
@@ -121,9 +122,9 @@ pub struct FusionNavConfig {
     pub baro_noise_m: f32,
     /// Standard deviation of the heading read from the magnetometer, in rad. Higher: the
     /// heading leans on the gyro, and the motors' field moves it less, but a gyro bias the filter
-    /// hasn't learned turns it further off. Must be positive and finite. Defaults to
-    /// [`DEFAULT_HEADING_NOISE_RAD`], which the default
-    /// [`filter`](Self::filter)'s heading uncertainty at the start (`init.sigma_yaw`) matches.
+    /// hasn't learned turns it further off. Also the heading's standard deviation when the
+    /// filter starts, from the magnetometer readings averaged across its window. Must be
+    /// positive and finite. Defaults to [`DEFAULT_HEADING_NOISE_RAD`].
     pub heading_noise_rad: f32,
     /// How far, in rad, the magnetometer's heading may disagree with the filter's, on average,
     /// before the heading counts as untrusted: the filter's heading has gone wrong in a way its
@@ -200,18 +201,10 @@ impl Default for FusionNavConfig {
     }
 }
 
-/// fusion-nav's defaults, with the tilt accuracy a copter without GNSS keeps and the heading
-/// uncertainty a start at rest leaves.
+/// fusion-nav's defaults, with the tilt accuracy a copter without GNSS keeps.
 fn default_filter_config() -> Config {
     let mut config = Config::default();
     config.accuracy.tilt = Radians::from_radians(DEFAULT_TILT_ACCURACY_RAD);
-    // The start takes its heading from the magnetometer readings averaged across its window,
-    // whose errors fusion-nav takes as correlated over 1.3 s against the window's 2 s: worth
-    // about one reading, so seeded as uncertain as one. At fusion-nav's own 20° the first
-    // reading after the start is fused at full weight and sets the heading alone: 4.8° RMS
-    // (11.4° worst) off just after starting at rest in 20 headings, against 2.7° (6.2°); 3.2°
-    // (7.7°) at PX4's 0.3 rad heading noise (#729).
-    config.init.sigma_yaw = Radians::from_radians(DEFAULT_HEADING_NOISE_RAD);
     config
 }
 
@@ -358,10 +351,17 @@ impl FusionNav {
     /// # Panics
     ///
     /// If `config` is invalid ([`FusionNavConfig::validate`]).
-    pub fn new(config: FusionNavConfig) -> Self {
+    pub fn new(mut config: FusionNavConfig) -> Self {
         if let Err(error) = config.validate() {
             panic!("invalid FusionNavConfig: {error}");
         }
+        // The start takes its heading from the magnetometer readings averaged across its
+        // window, whose errors fusion-nav takes as correlated over 1.3 s against the window's
+        // 2 s: worth about one reading, so seeded as uncertain as one. At fusion-nav's own 20°
+        // the first reading after the start is fused at full weight and sets the heading alone:
+        // at 0.1 rad heading noise, 4.8° RMS (11.4° worst) off just after starting at rest in 20
+        // headings, against 2.7° (6.2°) seeded; 3.2° (7.7°) at PX4's 0.3 rad and 20° (#729).
+        config.filter.init.sigma_yaw = Radians::from_radians(config.heading_noise_rad);
         let Ok(mut filter) = Eskf::new(config.filter) else {
             unreachable!("validate checked the filter's config");
         };
@@ -560,8 +560,12 @@ impl FusionNav {
             let noise = HeadingNoise::from_sigma(self.config.heading_noise_rad);
             let field = MagField::body(field.x, field.y, field.z);
             let fusion = self.filter.fuse_mag_heading(time, field, noise);
-            // Only a reading the gate judged has an innovation; an adopted one (the first
-            // heading, or one taken back after a run of rejections) has nothing to disagree with.
+            // An adopted reading (one taken after a run of rejections) replaces the heading
+            // with the magnetometer's: the disagreement was with the heading just dropped.
+            if fusion.is_reset() {
+                self.heading_innovation = HeadingInnovation::default();
+            }
+            // Only a reading the gate judged has an innovation.
             let gated = fusion.test_ratio().is_some();
             let innovation = self.filter.diagnostics().mag_heading.innovation;
             if let Some(innovation_rad) = innovation
