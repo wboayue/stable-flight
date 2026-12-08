@@ -183,7 +183,12 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
   ([#563](https://github.com/wboayue/stable-flight/issues/563)); yaw rate 1.8; angle P 7.1
   roll and 6.5 pitch. The rate I terms hold up to 0.29 of moment
   (`max_integral`), past the 0.18–0.19 pitch trim. Every loop's step test rises
-  ([#538](https://github.com/wboayue/stable-flight/issues/538)).
+  ([#538](https://github.com/wboayue/stable-flight/issues/538)). Roll angle steps overshoot
+  0.04–0.11 on the + side from run to run: held for 1.5 s, a step carries the Cobra sideways
+  past 0.7 m/s, where it rolls into the drift. Neither a larger roll rate I (the rate steps'
+  overshoot rose about fivefold) nor a larger angle P (it rang) fixes that
+  ([finding](../findings/titan-cobra-hover-roll-in.md)); a shorter window for its angle steps
+  is [#781](https://github.com/wboayue/stable-flight/issues/781).
 - **Copter legs:** an uncapped 300 m leg (`flights/cobra_out_back.csv`) reaches 16.7 m/s;
   the linear loop overshot it 15–20 m. `GUID_LAT_BRK` 1.5, which stops a sim model fitted to
   its coast and top speed within 1.9 m, took one stop 5.5 m past: the velocity I kept the

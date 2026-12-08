@@ -484,8 +484,10 @@ const COBRA_MAX_AIRSPEED_MPS: f32 = 18.0;
 /// [`QuadPlaneStabilizer`](stable_flight::stabilizers::vtol::QuadPlaneStabilizer).
 ///
 /// - **Hover:** every rate and angle gain from the RealFlight design search at thrust factor
-///   0.8: at 250 Hz every loop's step test rises, and every rate and pitch step settles; roll
-///   angle leaves 1–2 of 6 steps past the band (#538, #569). The model is nose-heavy on its
+///   0.8: at 250 Hz every loop's step test rises, and every rate and pitch step settles. Roll
+///   angle steps overshoot 0.04–0.11 on the + side, varying from run to run: late in each 1.5 s
+///   step the Cobra rolls into its sideways drift, which no hover gain tried removes without a
+///   cost (`docs/findings/titan-cobra-hover-roll-in.md`). The model is nose-heavy on its
 ///   lift rotors: with equal front and rear thrust a hop pitched nose down at 155°/s (#433),
 ///   and a level hover holds front motors at 0.61 and rear at 0.54 (#438), so the pitch rate
 ///   loop holds a steady nose-up moment: 0.37 of the default mixer's range, 0.18–0.19 of this
@@ -578,8 +580,11 @@ pub fn titan_cobra() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerCon
             hover: CopterStabilizerConfig {
                 // Every gain below: the RealFlight design search (`copter-autotune-realflight
                 // --airframe titan-cobra`, 250 Hz). Step tests on this set rise in 76 ms (roll
-                // rate), 86 ms (pitch rate), 466 ms (yaw rate), 161 ms (roll angle, overshoot
-                // 0.05) and 198 ms (pitch angle, overshoot 0.04) (#538).
+                // rate), 86 ms (pitch rate), 466 ms (yaw rate), 161 ms (roll angle) and 198 ms
+                // (pitch angle, overshoot 0.04) (#538). Roll angle overshoots 0.04–0.11 on the +
+                // side from run to run, as the Cobra rolls into its drift late in the step; a
+                // larger rate I or angle P costs more than it buys
+                // (`docs/findings/titan-cobra-hover-roll-in.md`).
                 body_rate: BodyRateControllerConfig {
                     // D 0: the fit puts the motor lag under a tick, inside the 36–40 ms delay
                     // (#563); the hand tune's D 0.0123 on pitch slowed the rate loop's rise to
