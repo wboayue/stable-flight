@@ -250,7 +250,7 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
 
     /// X-Plane's simulator seconds per host second over the last second of frames, within
     /// [0.5, 2]; 1 (the host's clock) while X-Plane is silent or paused, and for half a second
-    /// after connecting, a pause, or a reset. The runner multiplies each tick's `dt` by it
+    /// after connecting, a silence, a pause, or a reset. The runner multiplies each tick's `dt` by it
     /// (`stable_flight_sitl::RealTimeRunner::run_scaled`).
     ///
     /// # Examples
@@ -352,6 +352,9 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
                 .incomplete(&self.latest, Duration::from_secs_f32(SILENCE_S));
             if let Some(silence_s) = self.liveness.frame_arrived() {
                 info!("X-Plane streaming again after {silence_s:.1} s; taking control");
+                // X-Plane's clock may have stood still through the silence (a stall or a
+                // reload): measuring across it would read the ratio near 0.
+                self.clock.restart();
                 if let Err(e) = self.take_control() {
                     self.liveness
                         .report(format_args!("Failed to take control of X-Plane: {e}"));
