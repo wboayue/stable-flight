@@ -123,10 +123,10 @@ pub fn quadcopter_x() -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, 
                     i: 0.3460,
                     d: 0.0,
                 },
-                // The yaw moment its hovers hold, 0.415–0.450 of 12 RealFlight runs (higher at
-                // higher throttle), from the first tick after arming: without it the I term
-                // builds it after liftoff, and the heading swings 6.6–7° (#712). The I term
-                // holds what the trim misses.
+                // The yaw moment its settled hovers hold (medians 0.415–0.450 over 12 RealFlight
+                // runs, higher at higher throttle), from the first tick after arming: without it
+                // the I term builds it after liftoff, and the heading swings 6.6–7° (#712, which
+                // lists the runs). The I term holds what the trim misses.
                 yaw_trim: 0.43,
                 ..BodyRateControllerConfig::default()
             },
