@@ -25,6 +25,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [RealFlight reports false body rates on the ground](realflight-ground-rates.md) | 2026-12-05 | #728, #79 |
 | [RealFlight's vertical acceleration on the ground jumps past 10% of 1 g](realflight-ground-acceleration.md) | 2026-12-06 | #728 |
 | [The QuadCopterX's thrust goes as motor command^1.85](quadcopterx-thrust.md) | 2026-12-07 | #360 |
+| [The Titan Cobra rolls into its sideways drift late in a hover angle step](titan-cobra-hover-roll-in.md) | 2026-12-08 | #569 |
 
 ## Format
 
