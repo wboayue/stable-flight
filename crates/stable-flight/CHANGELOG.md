@@ -57,7 +57,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `estimation::fusion_nav::{FusionNav, FusionNavConfig}` behind the new `fusion-nav` feature
   (#92): the board `Estimator`, over fusion-nav's error-state Kalman filter. It aligns from 2 s
   of readings, then fuses the IMU, barometer, and magnetometer. Horizontal position and velocity
-  read NaN without GNSS.
+  read NaN without GNSS. The magnetometer's heading is weighted at 0.1 rad
+  (`heading_noise_rad`), so a gyro bias the filter hasn't learned leaves the heading at most
+  8.2° off on a figure-eight after a 0.5°/s step, against 15.6° at PX4's 0.3 rad, and heading
+  health is false while the magnetometer's heading disagrees with the filter's by more than 10°
+  over a 5 s low-pass (`heading_innovation_limit_rad`, `heading_innovation_time_constant_s`;
+  #729).
 - `Sensed` and `FlyOn` (#79): a simulator backend flown on an `Estimator`, or on its true state
   with the estimator running beside it.
 - `estimation::synthetic::{SensorModel, SensorModelConfig}` (#79): IMU, barometer, and

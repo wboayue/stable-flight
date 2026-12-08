@@ -4,8 +4,9 @@ use super::*;
 use crate::estimation::MagSample;
 use crate::estimation::synthetic::{SensorModel, SensorModelConfig};
 use crate::estimation::test_support::{
-    TICK, heading_error_deg, held, hold, moved_into, ticks, tilt_error_deg, with_horizontal_of,
+    DT, TICK, heading_error_deg, held, hold, moved_into, ticks, tilt_error_deg, with_horizontal_of,
 };
+use crate::estimation::wind::specific_force_ned;
 use crate::testing::conformance::{
     BANKED_CLIMB_EAST, CLIMBING, COMBINED_RATES, HEADING_EAST, LEVEL, MOVING_NORTHEAST,
     PITCH_UP_15, ROLL_RIGHT_30, SCENARIOS, YAW_RIGHT_RATE,
@@ -555,6 +556,307 @@ fn without_a_magnetometer_or_barometer_has_tilt_alone() {
     check!(state.position_m.z.is_nan()); // no barometer to measure altitude from
 }
 
+/// The true state of a copter flying a figure-eight, `t_s` after it starts at rest over the
+/// crossing, where it waits [`ALIGN_S`] for the filter to align: a Gerono lemniscate 60 m by 30 m, climbing and descending between 15 m and 40 m,
+/// once round every 30 s after a 5 s run-up from rest, nose along the track (yaw rate up to
+/// 37°/s, tilt up to 16°). Rates and accelerations are differenced from the path; the
+/// arithmetic is in `f64` so they are exact to `f32`.
+fn figure_eight(t_s: f32) -> VehicleState {
+    use core::f64::consts::{FRAC_PI_2, TAU};
+    use nalgebra::{Matrix3, Rotation3, UnitQuaternion as Quat64, Vector3};
+
+    const HALF_LENGTH_M: f64 = 30.0;
+    const HALF_WIDTH_M: f64 = 30.0;
+    const LAP_S: f64 = 30.0;
+    const RUN_UP_S: f64 = 5.0;
+    const STEP_S: f64 = 1e-3;
+    // Where along the path, as the lemniscate's angle: π/2 at the crossing.
+    let along = |t_s: f64| {
+        let t_s = (t_s - f64::from(ALIGN_S)).max(0.0);
+        let run_up = (t_s / RUN_UP_S).clamp(0.0, 1.0);
+        // The integral of a smoothstep speed: from rest to full speed over the run-up.
+        let full_speed_s = if t_s < RUN_UP_S {
+            RUN_UP_S * (run_up.powi(3) - run_up.powi(4) / 2.0)
+        } else {
+            t_s - RUN_UP_S / 2.0
+        };
+        FRAC_PI_2 + TAU / LAP_S * full_speed_s
+    };
+    // North, east, up.
+    let position_m = |t_s: f64| {
+        let angle = along(t_s);
+        Vector3::new(
+            HALF_LENGTH_M * angle.cos(),
+            HALF_WIDTH_M * angle.sin() * angle.cos(),
+            27.5 + 12.5 * angle.sin(),
+        )
+    };
+    let acceleration_mps2 = |t_s: f64| {
+        (position_m(t_s + STEP_S) - 2.0 * position_m(t_s) + position_m(t_s - STEP_S))
+            / (STEP_S * STEP_S)
+    };
+    // Body to NED: body down against the specific force, the nose along the track.
+    let attitude = |t_s: f64| {
+        let a = acceleration_mps2(t_s);
+        let specific_force_ned = Vector3::new(a.x, a.y, -a.z - f64::from(GRAVITY));
+        let down = -specific_force_ned.normalize();
+        let angle = along(t_s);
+        let track = f64::atan2(
+            HALF_WIDTH_M * (2.0 * angle).cos(),
+            -HALF_LENGTH_M * angle.sin(),
+        );
+        let nose = Vector3::new(track.cos(), track.sin(), 0.0);
+        let right = down.cross(&nose).normalize();
+        let forward = right.cross(&down);
+        let axes = Matrix3::from_columns(&[forward, right, down]);
+        Quat64::from_rotation_matrix(&Rotation3::from_matrix_unchecked(axes))
+    };
+
+    let t_s = f64::from(t_s);
+    let body_to_ned = attitude(t_s);
+    let turn = attitude(t_s - STEP_S).inverse() * attitude(t_s + STEP_S);
+    let rates_radps = turn.scaled_axis() / (2.0 * STEP_S);
+    let velocity_mps = (position_m(t_s + STEP_S) - position_m(t_s - STEP_S)) / (2.0 * STEP_S);
+    let (roll_rad, pitch_rad, heading_rad) = body_to_ned.euler_angles();
+    let to_f32 = |v: Vector3<f64>| v.cast::<f32>();
+    VehicleState {
+        position_m: to_f32(position_m(t_s)),
+        velocity_mps: to_f32(velocity_mps),
+        acceleration_mps2: to_f32(acceleration_mps2(t_s)),
+        attitude: body_to_ned.cast::<f32>(),
+        angular_velocity_radps: to_f32(rates_radps),
+        roll_rad: roll_rad as f32,
+        pitch_rad: pitch_rad as f32,
+        heading_rad: heading_rad as f32,
+        airspeed_mps: None,
+    }
+}
+
+/// A gyro bias of `step_radps` about body z (nose right) from `at_s` on.
+#[derive(Clone, Copy)]
+struct BiasStep {
+    at_s: f32,
+    step_radps: f32,
+}
+
+const NO_BIAS_STEP: BiasStep = BiasStep {
+    at_s: f32::INFINITY,
+    step_radps: 0.0,
+};
+
+/// Each second of a figure-eight flown for `seconds` on the default synthesized sensors with
+/// `bias` added, and a motor field that grows with thrust to `motor_field` of the Earth's at
+/// 2 g, across the nose: the heading error in degrees (estimate less truth) averaged over the
+/// second, and the heading health at its end.
+fn fly_figure_eight(
+    filter: &mut FusionNav,
+    bias: BiasStep,
+    motor_field: f32,
+    seconds: f32,
+) -> Vec<(f32, bool)> {
+    let sensor_config = SensorModelConfig::default();
+    let full_thrust_field_ut =
+        Vec3::new(1.0, 1.0, 0.0).normalize() * motor_field * sensor_config.field_ned_ut.norm();
+    let mut sensors = SensorModel::new(sensor_config);
+    let mut seconds_out = Vec::new();
+    let mut error_sum_deg = 0.0;
+    let ticks_per_s = ticks(1.0);
+    for tick in 0..=ticks(seconds) {
+        let t_s = tick as f32 * DT;
+        let truth = figure_eight(t_s);
+        let dt = if tick == 0 { Duration::ZERO } else { TICK };
+        let mut frame = sensors.sample(dt, &truth);
+        if let Some(imu) = frame.imu.as_mut().filter(|_| t_s >= bias.at_s) {
+            imu.gyro_radps.z += bias.step_radps;
+        }
+        if let Some(mag) = frame.mag.as_mut() {
+            let thrust_g = specific_force_ned(&truth).norm() / GRAVITY;
+            mag.field_ut += full_thrust_field_ut * (thrust_g / 2.0);
+        }
+        let state = filter.estimate(dt, &frame);
+        error_sum_deg += wrap_angle(state.heading_rad - truth.heading_rad).to_degrees();
+        if tick > 0 && tick % ticks_per_s == 0 {
+            seconds_out.push((error_sum_deg / ticks_per_s as f32, filter.health().heading));
+            error_sum_deg = 0.0;
+        }
+    }
+    seconds_out
+}
+
+/// How many seconds after `from_s` the heading error last averaged at least `bar_deg`; 0 if
+/// it never did.
+fn last_second_over(seconds: &[(f32, bool)], from_s: usize, bar_deg: f32) -> usize {
+    (from_s..seconds.len())
+        .rev()
+        .find(|&s| seconds[s].0.abs() >= bar_deg)
+        .map_or(0, |s| s + 1 - from_s)
+}
+
+/// A gyro bias the filter didn't measure at alignment, as a temperature shift or a stalled
+/// host leaves it: the heading drifts off until the magnetometer's pull balances the drift,
+/// then comes back as the filter learns the bias.
+#[test]
+fn holds_the_heading_near_through_a_gyro_bias_step_and_recovers() {
+    const STEP_AT_S: usize = 20;
+    let bias = BiasStep {
+        at_s: STEP_AT_S as f32,
+        step_radps: 0.5_f32.to_radians(),
+    };
+    let mut filter = FusionNav::default();
+    let seconds = fly_figure_eight(&mut filter, bias, 0.0, STEP_AT_S as f32 + 160.0);
+    let after_step = &seconds[STEP_AT_S..];
+
+    // Measured 8.2° (14.7° at PX4's 0.3 rad).
+    let worst_deg = after_step.iter().map(|(e, _)| e.abs()).fold(0.0, f32::max);
+    check!(worst_deg < 10.0, "worst {worst_deg}°");
+    // Measured back within 5° for good 132 s after the step (279 s at 0.3 rad).
+    let recovered_s = last_second_over(&seconds, STEP_AT_S, 5.0);
+    check!(recovered_s < 150, "within 5° after {recovered_s} s");
+    // Never past the innovation limit, so never distrusted.
+    check!(after_step.iter().all(|&(_, healthy)| healthy));
+}
+
+/// A bias that drives the heading past the innovation limit: the heading is distrusted once
+/// the error has stood past the limit for two of the low-pass's time constants (it is trusted
+/// while the low-pass catches up: up to 17° off on this 1.5°/s bias).
+#[test]
+fn distrusts_a_heading_the_magnetometer_disagrees_with() {
+    const STEP_AT_S: usize = 20;
+    let bias = BiasStep {
+        at_s: STEP_AT_S as f32,
+        step_radps: 1.5_f32.to_radians(),
+    };
+    let mut filter = FusionNav::default();
+    let seconds = fly_figure_eight(&mut filter, bias, 0.0, 90.0);
+    let limit_deg = DEFAULT_HEADING_INNOVATION_LIMIT_RAD.to_degrees();
+    let settle_s = (2.0 * DEFAULT_HEADING_INNOVATION_TIME_CONSTANT_S) as usize;
+
+    let mut distrusted_s = 0;
+    for second in settle_s..seconds.len() {
+        let window = &seconds[second - settle_s..=second];
+        let stood_past = window.iter().all(|(e, _)| e.abs() > limit_deg);
+        let (error_deg, healthy) = seconds[second];
+        check!(
+            !(stood_past && healthy),
+            "trusted {error_deg}° off at {second} s"
+        );
+        distrusted_s += usize::from(!healthy);
+    }
+    // Measured distrusted from 37 s on, 17–23° off.
+    check!(distrusted_s > 40);
+}
+
+#[test]
+fn trusts_the_heading_through_a_figure_eight() {
+    // (motor field at 2 g, as a fraction of the Earth's; worst heading error once aligned:
+    // measured 3.3° and 5.4°)
+    for (motor_field, worst_bar_deg) in [(0.0, 5.0), (0.1, 8.0)] {
+        let mut filter = FusionNav::default();
+        let seconds = fly_figure_eight(&mut filter, NO_BIAS_STEP, motor_field, 120.0);
+        let aligned = &seconds[ALIGN_S as usize..];
+        check!(aligned.iter().all(|&(_, healthy)| healthy), "{motor_field}");
+        let worst_deg = aligned.iter().map(|(e, _)| e.abs()).fold(0.0, f32::max);
+        check!(worst_deg < worst_bar_deg, "{motor_field}: {worst_deg}° off");
+    }
+}
+
+/// The magnetometer's heading `innovation_deg` off the filter's for `seconds`, one reading
+/// every 10 ms, then whether the heading is trusted and the filtered innovation in degrees.
+fn innovation_after(
+    tracker: &mut HeadingInnovation,
+    innovation_deg: f32,
+    seconds: f32,
+) -> (bool, f32) {
+    let config = FusionNavConfig::default();
+    for _ in 0..(seconds * 100.0).round() as usize {
+        tracker.age_s += 0.01;
+        tracker.update(innovation_deg.to_radians(), &config);
+    }
+    (tracker.consistent, tracker.filtered_rad.to_degrees())
+}
+
+#[test]
+fn distrusts_the_heading_past_the_limit_and_trusts_it_under_half() {
+    // (innovation held, seconds, trusted after, filtered innovation after: within 0.5°)
+    let rows = [
+        (8.0, 30.0, true, 8.0),      // under the limit
+        (12.0, 30.0, false, 12.0),   // past it
+        (7.0, 30.0, false, 7.0),     // back under it but not under half: still distrusted
+        (4.0, 30.0, true, 4.0),      // under half: trusted again
+        (-12.0, 30.0, false, -12.0), // past it the other way
+        (0.0, 30.0, true, 0.0),
+        (f32::NAN, 1.0, true, 0.0), // not a number: ignored
+        (f32::INFINITY, 1.0, true, 0.0),
+        (f32::NEG_INFINITY, 1.0, true, 0.0),
+        (179.0, 30.0, false, 179.0),
+        (-179.0, 30.0, false, -179.0), // across 180°, the short way round: stays off
+    ];
+    let mut tracker = HeadingInnovation::default();
+    for (innovation_deg, seconds, trusted, filtered_deg) in rows {
+        let (consistent, after_deg) = innovation_after(&mut tracker, innovation_deg, seconds);
+        check!(consistent == trusted, "{innovation_deg}° for {seconds} s");
+        let off_deg = wrap_angle((after_deg - filtered_deg).to_radians()).to_degrees();
+        check!(off_deg.abs() < 0.5, "{innovation_deg}°: {after_deg}°");
+    }
+}
+
+#[test]
+fn moves_halfway_on_the_first_reading_after_a_gap() {
+    let config = FusionNavConfig::default();
+    for gap_s in [5.0, 60.0, f32::INFINITY] {
+        let mut tracker = HeadingInnovation {
+            age_s: gap_s,
+            ..Default::default()
+        };
+        tracker.update(8_f32.to_radians(), &config);
+        let after_deg = tracker.filtered_rad.to_degrees();
+        check!((after_deg - 4.0).abs() < 0.01, "{gap_s} s: {after_deg}°");
+    }
+}
+
+#[test]
+fn averages_the_innovation_over_its_time_constant() {
+    let mut tracker = HeadingInnovation::default();
+    // A first-order low-pass reaches 1 − 1/e of a step in one time constant.
+    let (_, after_deg) = innovation_after(
+        &mut tracker,
+        10.0,
+        DEFAULT_HEADING_INNOVATION_TIME_CONSTANT_S,
+    );
+    check!((after_deg - 6.32).abs() < 0.1, "{after_deg}°");
+}
+
+#[test]
+fn trusts_the_heading_again_after_a_restart() {
+    let mut filter = FusionNav::default();
+    let level = ideal_sensors(&VehicleState::default());
+    hold(&mut filter, &level, ALIGN_S);
+    // The magnetometer turns 40° away from a heading the gyro says hasn't moved.
+    let turned = VehicleState {
+        attitude: UnitQuaternion::from_euler_angles(0.0, 0.0, 40_f32.to_radians()),
+        heading_rad: 40_f32.to_radians(),
+        ..Default::default()
+    };
+    let disagreeing = SensorFrame {
+        mag: ideal_sensors(&turned).mag,
+        ..level
+    };
+    hold_on(&mut filter, &disagreeing, 3.0);
+    check!(!filter.health().heading);
+    check!(filter.heading_innovation_rad().abs() > DEFAULT_HEADING_INNOVATION_LIMIT_RAD);
+
+    // A restart takes its heading from the magnetometer: nothing left to disagree with.
+    let silent = SensorFrame {
+        imu: None,
+        ..disagreeing
+    };
+    hold_on(&mut filter, &silent, 2.0 * DEFAULT_IMU_TIMEOUT_S);
+    hold_on(&mut filter, &disagreeing, 0.1);
+    check!(filter.heading_innovation_rad().abs() < 1_f32.to_radians());
+    hold_on(&mut filter, &disagreeing, 30.0);
+    check!(filter.health() == NO_HORIZONTAL);
+}
+
 #[test]
 fn rejects_an_invalid_config() {
     let default = FusionNavConfig::default();
@@ -583,6 +885,20 @@ fn rejects_an_invalid_config() {
                 ..default
             },
             "heading_noise_rad",
+        ),
+        (
+            FusionNavConfig {
+                heading_innovation_limit_rad: 0.0,
+                ..default
+            },
+            "heading_innovation_limit_rad",
+        ),
+        (
+            FusionNavConfig {
+                heading_innovation_time_constant_s: f32::INFINITY,
+                ..default
+            },
+            "heading_innovation_time_constant_s",
         ),
         (
             FusionNavConfig {

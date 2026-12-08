@@ -13,7 +13,7 @@ use nalgebra::{Quaternion, UnitQuaternion};
 use super::complementary::{DEFAULT_AIDING_TIMEOUT_S, DEFAULT_IMU_TIMEOUT_S};
 use super::{BaroSample, Estimator, EstimatorHealth, ImuSample, SensorFrame};
 use crate::controllers::{InvalidConfig, check, check_positive};
-use crate::{GRAVITY, Vec3, VehicleState, euler_angles};
+use crate::{GRAVITY, Vec3, VehicleState, euler_angles, wrap_angle};
 
 #[cfg(test)]
 mod tests;
@@ -21,8 +21,34 @@ mod tests;
 /// Default [`FusionNavConfig::baro_noise_m`]: PX4's `EKF2_BARO_NOISE`.
 pub const DEFAULT_BARO_NOISE_M: f32 = 3.5;
 
-/// Default [`FusionNavConfig::heading_noise_rad`]: PX4's `EKF2_HEAD_NOISE`.
-pub const DEFAULT_HEADING_NOISE_RAD: f32 = 0.3;
+/// Default [`FusionNavConfig::heading_noise_rad`]: 0.1 rad (5.7°). The magnetometer's pull on
+/// the heading is what holds it against a gyro bias the filter hasn't learned, and fusion-nav
+/// discounts each reading for the error it shares with the last (its `Correlation::mag_heading`,
+/// 1.3 s): at 100 Hz, PX4's `EKF2_HEAD_NOISE` of 0.3 rad pulls about 3% of the heading error back
+/// each second. On a figure-eight after a 0.5°/s gyro bias step the heading then stands up to
+/// 15.6° off, and is back within 5° for good only after 279 s; at 0.1 rad, 8.2° and 132 s. Lower
+/// gains little (7.0° at 0.05 rad): the tilt's uncertainty, carried into the magnetic heading,
+/// sets a floor. Lower: a stronger pull, and a motor field moves the heading more (heading RMS
+/// on the figure-eight with a motor field of 10% of the Earth's at 2 g: 1.98° against 1.77° at
+/// 0.3 rad; at 30%, 5.4° against 4.4°) (#729).
+pub const DEFAULT_HEADING_NOISE_RAD: f32 = 0.1;
+
+/// Default [`FusionNavConfig::heading_innovation_limit_rad`]: 10°. On figure-eights the
+/// filtered innovation peaked at 2.7° on the synthesized magnetometer alone, and at 8.5° with a
+/// motor field of 10% of the Earth's at 2 g; one of 20% held it past 10° for 6% of the flight
+/// (#729).
+pub const DEFAULT_HEADING_INNOVATION_LIMIT_RAD: f32 = 10.0 * core::f32::consts::PI / 180.0;
+
+/// Default [`FusionNavConfig::heading_innovation_time_constant_s`]: 5 s. Each reading's
+/// innovation is 5.8° RMS on the synthesized magnetometer; filtered at 2 s it passed the limit
+/// on a figure-eight with a 10% motor field (11.3°), at 5 s it peaked at 8.5° (#729).
+pub const DEFAULT_HEADING_INNOVATION_TIME_CONSTANT_S: f32 = 5.0;
+
+/// The fraction of [`FusionNavConfig::heading_innovation_limit_rad`] the filtered innovation
+/// must fall back under before the heading is trusted again. With one bar both ways, a gyro bias
+/// step that took the heading past the limit and back switched the health 4–20 times; with
+/// this, twice (#729).
+const HEADING_RECOVERY_FRACTION: f32 = 0.5;
 
 /// Default tilt accuracy, in rad, for the filter's validity (fusion-nav's `Accuracy::tilt`):
 /// 5°. Without GNSS the tilt σ of a copter at rest after a static start peaks at 4.2° 11 s after
@@ -94,9 +120,23 @@ pub struct FusionNavConfig {
     /// to [`DEFAULT_BARO_NOISE_M`].
     pub baro_noise_m: f32,
     /// Standard deviation of the heading read from the magnetometer, in rad. Higher: the
-    /// heading leans on the gyro, and the motors' field moves it less. Must be positive and
-    /// finite. Defaults to [`DEFAULT_HEADING_NOISE_RAD`].
+    /// heading leans on the gyro, and the motors' field moves it less, but a gyro bias the filter
+    /// hasn't learned turns it further off. Must be positive and finite. Defaults to
+    /// [`DEFAULT_HEADING_NOISE_RAD`], which the default
+    /// [`filter`](Self::filter)'s heading uncertainty at the start (`init.sigma_yaw`) matches.
     pub heading_noise_rad: f32,
+    /// How far, in rad, the magnetometer's heading may disagree with the filter's, on average,
+    /// before the heading counts as untrusted: the filter's heading has gone wrong in a way its
+    /// own uncertainty doesn't show (a gyro bias it hasn't learned), or the magnetometer has
+    /// (a motor's field). Trusted again once the disagreement falls under half of it. Higher:
+    /// a larger heading error is trusted. Must be positive and finite. Defaults to
+    /// [`DEFAULT_HEADING_INNOVATION_LIMIT_RAD`].
+    pub heading_innovation_limit_rad: f32,
+    /// Time constant, in s, of the low-pass that averages the disagreement
+    /// [`heading_innovation_limit_rad`](Self::heading_innovation_limit_rad) bounds. Higher:
+    /// less magnetometer noise in it, and a later warning. Must be positive and finite.
+    /// Defaults to [`DEFAULT_HEADING_INNOVATION_TIME_CONSTANT_S`].
+    pub heading_innovation_time_constant_s: f32,
     /// Magnetic declination where the vehicle flies, in rad: how far magnetic north is east of
     /// true north. Must be finite. Defaults to 0 (headings from magnetic north).
     pub declination_rad: f32,
@@ -146,6 +186,8 @@ impl Default for FusionNavConfig {
             filter: default_filter_config(),
             baro_noise_m: DEFAULT_BARO_NOISE_M,
             heading_noise_rad: DEFAULT_HEADING_NOISE_RAD,
+            heading_innovation_limit_rad: DEFAULT_HEADING_INNOVATION_LIMIT_RAD,
+            heading_innovation_time_constant_s: DEFAULT_HEADING_INNOVATION_TIME_CONSTANT_S,
             declination_rad: 0.0,
             imu_timeout_s: DEFAULT_IMU_TIMEOUT_S,
             baro_timeout_s: DEFAULT_AIDING_TIMEOUT_S,
@@ -158,10 +200,18 @@ impl Default for FusionNavConfig {
     }
 }
 
-/// fusion-nav's defaults, with the tilt accuracy a copter without GNSS keeps.
+/// fusion-nav's defaults, with the tilt accuracy a copter without GNSS keeps and the heading
+/// uncertainty a start at rest leaves.
 fn default_filter_config() -> Config {
     let mut config = Config::default();
     config.accuracy.tilt = Radians::from_radians(DEFAULT_TILT_ACCURACY_RAD);
+    // The start takes its heading from the magnetometer readings averaged across its window,
+    // whose errors fusion-nav takes as correlated over 1.3 s against the window's 2 s: worth
+    // about one reading, so seeded as uncertain as one. At fusion-nav's own 20° the first
+    // reading after the start is fused at full weight and sets the heading alone: 4.8° RMS
+    // (11.4° worst) off just after starting at rest in 20 headings, against 2.7° (6.2°); 3.2°
+    // (7.7°) at PX4's 0.3 rad heading noise (#729).
+    config.init.sigma_yaw = Radians::from_radians(DEFAULT_HEADING_NOISE_RAD);
     config
 }
 
@@ -179,6 +229,14 @@ impl FusionNavConfig {
         )?;
         check_positive("baro_noise_m", self.baro_noise_m)?;
         check_positive("heading_noise_rad", self.heading_noise_rad)?;
+        check_positive(
+            "heading_innovation_limit_rad",
+            self.heading_innovation_limit_rad,
+        )?;
+        check_positive(
+            "heading_innovation_time_constant_s",
+            self.heading_innovation_time_constant_s,
+        )?;
         check(
             "declination_rad",
             self.declination_rad.is_finite(),
@@ -283,6 +341,8 @@ pub struct FusionNav {
     window_baro_m: Option<(f32, f32)>,
     /// Whether the filter rejected the last barometer reading.
     baro_rejected: bool,
+    /// How far the magnetometer's heading disagrees with the filter's, on average.
+    heading_innovation: HeadingInnovation,
 }
 
 impl Default for FusionNav {
@@ -321,6 +381,7 @@ impl FusionNav {
             tilt_valid_s: 0.0,
             window_baro_m: None,
             baro_rejected: false,
+            heading_innovation: HeadingInnovation::default(),
         }
     }
 
@@ -337,6 +398,15 @@ impl FusionNav {
     /// The fusion-nav filter, for its diagnostics and covariance.
     pub fn filter(&self) -> &Eskf {
         &self.filter
+    }
+
+    /// How far, in rad, the magnetometer's heading disagrees with the filter's: the heading
+    /// innovation (the magnetometer's heading less the filter's: positive where the magnetometer
+    /// reads clockwise of the filter, seen from above) through a low-pass of
+    /// [`heading_innovation_time_constant_s`](FusionNavConfig::heading_innovation_time_constant_s).
+    /// 0 until the filter has fused a magnetometer reading since it started.
+    pub fn heading_innovation_rad(&self) -> f32 {
+        self.heading_innovation.filtered_rad
     }
 
     /// Adds the tick's readings to the window, and starts the filter once it is long enough.
@@ -397,6 +467,8 @@ impl FusionNav {
     /// reading, or is seeded as unknown without one; the gyro bias is learned anew. Should the
     /// reading be refused, it aligns from a new window instead.
     fn restart(&mut self, imu: NavImuSample) {
+        // The disagreement was with the heading the filter is about to drop.
+        self.heading_innovation = HeadingInnovation::default();
         if self.filter.initialize_coarse(imu).is_err() {
             self.start_a_window();
             return;
@@ -487,7 +559,17 @@ impl FusionNav {
         if let Some(field) = mag_ut {
             let noise = HeadingNoise::from_sigma(self.config.heading_noise_rad);
             let field = MagField::body(field.x, field.y, field.z);
-            let _ = self.filter.fuse_mag_heading(time, field, noise);
+            let fusion = self.filter.fuse_mag_heading(time, field, noise);
+            // Only a reading the gate judged has an innovation; an adopted one (the first
+            // heading, or one taken back after a run of rejections) has nothing to disagree with.
+            let gated = fusion.test_ratio().is_some();
+            let innovation = self.filter.diagnostics().mag_heading.innovation;
+            if let Some(innovation_rad) = innovation
+                .and_then(|innovation| innovation.values().first().copied())
+                .filter(|_| gated)
+            {
+                self.heading_innovation.update(innovation_rad, &self.config);
+            }
         }
     }
 
@@ -603,6 +685,7 @@ impl Estimator for FusionNav {
         let time = Timestamp::from_micros(self.time_us);
         self.imu_age_s += dt_s;
         self.baro_age_s += dt_s;
+        self.heading_innovation.age_s += dt_s;
 
         let imu = frame.imu.filter(ImuSample::is_usable);
         // A reading stands for the time since the last one used, so the turn of a dropped one
@@ -651,7 +734,11 @@ impl Estimator for FusionNav {
     }
 
     /// While the IMU reports: `tilt` once the filter has held it valid for
-    /// [`tilt_hold_s`](FusionNavConfig::tilt_hold_s), and `heading` from the filter's validity;
+    /// [`tilt_hold_s`](FusionNavConfig::tilt_hold_s), and `heading` from the filter's validity
+    /// while the magnetometer agrees with it: not from when the
+    /// [filtered innovation](FusionNav::heading_innovation_rad) passes
+    /// [`heading_innovation_limit_rad`](FusionNavConfig::heading_innovation_limit_rad) until it
+    /// is back under half of that;
     /// `vertical` (height and climb rate) while the filter accepts barometer readings, within
     /// [`baro_timeout_s`](FusionNavConfig::baro_timeout_s) of the last when they stop and
     /// [`baro_rejection_timeout_s`](FusionNavConfig::baro_rejection_timeout_s) when it rejects
@@ -664,9 +751,60 @@ impl Estimator for FusionNav {
         let v = self.validity;
         EstimatorHealth {
             tilt: v.tilt && self.tilt_valid_s >= self.config.tilt_hold_s,
-            heading: v.heading,
+            heading: v.heading && self.heading_innovation.consistent,
             vertical: v.vertical_position && v.vertical_velocity,
             horizontal: v.horizontal_position && v.horizontal_velocity,
+        }
+    }
+}
+
+/// The heading innovation averaged over time, and whether it is small enough to trust the
+/// heading by. Each magnetometer reading's innovation is noisy (5.8° RMS on the synthesized
+/// sensors); what it shows on average is a heading the filter holds away from the
+/// magnetometer's.
+#[derive(Debug, Clone, Copy)]
+struct HeadingInnovation {
+    /// The low-passed innovation, in rad, wrapped to ±π.
+    filtered_rad: f32,
+    /// Seconds since the last innovation went in.
+    age_s: f32,
+    /// Whether the heading agrees with the magnetometer's, with hysteresis.
+    consistent: bool,
+}
+
+impl Default for HeadingInnovation {
+    fn default() -> Self {
+        HeadingInnovation {
+            filtered_rad: 0.0,
+            age_s: 0.0,
+            consistent: true,
+        }
+    }
+}
+
+impl HeadingInnovation {
+    /// Takes in one reading's innovation, in rad.
+    fn update(&mut self, innovation_rad: f32, config: &FusionNavConfig) {
+        if !innovation_rad.is_finite() {
+            return;
+        }
+        // First-order low-pass over the time since the last innovation, stepped along the short
+        // way round the circle, so an error near 180° whose readings land either side of it
+        // averages to 180° rather than to 0. After a gap longer than the time constant the first
+        // reading moves it halfway, not all the way: one reading is as noisy as ever.
+        let time_constant_s = config.heading_innovation_time_constant_s;
+        let interval_s = self.age_s.min(time_constant_s);
+        let blend = interval_s / (time_constant_s + interval_s);
+        let step_rad = wrap_angle(innovation_rad - self.filtered_rad);
+        self.filtered_rad = wrap_angle(self.filtered_rad + blend * step_rad);
+        self.age_s = 0.0;
+
+        let disagreement_rad = self.filtered_rad.abs();
+        let limit_rad = config.heading_innovation_limit_rad;
+        if disagreement_rad > limit_rad {
+            self.consistent = false;
+        } else if disagreement_rad < limit_rad * HEADING_RECOVERY_FRACTION {
+            self.consistent = true;
         }
     }
 }
