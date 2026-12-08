@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `capture::read_capture_with` reads a capture's own columns beside its samples, and
   `capture-state-xplane` ends each row in `wall_s`, the host's clock, so a capture shows where
   X-Plane's clock ran apart from the wall's (#701).
+- `capture-state-xplane` follows `wall_s` with X-Plane's timing datarefs: its time step
+  (`frame_rate_period_s`), smoothed frame time, requested and achieved speed ratios, ground
+  speed multiplier, time-step override, and flight time (#789).
 - The autotune examples (copter and plane) with `--record x.csv` also write the autotune's
   results as `x.autotune.jsonl` (#743): each fit, judged gain, and stage result, and every
   loop's tuned gains on completion.

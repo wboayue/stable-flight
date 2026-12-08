@@ -111,8 +111,9 @@ cargo run --release -p stable-flight-sitl-xplane --example plane-autotune-xplane
 cargo run --release -p stable-flight-sitl-xplane --example engine-sweep-xplane -- --output sweep.csv
 
 # Raw state to CSV while you fly with X-Plane's own controls (no override); stop with Ctrl-C.
-# Each row ends in wall_s, the host's clock. It only reads, so it can run beside a flight example
-# to capture that flight.
+# Each row ends in wall_s, the host's clock, then X-Plane's timing datarefs (its time step, frame
+# time, and speed ratios). It only reads, so it can run beside a flight example to capture that
+# flight.
 # Or: just capture-xplane --output capture.csv
 cargo run -p stable-flight-sitl-xplane --example capture-state-xplane -- --output capture.csv
 
