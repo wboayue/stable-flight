@@ -149,6 +149,10 @@ Code comments and docs link here instead of redefining a term.
   covariance) and weighs each reading by how much it trusts it against the estimate. An
   error-state Kalman filter (ESKF) tracks the small error of a running estimate rather than the
   estimate itself (fusion-nav's, `FusionNav`).
+- **Innovation:** how far a reading is from what the estimate says it should read (the
+  magnetometer's heading less the estimated heading). Noise averages out of it; what stays
+  says the estimate is off, or the sensor is (`FusionNav` distrusts its heading while the
+  magnetometer's innovation stays over 10°).
 - **Alignment:** an estimator's start: from readings taken at rest it finds which way is down,
   the gyro bias, and the heading, before its estimate is trusted (`FusionNav`,
   `ComplementaryFilter`: 2 s). A start in motion is coarse, trusted only once the estimate
