@@ -14,16 +14,20 @@
 //!   negated axis shows as an error near the speed flown.
 //! - **Vertical drift:** over the whole capture, and split at its highest altitude (a climb,
 //!   then a descent, for a flight that lands where it took off), the change of altitude
-//!   (`position_m.z`) against vertical speed (`velocity_mps.z`) integrated over simulator time,
-//!   and the worst 5 s window's altitude rate against its mean vertical speed. The two agree when vertical
-//!   speed is altitude's rate; a scaled or biased vertical speed drifts apart over a flight,
-//!   which the per-sample velocity check is too noisy to show. X-Plane also shows the change
-//!   of `local_y` (height above the local origin's tangent plane, which `local_vy` is the rate
-//!   of), and, for a capture with `wall_s`, the same integral and window over the host's clock
-//!   with the simulator seconds per wall second at the slowest and fastest 5 s.
-//! - **RealFlight's Euler angles** (RealFlight only) against the quaternion's, both in RealFlight's frame (before
-//!   the body rotation) and binned by RealFlight's pitch: they agree away from ±90° pitch and
-//!   fall apart near it.
+//!   (`position_m.z`) against vertical speed (`velocity_mps.z`) integrated over simulator
+//!   time, and the worst 5 s window's altitude rate against its mean vertical speed. The two
+//!   agree when vertical speed is altitude's rate; a scaled or biased vertical speed drifts
+//!   apart over a flight, which the per-sample velocity check is too noisy to show. Paused rows
+//!   add nothing.
+//!
+//!   X-Plane also shows the change of `local_y`, the local frame's height, which
+//!   `velocity_mps.z` (`local_vy`) is the rate of: a gap between it and the altitude change
+//!   is local height parting from elevation, not vertical speed. With `wall_s`, the section
+//!   shows the integral and window over the host's clock too, and the simulator seconds per
+//!   wall second over the slowest and fastest 5 s.
+//! - **RealFlight's Euler angles** (RealFlight only) against the quaternion's, both in
+//!   RealFlight's frame (before the body rotation) and binned by RealFlight's pitch: they agree
+//!   away from ±90° pitch and fall apart near it.
 //!
 //! ```text
 //! cargo run --bin check_frames -- realflight-sweep.csv
@@ -85,11 +89,13 @@ struct Sample {
     realflight_euler: Option<RealFlightEuler>,
     /// On the ground.
     grounded: bool,
-    /// X-Plane only: height above the local origin's tangent plane (`local_y`), m.
+    /// X-Plane only: height in the local frame (`local_y`), m.
     local_up_m: Option<f32>,
     /// X-Plane only: the host's clock when the sample arrived (`wall_s`), s; `None` for a
     /// capture without the column.
     wall_s: Option<f32>,
+    /// X-Plane only: paused (the simulator streams frozen values).
+    paused: bool,
     /// Body specific force (FRD, m/s²): RealFlight's as reported, turned by the body rotation;
     /// X-Plane's recovered from the converted state.
     specific_force: Vec3,
@@ -124,6 +130,7 @@ fn sample(exchange: &CapturedExchange, body_rotation: &UnitQuaternion<f32>) -> S
         grounded: s.is_touching_ground,
         local_up_m: None,
         wall_s: None,
+        paused: false,
         // The report's own: on the ground `state` has no acceleration, whatever this reads.
         specific_force: body_rotation.inverse() * Vec3::new(f.x, f.y, f.z),
         state,
@@ -144,6 +151,7 @@ fn xplane_samples(rows: &[(XPlaneSample, f32)]) -> Vec<Sample> {
                 grounded: s.on_ground,
                 local_up_m: Some(s.local_position_m[1]),
                 wall_s: wall_s.is_finite().then_some(*wall_s),
+                paused: s.paused,
                 specific_force: specific_force(&state),
                 state,
             }
@@ -326,20 +334,25 @@ fn print_drift(samples: &[Sample]) {
     let Some(peak) = highest(samples) else {
         return;
     };
-    print_span("vertical drift, whole capture", samples);
-    print_span("vertical drift, to the highest altitude", &samples[..=peak]);
-    print_span(
-        "vertical drift, from the highest altitude",
-        &samples[peak..],
-    );
+    let spans = [
+        ("whole capture", samples),
+        ("to the highest altitude", &samples[..=peak]),
+        ("from the highest altitude", &samples[peak..]),
+    ];
+    for (name, span) in spans {
+        if let Some(drift) = span_drift(span) {
+            print_span(name, &drift);
+        }
+    }
 }
 
-/// The index of the sample at the highest altitude (the first, if level); `None` without
-/// samples.
+/// The index of the sample at the highest altitude (the first, if level), skipping
+/// non-finite altitudes; `None` without a finite one.
 fn highest(samples: &[Sample]) -> Option<usize> {
     samples
         .iter()
         .enumerate()
+        .filter(|(_, s)| s.state.position_m.z.is_finite())
         .reduce(|best, next| {
             if next.1.state.position_m.z > best.1.state.position_m.z {
                 next
@@ -350,55 +363,45 @@ fn highest(samples: &[Sample]) -> Option<usize> {
         .map(|(at, _)| at)
 }
 
-/// Prints one span's vertical drift, titled `title`; nothing under two samples.
-fn print_span(title: &str, samples: &[Sample]) {
-    let (Some(first), Some(last)) = (samples.first(), samples.last()) else {
-        return;
+/// One span's vertical drift: altitude against integrated vertical speed, on each clock the
+/// capture has.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SpanDrift {
+    /// The span's first and last simulator times, s.
+    start_s: f32,
+    end_s: f32,
+    /// Altitude change over the span, m (up positive).
+    altitude_change_m: f32,
+    /// `velocity_mps.z` over simulator time.
+    sim: Drift,
+    /// `velocity_mps.z` over wall time; `None` without `wall_s`.
+    wall: Option<Drift>,
+    /// Simulator seconds per wall second over the slowest and fastest window; `None` without
+    /// `wall_s` or a window that long.
+    clock_ratio: Option<(f32, f32)>,
+    /// X-Plane only: the change of `local_y` over the span, m.
+    local_up_change_m: Option<f32>,
+}
+
+/// The [`SpanDrift`] of `samples`; `None` under two samples.
+fn span_drift(samples: &[Sample]) -> Option<SpanDrift> {
+    let [first, .., last] = samples else {
+        return None;
     };
-    if samples.len() < 2 {
-        return;
-    }
-    let altitude_change_m = last.state.position_m.z - first.state.position_m.z;
-    println!(
-        "{title}, {:.1} to {:.1} s simulator time:",
-        first.t_s, last.t_s
-    );
-    println!("  altitude change:              {altitude_change_m:.2} m");
-    if let (Some(first_up_m), Some(last_up_m)) = (first.local_up_m, last.local_up_m) {
-        println!(
-            "  local_y change:               {:.2} m",
-            last_up_m - first_up_m
-        );
-    }
-    let clocks: [(&str, Option<Drift>); 2] = [
-        ("simulator time", drift(samples, |s| Some(s.t_s))),
-        ("wall time", drift(samples, |s| s.wall_s)),
-    ];
-    for (clock, drift) in clocks {
-        let Some(drift) = drift else {
-            continue;
-        };
-        println!(
-            "  ∫climb dt, {clock:<14}  {:.2} m over {:.1} s: {}",
-            drift.climb_integral_m,
-            drift.span_s,
-            percent_of(
-                drift.climb_integral_m - altitude_change_m,
-                altitude_change_m
-            )
-        );
-        if let Some(w) = drift.worst_window {
-            println!(
-                "    worst {DRIFT_WINDOW_S:.0} s at {:.1} s: altitude rate {:.2} m/s, mean climb {:.2} m/s",
-                w.start_s, w.altitude_rate_mps, w.mean_climb_mps
-            );
-        }
-    }
-    if let Some((slowest, fastest)) = clock_ratio_range(samples) {
-        println!(
-            "  simulator s per wall s, {DRIFT_WINDOW_S:.0} s windows: {slowest:.3} to {fastest:.3}"
-        );
-    }
+    let sim_s = |s: &Sample| Some(s.t_s);
+    let climb_mps = |s: &Sample| s.state.velocity_mps.z;
+    Some(SpanDrift {
+        start_s: first.t_s,
+        end_s: last.t_s,
+        altitude_change_m: last.state.position_m.z - first.state.position_m.z,
+        sim: drift(samples, sim_s, climb_mps)?,
+        wall: drift(samples, |s| s.wall_s, climb_mps),
+        clock_ratio: clock_ratio_range(samples),
+        local_up_change_m: first
+            .local_up_m
+            .zip(last.local_up_m)
+            .map(|(first_m, last_m)| last_m - first_m),
+    })
 }
 
 /// Altitude against integrated vertical speed over a span of a capture, on one clock.
@@ -424,17 +427,21 @@ struct Window {
     mean_climb_mps: f32,
 }
 
-/// The [`Drift`] of `samples` on the clock `time_s` reads, `None` with fewer than two samples
-/// on it. Steps where the clock doesn't advance (a pause, a repeated row) add nothing.
-fn drift(samples: &[Sample], time_s: impl Fn(&Sample) -> Option<f32>) -> Option<Drift> {
+/// The [`Drift`] of `climb_mps` over `samples` on the clock `time_s` reads; `None` with fewer
+/// than two samples on it. Steps where the clock doesn't advance (a repeated row), or into or
+/// out of a paused row, add nothing.
+fn drift(
+    samples: &[Sample],
+    time_s: impl Fn(&Sample) -> Option<f32>,
+    climb_mps: impl Fn(&Sample) -> f32,
+) -> Option<Drift> {
     let timed: Vec<(f32, &Sample)> = samples
         .iter()
         .filter_map(|s| time_s(s).map(|t| (t, s)))
         .collect();
-    let (first, last) = (timed.first()?, timed.last()?);
-    if timed.len() < 2 {
+    let [first, .., last] = timed.as_slice() else {
         return None;
-    }
+    };
     // Running integral of vertical speed at each sample, m.
     let mut integral_m = Vec::with_capacity(timed.len());
     let mut total_m = 0.0;
@@ -443,9 +450,10 @@ fn drift(samples: &[Sample], time_s: impl Fn(&Sample) -> Option<f32>) -> Option<
         let [(t0, before), (t1, after)] = pair else {
             continue;
         };
-        let dt_s = (t1 - t0).max(0.0);
-        let mean_climb_mps = 0.5 * (before.state.velocity_mps.z + after.state.velocity_mps.z);
-        total_m += mean_climb_mps * dt_s;
+        if !(before.paused || after.paused) {
+            let dt_s = (t1 - t0).max(0.0);
+            total_m += 0.5 * (climb_mps(before) + climb_mps(after)) * dt_s;
+        }
         integral_m.push(total_m);
     }
     Some(Drift {
@@ -455,7 +463,8 @@ fn drift(samples: &[Sample], time_s: impl Fn(&Sample) -> Option<f32>) -> Option<
     })
 }
 
-/// The window (see [`windows`]) whose altitude rate and mean vertical speed differ most.
+/// The window (see [`windows`]) whose altitude rate and mean vertical speed differ most; the
+/// first of equals.
 fn worst_window(timed: &[(f32, &Sample)], integral_m: &[f32]) -> Option<Window> {
     let times_s: Vec<f32> = timed.iter().map(|(t, _)| *t).collect();
     let mut worst: Option<(f32, Window)> = None;
@@ -476,7 +485,7 @@ fn worst_window(timed: &[(f32, &Sample)], integral_m: &[f32]) -> Option<Window> 
 }
 
 /// Simulator seconds per wall second over the slowest and fastest [`DRIFT_WINDOW_S`] of wall
-/// time; `None` without `wall_s` or a window that long.
+/// time; `None` without `wall_s` or a window that long. A window over a pause reads low.
 fn clock_ratio_range(samples: &[Sample]) -> Option<(f32, f32)> {
     let (wall_s, sim_s): (Vec<f32>, Vec<f32>) = samples
         .iter()
@@ -509,6 +518,51 @@ fn windows(times_s: &[f32]) -> Vec<(usize, usize)> {
         pairs.push((start, end));
     }
     pairs
+}
+
+/// Prints one span's [`SpanDrift`], titled `vertical drift, <name>`.
+fn print_span(name: &str, d: &SpanDrift) {
+    let altitude_m = d.altitude_change_m;
+    println!(
+        "vertical drift, {name}, {:.1} to {:.1} s simulator time:",
+        d.start_s, d.end_s
+    );
+    println!("  altitude change:                     {altitude_m:.2} m");
+    if let Some(local_m) = d.local_up_change_m {
+        println!(
+            "  local_y change:                      {local_m:.2} m: {}",
+            percent_of(local_m - altitude_m, altitude_m)
+        );
+    }
+    print_integral("∫velocity_mps.z dt, simulator time", &d.sim, altitude_m);
+    if let Some(wall) = &d.wall {
+        print_integral("∫velocity_mps.z dt, wall time", wall, altitude_m);
+    }
+    if let Some((slowest, fastest)) = d.clock_ratio {
+        println!(
+            "  simulator s per wall s, {DRIFT_WINDOW_S:.0} s windows: {slowest:.3} to {fastest:.3}"
+        );
+    }
+}
+
+/// Prints one integral against the altitude change, and its worst window.
+fn print_integral(label: &str, drift: &Drift, altitude_change_m: f32) {
+    println!(
+        "  {label:<36} {:.2} m over {:.1} s: {}",
+        drift.climb_integral_m,
+        drift.span_s,
+        percent_of(
+            drift.climb_integral_m - altitude_change_m,
+            altitude_change_m
+        )
+    );
+    if let Some(w) = drift.worst_window {
+        println!(
+            "    worst {DRIFT_WINDOW_S:.0} s at {:.1} s: altitude rate {:.2} m/s, \
+             mean climb {:.2} m/s",
+            w.start_s, w.altitude_rate_mps, w.mean_climb_mps
+        );
+    }
 }
 
 /// `error_m` and its share of `of_m`'s size; the share left out when `of_m` is under 1 m.
@@ -554,6 +608,7 @@ mod tests {
                     grounded: false,
                     local_up_m: None,
                     wall_s: None,
+                    paused: false,
                     specific_force: Vec3::zeros(),
                     state,
                 }
@@ -676,9 +731,12 @@ mod tests {
         check!(report.body[0].count == 0);
     }
 
-    /// A vehicle sampled every 0.1 s of simulator time for `duration_s`, its altitude rising
-    /// at `altitude_rate_mps` while it reports `climb_mps`, and its wall clock running
-    /// `wall_per_sim` wall seconds per simulator second.
+    /// Start of [`climbing`]'s simulator clock, s: nonzero, so a span measured from 0 shows.
+    const START_S: f32 = 100.0;
+
+    /// A vehicle sampled every 0.1 s of simulator time from [`START_S`] for `duration_s`, its
+    /// altitude rising at `altitude_rate_mps` while it reports `climb_mps`, and its wall clock
+    /// (from 0) running `wall_per_sim` wall seconds per simulator second.
     fn climbing(
         duration_s: f32,
         altitude_rate_mps: f32,
@@ -689,16 +747,17 @@ mod tests {
         let count = (duration_s / step_s).round() as usize + 1;
         (0..count)
             .map(|i| {
-                let t_s = i as f32 * step_s;
+                let elapsed_s = i as f32 * step_s;
                 Sample {
-                    t_s,
+                    t_s: START_S + elapsed_s,
                     realflight_euler: None,
                     grounded: false,
                     local_up_m: None,
-                    wall_s: Some(t_s * wall_per_sim),
+                    wall_s: Some(elapsed_s * wall_per_sim),
+                    paused: false,
                     specific_force: Vec3::zeros(),
                     state: VehicleState {
-                        position_m: Vec3::new(0.0, 0.0, 100.0 + altitude_rate_mps * t_s),
+                        position_m: Vec3::new(0.0, 0.0, 100.0 + altitude_rate_mps * elapsed_s),
                         velocity_mps: Vec3::new(0.0, 0.0, climb_mps),
                         ..Default::default()
                     },
@@ -707,111 +766,173 @@ mod tests {
             .collect()
     }
 
-    /// Integrated vertical speed matches the altitude change when vertical speed is
-    /// altitude's rate, and falls short in proportion when it reads low; the worst window
-    /// shows both rates.
+    /// Integrated vertical speed over simulator time matches the altitude change when
+    /// vertical speed is altitude's rate, and falls short in proportion when it reads low;
+    /// the span, its ends, and the worst window show both rates.
     #[test]
     fn integrates_vertical_speed_against_altitude() {
         // altitude rate, reported climb (m/s), expected integral over 20 s (m)
         let cases = [(-4.0, -4.0, -80.0), (-5.0, -4.0, -80.0), (2.0, 2.5, 50.0)];
         for (altitude_rate_mps, climb_mps, integral_m) in cases {
-            let samples = climbing(20.0, altitude_rate_mps, climb_mps, 1.0);
-            let drift = drift(&samples, |s| Some(s.t_s)).expect("a drift");
+            let d = span_drift(&climbing(20.0, altitude_rate_mps, climb_mps, 1.0)).expect("a span");
 
-            check!((drift.span_s - 20.0).abs() < 1e-3);
+            check!(d.start_s == START_S);
+            check!((d.end_s - START_S - 20.0).abs() < 1e-3);
+            check!((d.altitude_change_m - 20.0 * altitude_rate_mps).abs() < 1e-3);
+            check!((d.sim.span_s - 20.0).abs() < 1e-3);
             check!(
-                (drift.climb_integral_m - integral_m).abs() < 1e-2,
+                (d.sim.climb_integral_m - integral_m).abs() < 1e-2,
                 "{altitude_rate_mps}"
             );
-            let window = drift.worst_window.expect("a window");
+            let window = d.sim.worst_window.expect("a window");
             check!((window.altitude_rate_mps - altitude_rate_mps).abs() < 1e-3);
             check!((window.mean_climb_mps - climb_mps).abs() < 1e-3);
+            check!(d.local_up_change_m.is_none());
         }
     }
 
-    /// The window that disagrees most is the one reported: a steady descent agreeing with
-    /// its altitude but for one 5 s stretch where vertical speed reads 1 m/s low.
+    /// The window that disagrees most is the one reported, by the gap between the rates (not
+    /// their ratio): a 4 m/s descent read 1 m/s low for 5 s, ahead of a 0.4 m/s one read at
+    /// 0.1 (a larger ratio, a smaller gap).
     #[test]
     fn finds_the_worst_window() {
-        let mut samples = climbing(30.0, -4.0, -4.0, 1.0);
+        let mut samples = climbing(40.0, -4.0, -4.0, 1.0);
+        // (altitude rate, reported climb) by elapsed time; altitude stays continuous.
+        let rates = |elapsed_s: f32| match elapsed_s {
+            e if (10.0..15.0).contains(&e) => (-4.0, -3.0),
+            e if (25.0..30.0).contains(&e) => (-0.4, -0.1),
+            _ => (-4.0, -4.0),
+        };
+        let mut altitude_m = 100.0;
         for s in &mut samples {
-            if (10.0..15.0).contains(&s.t_s) {
-                s.state.velocity_mps.z = -3.0;
-            }
+            let (altitude_rate_mps, climb_mps) = rates(s.t_s - START_S);
+            s.state.position_m.z = altitude_m;
+            s.state.velocity_mps.z = climb_mps;
+            altitude_m += altitude_rate_mps * 0.1;
         }
-        let window = drift(&samples, |s| Some(s.t_s))
-            .and_then(|d| d.worst_window)
+        let window = span_drift(&samples)
+            .and_then(|d| d.sim.worst_window)
             .expect("a window");
-
-        check!((window.start_s - 10.0).abs() < 0.15);
+        check!((window.start_s - START_S - 10.0).abs() < 0.15);
         check!((window.altitude_rate_mps + 4.0).abs() < 1e-3);
         check!((window.mean_climb_mps + 3.0).abs() < 0.1);
     }
 
-    /// On a wall clock running slower than the simulator's (1.25 simulator s per wall s),
-    /// integrating over wall time reads the descent short by the same factor, as #701's laps
-    /// could; simulator time still agrees, and the clock ratio shows it.
+    /// On a wall clock running slower than the simulator's (1.25 simulator s per wall s; #701's
+    /// X-Plane capture ran 1.05–1.19), integrating over wall time reads a climb or a descent
+    /// short by that factor; simulator time still agrees, and the clock ratio shows it.
     #[test]
     fn reads_a_slow_wall_clock() {
-        let samples = climbing(20.0, -5.0, -5.0, 0.8);
+        let d = span_drift(&climbing(20.0, -5.0, -5.0, 0.8)).expect("a span");
 
-        let sim = drift(&samples, |s| Some(s.t_s)).expect("a drift");
-        let wall = drift(&samples, |s| s.wall_s).expect("a drift");
-
-        check!((sim.climb_integral_m + 100.0).abs() < 1e-2);
+        check!((d.sim.climb_integral_m + 100.0).abs() < 1e-2);
+        let wall = d.wall.expect("wall time");
         check!((wall.climb_integral_m + 80.0).abs() < 1e-2);
+        check!((wall.span_s - 16.0).abs() < 1e-3);
         let wall_window = wall.worst_window.expect("a window");
         check!((wall_window.altitude_rate_mps + 6.25).abs() < 1e-2);
-        let (slowest, fastest) = clock_ratio_range(&samples).expect("a ratio");
+        let (slowest, fastest) = d.clock_ratio.expect("a ratio");
         check!((slowest - 1.25).abs() < 1e-3);
         check!((fastest - 1.25).abs() < 1e-3);
     }
 
-    /// A pause (simulator time frozen while rows arrive) adds nothing to the simulator-time
-    /// integral, and reads as 0 simulator s per wall s.
+    /// A pause (simulator time frozen while rows arrive) adds nothing on either clock, from
+    /// the step into its first row, and reads as 0 simulator s per wall s.
     #[test]
     fn a_pause_adds_nothing() {
         let mut samples = climbing(10.0, 0.0, 3.0, 1.0);
-        // Simulator time frozen at 2 s from the 21st row on; the wall clock keeps going.
+        // Paused from the 21st row on, at 2 s; the wall clock keeps going.
         for s in samples.iter_mut().skip(20) {
-            s.t_s = 2.0;
+            s.t_s = START_S + 2.0;
+            s.paused = true;
         }
-        let sim = drift(&samples, |s| Some(s.t_s)).expect("a drift");
-        check!((sim.climb_integral_m - 6.0).abs() < 1e-3);
-        check!(sim.worst_window.is_none());
-        let (slowest, _) = clock_ratio_range(&samples).expect("a ratio");
+        // 3 m/s up to the last unpaused row, 1.9 s in.
+        let d = span_drift(&samples).expect("a span");
+        check!((d.sim.climb_integral_m - 5.7).abs() < 1e-3);
+        check!(d.sim.worst_window.is_none());
+        let wall = d.wall.expect("wall time");
+        check!((wall.climb_integral_m - 5.7).abs() < 1e-3);
+        let (slowest, _) = d.clock_ratio.expect("a ratio");
         check!(slowest.abs() < 1e-6);
     }
 
-    /// Without two samples on a clock, or a window that long, there's nothing to report.
+    /// Two samples make a span; one doesn't, nor a clock no sample has. A span shorter than a
+    /// window has none.
     #[test]
     fn needs_two_samples_and_a_full_window() {
-        let one = climbing(0.0, 1.0, 1.0, 1.0);
-        check!(drift(&one, |s| Some(s.t_s)).is_none());
-        check!(drift(&climbing(3.0, 1.0, 1.0, 1.0), |_| None).is_none());
+        check!(span_drift(&climbing(0.0, 1.0, 1.0, 1.0)).is_none());
+        let two = span_drift(&climbing(0.1, 1.0, 1.0, 1.0)).expect("a span");
+        check!((two.sim.climb_integral_m - 0.1).abs() < 1e-4);
+        check!(drift(&climbing(3.0, 1.0, 1.0, 1.0), |_| None, |_| 0.0).is_none());
 
-        let short = drift(&climbing(3.0, 1.0, 1.0, 1.0), |s| Some(s.t_s)).expect("a drift");
-        check!(short.worst_window.is_none());
-        check!(clock_ratio_range(&climbing(3.0, 1.0, 1.0, 1.0)).is_none());
+        let short = span_drift(&climbing(3.0, 1.0, 1.0, 1.0)).expect("a span");
+        check!(short.sim.worst_window.is_none());
+        check!(short.clock_ratio.is_none());
     }
 
-    /// The error reads as a share of the altitude change, except for a change under 1 m.
+    /// Each window ends at the first sample at least 5 s after its start, whatever the
+    /// clock's origin; starts without one have none.
     #[test]
-    fn states_the_error_as_a_share_of_the_change() {
-        check!(percent_of(-2.0, -100.0) == "off by -2.00 m (-2.0%)");
-        check!(percent_of(0.5, 0.4) == "off by +0.50 m");
+    fn windows_span_at_least_five_seconds() {
+        let times_s: Vec<f32> = (0..9).map(|i| 1000.0 + i as f32 * 2.5).collect();
+        check!(windows(&times_s) == [(0, 2), (1, 3), (2, 4), (3, 5), (4, 6), (5, 7), (6, 8)]);
+        let uneven = [50.0, 51.0, 54.0, 55.5, 60.0];
+        check!(windows(&uneven) == [(0, 3), (1, 4), (2, 4)]);
+        check!(windows(&[3.0]).is_empty());
     }
 
-    /// The split falls on the highest altitude, the first of a level stretch; none without
-    /// samples.
+    /// An X-Plane capture descending 4 m/s while its local height falls 4.1 m/s: altitude
+    /// comes from `elevation`, the integral from `local_vy`, and the `local_y` change beside
+    /// them shows which one parts.
+    #[test]
+    fn shows_x_planes_local_height_beside_elevation() {
+        let raw: Vec<(XPlaneSample, f32)> = (0..=100)
+            .map(|i| {
+                let t_s = 500.0 + i as f32 * 0.1;
+                let elapsed_s = t_s - 500.0;
+                let sample = XPlaneSample {
+                    sim_time_s: t_s,
+                    quaternion: [1.0, 0.0, 0.0, 0.0],
+                    local_position_m: [0.0, 250.0 - 4.1 * elapsed_s, 0.0],
+                    local_velocity_mps: [0.0, -4.1, 0.0],
+                    elevation_m: 300.0 - 4.0 * elapsed_s,
+                    origin_deg: [35.0, -121.0],
+                    ..Default::default()
+                };
+                (sample, 2.0 * elapsed_s)
+            })
+            .collect();
+        let d = span_drift(&xplane_samples(&raw)).expect("a span");
+
+        check!((d.altitude_change_m + 40.0).abs() < 1e-3);
+        check!((d.local_up_change_m.expect("local_y") + 41.0).abs() < 1e-3);
+        check!((d.sim.climb_integral_m + 41.0).abs() < 1e-2);
+        let wall = d.wall.expect("wall_s");
+        check!((wall.span_s - 20.0).abs() < 1e-3);
+    }
+
+    /// The split falls on the highest altitude, the first of a level stretch, skipping NaN;
+    /// none without a finite altitude.
     #[test]
     fn splits_at_the_highest_altitude() {
         let mut samples = climbing(0.5, 0.0, 0.0, 1.0);
-        for (s, z) in samples.iter_mut().zip([1.0, 4.0, 9.0, 9.0, 3.0, f32::NAN]) {
+        for (s, z) in samples
+            .iter_mut()
+            .zip([f32::NAN, 4.0, 9.0, 9.0, 3.0, f32::NAN])
+        {
             s.state.position_m.z = z;
         }
         check!(highest(&samples) == Some(2));
         check!(highest(&climbing(2.0, 0.0, 0.0, 1.0)) == Some(0));
+        check!(highest(&samples[5..]).is_none());
         check!(highest(&[]).is_none());
+    }
+
+    /// The error reads as a share of the altitude change, from a change of 1 m up.
+    #[test]
+    fn states_the_error_as_a_share_of_the_change() {
+        check!(percent_of(-2.0, -100.0) == "off by -2.00 m (-2.0%)");
+        check!(percent_of(0.5, 1.0) == "off by +0.50 m (+50.0%)");
+        check!(percent_of(0.5, 0.99) == "off by +0.50 m");
     }
 }

@@ -5,9 +5,10 @@
 //! (`cargo run --bin check_frames -- --sim xplane capture.csv`). After the samples, `wall_s`
 //! is the host's clock when each arrived, seconds since the first row: against `sim_time_s` it
 //! shows where X-Plane's clock ran slower or faster than the wall's. It reads only, so it can
-//! also run beside a flight example (e.g. `quadplane-auto-xplane`) to capture its flight. Fly a mix of roll, pitch, yaw,
-//! translation, and climb, and sit still on the ground for a few seconds (the gravity check);
-//! stop with Ctrl-C. X-Plane listens on UDP 49000 by default; `--host` takes a hostname (e.g.
+//! also run beside a flight example (e.g. `quadplane-auto-xplane`) to capture its flight.
+//!
+//! Flown by hand, fly a mix of roll, pitch, yaw, translation, and climb, and sit still on the
+//! ground for a few seconds (the gravity check); stop with Ctrl-C. X-Plane listens on UDP 49000 by default; `--host` takes a hostname (e.g.
 //! `oya.local:49000`) for X-Plane on another machine.
 //!
 //! ```text
