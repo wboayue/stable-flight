@@ -67,7 +67,11 @@ Part of the [architecture overview](../../architecture.md).
     held the rate step but overshot 30° steps 0.07–0.27 at the I the design had picked; trimming
     it on flown rate steps needed two to five trims and overshot the same way; a higher P
     held the step only past P 1 and clipped the attitude steps (#640). A negative roll-in (a
-    wing that rolls out) is designed as none. τ is bisected to the quickest at which some P and I on a 16 × 12
+    wing that rolls out) is designed as none. RealFlight's Titan Cobra fits 8.1/s² and designs
+    roll P 0.482, I 5.01, FF 0: at that I the I alone ends the model's step at 1.053, and FF
+    across its range (0 to 0.59) moves it only to 1.057, so the trim sits at its floor and the
+    P and I hold the rate. Flown, its 8°/s steps end 1.00–1.02 and its 30° steps overshoot
+    0.04, where the design's FF of damping over control ran the steps 1.27 (#640). τ is bisected to the quickest at which some P and I on a 16 × 12
     grid pass, raised 15%, and the passing cell deepest inside what passes taken, its depth
     along P plus its depth along I. A depth that needs every direction at once tied along the
     X-Plane Alia's roll, which passes P 0.005–2.21 in two or three I cells, and took the
