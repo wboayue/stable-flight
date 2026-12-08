@@ -2,7 +2,8 @@
 //! writer's own columns (e.g. the throttles `engine-sweep-xplane` sends). [`write_header`] and
 //! [`write_row`] write them (the `capture-state-xplane` and `engine-sweep-xplane` examples);
 //! [`read_capture`] reads the samples back for offline checks (e.g. the frame contract,
-//! `check_frames --sim xplane`).
+//! `check_frames --sim xplane`), and [`read_capture_with`] the writer's columns beside them
+//! (e.g. `capture-state-xplane`'s `wall_s`).
 
 use std::io::{self, BufRead, Write};
 
@@ -146,19 +147,50 @@ pub enum CaptureError {
 /// assert_eq!(rows[0].body_rates_degps[0], 12.5);
 /// ```
 pub fn read_capture(reader: impl BufRead) -> Result<Vec<XPlaneSample>, CaptureError> {
+    let rows = read_capture_with(reader, &[])?;
+    Ok(rows.into_iter().map(|(sample, _)| sample).collect())
+}
+
+/// Reads the samples of a capture as [`read_capture`] does, each with the values of the
+/// writer's own `extra` columns, in `extra`'s order. An extra column the header lacks reads NaN
+/// in every row, so a reader can take captures written before the column existed.
+///
+/// # Errors
+///
+/// As [`read_capture`]; also when an extra value isn't a number.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight_sitl_xplane::XPlaneSample;
+/// use stable_flight_sitl_xplane::capture::{read_capture_with, write_header, write_row};
+///
+/// let mut csv = Vec::new();
+/// write_header(&mut csv, &["wall_s"]).unwrap();
+/// write_row(&mut csv, &XPlaneSample::default(), &[0.25]).unwrap();
+///
+/// let rows = read_capture_with(csv.as_slice(), &["wall_s", "throttle0"]).unwrap();
+/// assert_eq!(rows[0].1[0], 0.25);
+/// assert!(rows[0].1[1].is_nan());
+/// ```
+pub fn read_capture_with(
+    reader: impl BufRead,
+    extra: &[&str],
+) -> Result<Vec<(XPlaneSample, Vec<f32>)>, CaptureError> {
     let mut lines = reader.lines();
     let header = lines.next().ok_or(CaptureError::NoHeader)??;
     let names: Vec<&str> = header.split(',').map(str::trim).collect();
+    let position = |name: &str| names.iter().position(|n| *n == name);
     let columns = COLUMNS
         .iter()
         .map(|column| {
-            let at = names
-                .iter()
-                .position(|n| *n == column.name)
+            let at = position(column.name)
                 .ok_or_else(|| CaptureError::MissingColumn(column.name.to_string()))?;
             Ok((at, column))
         })
         .collect::<Result<Vec<_>, CaptureError>>()?;
+    let extra_columns: Vec<(Option<usize>, &str)> =
+        extra.iter().map(|name| (position(name), *name)).collect();
 
     let mut rows = Vec::new();
     let mut lines = lines.enumerate().peekable();
@@ -172,17 +204,23 @@ pub fn read_capture(reader: impl BufRead) -> Result<Vec<XPlaneSample>, CaptureEr
         if fields.len() < names.len() && lines.peek().is_none() {
             break;
         }
+        let parse = |at: usize, name: &str| {
+            let text = fields.get(at).copied().unwrap_or("").trim();
+            text.parse::<f32>().map_err(|_| CaptureError::BadValue {
+                line: index + 2,
+                column: name.to_string(),
+                value: text.to_string(),
+            })
+        };
         let mut sample = XPlaneSample::default();
         for &(at, column) in &columns {
-            let text = fields.get(at).copied().unwrap_or("").trim();
-            let value = text.parse().map_err(|_| CaptureError::BadValue {
-                line: index + 2,
-                column: column.name.to_string(),
-                value: text.to_string(),
-            })?;
-            (column.set)(&mut sample, value);
+            (column.set)(&mut sample, parse(at, column.name)?);
         }
-        rows.push(sample);
+        let extras = extra_columns
+            .iter()
+            .map(|&(at, name)| at.map_or(Ok(f32::NAN), |at| parse(at, name)))
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.push((sample, extras));
     }
     Ok(rows)
 }

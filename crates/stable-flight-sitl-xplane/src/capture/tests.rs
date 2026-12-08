@@ -79,3 +79,27 @@ fn reports_bad_captures() {
     let cut = format!("{header}{}\n{}", row(&sample()), "1,2,3");
     check!(read_capture(cut.as_bytes()).expect("valid capture").len() == 1);
 }
+
+/// Extra columns read back by name beside each sample, in the order asked; one the header
+/// lacks reads NaN, and a bad extra value is an error naming its column.
+#[test]
+fn reads_extra_columns_by_name() {
+    let mut csv = Vec::new();
+    write_header(&mut csv, &["wall_s", "phase"]).expect("header");
+    write_row(&mut csv, &sample(), &[7777.25, 2.0]).expect("row");
+
+    let rows = read_capture_with(csv.as_slice(), &["phase", "missing", "wall_s"]).expect("valid");
+
+    assert!(rows.len() == 1);
+    check!(rows[0].0 == sample());
+    check!(rows[0].1[0] == 2.0);
+    check!(rows[0].1[1].is_nan());
+    check!(rows[0].1[2] == 7777.25);
+
+    let mut bad = String::from_utf8(csv).expect("utf-8");
+    bad = bad.replace("7777.25", "fast");
+    check!(matches!(
+        read_capture_with(bad.as_bytes(), &["wall_s"]),
+        Err(CaptureError::BadValue { column, .. }) if column == "wall_s"
+    ));
+}
