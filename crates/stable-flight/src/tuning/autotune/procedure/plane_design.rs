@@ -1,6 +1,6 @@
 //! A plane design stage: see [`PlaneDesign`].
 
-use super::{Action, MAX_MEASURE_STOPS};
+use super::Action;
 use crate::stabilizers::plane::PlaneAxisGains;
 use crate::tuning::autotune::side::Decide;
 use crate::tuning::autotune::{AutotuneAbort, Outcome, PlaneDesignPlan};
@@ -243,11 +243,11 @@ impl PlaneDesign {
         self.fit()
     }
 
-    /// A probe a slow host spoiled: `retry`, or fail the stage at `MAX_MEASURE_STOPS` in a
-    /// row.
+    /// A probe a slow host spoiled: `retry`, or fail the stage at the plan's `max_stalled` in
+    /// a row.
     fn again(&mut self, retry: Action<PlaneAxisGains>) -> Action<PlaneAxisGains> {
         self.stops += 1;
-        if self.stops >= MAX_MEASURE_STOPS {
+        if self.stops >= self.plan.max_stalled {
             return Action::Fail(AutotuneAbort::Stalled);
         }
         retry

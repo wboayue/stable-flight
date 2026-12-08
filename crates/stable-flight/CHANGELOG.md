@@ -197,6 +197,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking:** a plane design stage runs a fit or verify step that a slow host stopped again
+  up to `PlaneDesignPlan::max_stalled` in a row, the plane step tests' stall budget (10), where
+  it failed `Stalled` at 3 (#777). RealFlight's 0.5 s dips every 2–5 s stopped three Titan
+  Cobra pitch verify steps in a row on two of four design runs. A `PlaneDesignPlan` built
+  field by field needs the new field.
 - **Breaking (behavior):** `CopterGuidance` starts no touchdown hold while the vehicle crosses
   at `GroundConfig::max_horizontal_mps` or faster (param `GUID_GND_XY_SPD`, 1.5 m/s, PX4's
   `LNDMC_XY_VEL_MAX`) (#720). A fast leg down to a low waypoint, which the vehicle can't follow

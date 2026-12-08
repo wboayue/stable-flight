@@ -18,8 +18,8 @@ mod search;
 #[cfg(test)]
 mod tests;
 
-/// Fits in a row a slow host may stop before the stage fails: the step tests' clip budget
-/// (`StepTestPlan::max_invalid`).
+/// Fits in a row a slow host may stop before a copter design stage fails: the step tests' clip
+/// budget (`StepTestPlan::max_invalid`).
 const MAX_MEASURE_STOPS: usize = 3;
 
 /// Most times a stage lowers its start: a search's that won't settle, a rate design's whose fit

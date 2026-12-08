@@ -220,8 +220,9 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
     0.234–0.445 s. Each run's own gains ended 8°/s steps 1.00–1.05 and overshot 30° steps at
     most 0.044, so the spread doesn't reach the steps. The airframe flies each gain's median:
     roll P 0.482 I 5.01 FF 0.057, `PSTAB_TC_X` 0.257 s; pitch P 0.29 I 5.01 FF 0.248,
-    `PSTAB_TC_Y` 0.226 s. Two more runs failed their pitch stage on `Stalled`: RealFlight's
-    short host-slow dips spoiled three verify steps in a row
+    `PSTAB_TC_Y` 0.226 s. RealFlight's short host-slow dips stop verify steps, three in a
+    row on two of the runs; a design stage runs each again, up to
+    `PlaneDesignPlan::max_stalled` (10) in a row
     ([#777](https://github.com/wboayue/stable-flight/issues/777)). A run without a
     `complete` line gives no gains.
   - **Pitch:** stiff (53.5–55.2/s²), lightly damped (3.1–4.4/s); I 5.01 every run,
