@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `copter-auto-realflight --gyro-bias-step-degps <°/s>` (#729): a gyro bias about body z added
+  to the estimator's readings from `--gyro-bias-step-at-s` (30 s) on, to see its heading drift,
+  distrust, and recovery.
 - The autotune examples (copter and plane) with `--record x.csv` also write the autotune's
   results as `x.autotune.jsonl` (#743): each fit, judged gain, and stage result, and every
   loop's tuned gains on completion.
