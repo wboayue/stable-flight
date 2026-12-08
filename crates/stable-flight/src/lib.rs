@@ -1991,7 +1991,9 @@ pub struct TelemetryRecord<'a> {
     /// sum of each later tick's [`elapsed`](Self::elapsed). A log's timestamp; saturates at
     /// `Duration::MAX`.
     pub time: Duration,
-    /// Nominal loop period (`1 / target frequency`), not measured elapsed time.
+    /// The tick's `dt`, as the runner passed it: the nominal loop period (`1 / target
+    /// frequency`), or that period scaled to a simulator's clock (sitl's
+    /// `RealTimeRunner::run_scaled`); not measured elapsed time.
     pub dt: Duration,
     /// Measured time since the previous tick started, as the caller reported it to
     /// [`FlightLoop::step_timed`]; `dt` from [`FlightLoop::step`]. Longer than `dt` when the loop

@@ -11,8 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `RealTimeRunner::run_scaled` (#789): `run_with`, each tick's `dt` the period times a scale
   read from the loop, for a simulator whose clock runs apart from the host's (X-Plane's
-  `XPlaneVehicle::clock_ratio`). `RunStats::loop_time` and `RunSummary`'s `loop_s` sum the
-  `dt`s given.
+  `XPlaneVehicle::clock_ratio`). `RunSummary`'s `loop_s` sums the `dt`s given.
 - `runner::RunSummary` (#741): a run's ticks, elapsed and average rate against nominal,
   overruns, skipped ticks, and the host's slow stretches and time slow as data.
   `RealTimeRunner::summary` makes it from the returned `RunStats`, and
@@ -59,8 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wing fit's roll-in and the lag it builds over, and the wing fit's log line reports them: a
   struct literal needs them.
 - **Breaking:** `RunStats` gains `slow_stretches` and `slow_time` (#741), the host's slow
-  stretches so far and the time spent in them: a `RunStats` struct literal needs them or
-  `..Default::default()`.
+  stretches so far and the time spent in them, and `loop_time` (#789), the `dt`s given summed:
+  a `RunStats` struct literal needs them or `..Default::default()`.
 - **Breaking:** every recording ends its loop fields with `dt_s`, the nominal period, which
   moves each `Columns` set's columns one to the right; `CopterColumns` ends with the body-rate
   setpoint (`sp_p`, `sp_q`, `sp_r`) and the eight motor slots (`motor_0`..`motor_7`) (#407), so

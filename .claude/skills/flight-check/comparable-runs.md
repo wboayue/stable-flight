@@ -49,7 +49,8 @@
 ## Explaining a trace
 
 Before suspecting a bug, replay the recorder CSV through the real component (state rebuilt
-from the view angles, nominal `dt` per tick) and compare its output with the recorded
+from the view angles, each tick's `dt_s`: nominal on RealFlight, scaled to X-Plane's clock
+on X-Plane) and compare its output with the recorded
 setpoint; the hover guidance reproduces it exactly (#405). Plot a run with
 `just plot --record <csv> <out.png>` (time series and a ground track; `--from`/`--to` in
 seconds).
