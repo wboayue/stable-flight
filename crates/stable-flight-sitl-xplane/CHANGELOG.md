@@ -28,6 +28,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `plane-autotune-xplane` holds the Alia's roll design and step tests to the plane default's
   clip: at the 12°/s roll rate limit the sim Alia's roll steps don't clip (#694).
 
+### Fixed
+
+- **Breaking (behavior):** `vehicle_state`'s vertical speed includes the earth's curvature
+  under X-Plane's flat local frame: `local_vy` + (r · v)/R, r and v the horizontal local
+  position and velocity (#701). Flying away from local (0, 0) the vehicle climbs faster than
+  `local_vy` reads, up to 0.4 m/s at 50 m/s 56 km out (Oceano's local origin), which TECS and
+  the altitude loops now see; over an Alia lap, vertical speed integrated over simulator time
+  matches the elevation change within 0.1 m, where it was 4 m off.
+
 ## [0.3.0] - 2026-11-12
 
 ### Added

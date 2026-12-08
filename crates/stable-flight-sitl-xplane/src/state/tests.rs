@@ -120,3 +120,44 @@ fn reads_the_spike_quaternion() {
     check!((state.pitch_rad.to_degrees() - 21.65).abs() < 0.5);
     check!((state.heading_rad.to_degrees().rem_euclid(360.0) - 179.21).abs() < 0.5);
 }
+
+/// Vertical speed adds the curvature's rate under X-Plane's flat local frame: (r · v)/R, r and
+/// v the horizontal local position and velocity. Flying away from local (0, 0) the surface
+/// falls away, so elevation climbs faster than `local_vy`; toward it, slower; across it, or at
+/// it, not at all. Measured on #701's Alia capture: `local_y` − elevation followed
+/// −Δ(d²)/2R within 0.4 m over a 30 m swing.
+#[test]
+fn adds_the_curvature_to_vertical_speed() {
+    let r_m = 6_371_000.0;
+    // (local position [x east, y, z south] m, local velocity m/s, expected up m/s)
+    let rows = [
+        // 34.2 km east, 44.0 km south: 50 m/s west, toward (0, 0).
+        (
+            [34_200.0, 300.0, 44_000.0],
+            [-50.0, 0.0, 0.0],
+            -50.0 * 34_200.0 / r_m,
+        ),
+        // Same place, 50 m/s south, away: plus a 2 m/s local climb.
+        (
+            [34_200.0, 300.0, 44_000.0],
+            [0.0, 2.0, 50.0],
+            2.0 + 50.0 * 44_000.0 / r_m,
+        ),
+        // Crossing: velocity at right angles to the position.
+        ([10_000.0, 300.0, 0.0], [0.0, -3.0, 40.0], -3.0),
+        // At the local origin.
+        ([0.0, 300.0, 0.0], [30.0, 1.0, -40.0], 1.0),
+    ];
+    for (position, velocity, up_mps) in rows {
+        let sample = XPlaneSample {
+            quaternion: [1.0, 0.0, 0.0, 0.0],
+            local_position_m: position,
+            local_velocity_mps: velocity,
+            ..Default::default()
+        };
+        let state = vehicle_state(&sample, Vec2::zeros());
+        assert_relative_eq!(state.velocity_mps.z, up_mps, epsilon = 1e-5);
+        check!(state.velocity_mps.x == -velocity[2], "{position:?}");
+        check!(state.velocity_mps.y == velocity[0], "{position:?}");
+    }
+}

@@ -20,9 +20,9 @@
 //!   apart over a flight, which the per-sample velocity check is too noisy to show. Paused rows
 //!   add nothing.
 //!
-//!   X-Plane also shows the change of `local_y`, the local frame's height, which
-//!   `velocity_mps.z` (`local_vy`) is the rate of: a gap between it and the altitude change
-//!   is local height parting from elevation, not vertical speed. With `wall_s`, the section
+//!   X-Plane also shows the change of `local_y`, the flat local frame's height, which parts
+//!   from elevation by the earth's curvature; `velocity_mps.z` adds the curvature's rate to
+//!   `local_vy`, so its integral follows elevation, not `local_y`. With `wall_s`, the section
 //!   shows the integral and window over the host's clock too, and the simulator seconds per
 //!   wall second over the slowest and fastest 5 s.
 //! - **RealFlight's Euler angles** (RealFlight only) against the quaternion's, both in
