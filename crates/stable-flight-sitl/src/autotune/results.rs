@@ -476,6 +476,9 @@ pub enum FitRecord {
         /// Roll acceleration per rad of bank, toward the bank, in 1/s²: positive on a wing
         /// that rolls into its turns; 0 on an axis fitted with angle of attack (pitch).
         roll_in_per_s2: Option<f64>,
+        /// How long the roll-in takes to build after the bank, in s; 0 on an axis fitted with
+        /// angle of attack (pitch).
+        roll_in_lag_s: Option<f64>,
         /// Rate acceleration per rad/s of body rate, against the rate, in 1/s.
         damping_per_s: Option<f64>,
         /// Rate acceleration per unit moment at full surface, in rad/s².
@@ -506,6 +509,7 @@ impl From<&WingModel> for FitRecord {
         Self::Wing {
             stiffness_per_s2: rounded(model.stiffness_per_s2),
             roll_in_per_s2: rounded(model.roll_in_per_s2),
+            roll_in_lag_s: rounded(model.roll_in_lag_s),
             damping_per_s: rounded(model.damping_per_s),
             control_radps2: rounded(model.control_radps2),
             lag_s: rounded(model.lag_s),

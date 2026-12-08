@@ -155,7 +155,7 @@ pub enum WingDesignStatus {
 /// stiff axis (stiffness above 0, a wing's pitch) a damping fitted at or below 0 is read as
 /// none, so no feedforward: the angle of attack follows the rate, and the fit splits the
 /// damping loosely between the two. On a wing that rolls into its turns, the bank a held rate
-/// builds adds a moment the feedforward doesn't hold against, so the rate runs fast and keeps
+/// builds adds a moment (through the roll-in's lag) the feedforward doesn't hold against, so the rate runs fast and keeps
 /// speeding up: there each P and I take the feedforward that ends the model's rate step
 /// (`rate_step_radps` held `rate_step_s`) no further past its target than
 /// `rate_step_max_overshoot`, no more than the model's, and P and I whose step ends further
@@ -187,6 +187,7 @@ pub enum WingDesignStatus {
 /// let model = WingModel {
 ///     stiffness_per_s2: 0.0,
 ///     roll_in_per_s2: 0.0,
+///     roll_in_lag_s: 0.0,
 ///     damping_per_s: 8.0,
 ///     control_radps2: 40.0,
 ///     lag_s: 0.02,
@@ -267,6 +268,8 @@ impl WingDesign {
         let model = WingModel {
             damping_per_s: model.damping_per_s.max(0.0),
             roll_in_per_s2: model.roll_in_per_s2.max(0.0),
+            // NaN-safe: a lag that isn't above 0 is none.
+            roll_in_lag_s: model.roll_in_lag_s.max(0.0),
             ..model
         };
         let [least_s, most_s] = config.time_constant_range_s;
@@ -290,7 +293,8 @@ impl WingDesign {
         }
     }
 
-    /// The model the design flies: the fit's, with a damping or roll-in below 0 read as none.
+    /// The model the design flies: the fit's, with a damping, roll-in, or roll-in lag below 0
+    /// read as none.
     ///
     /// # Examples
     ///
@@ -316,6 +320,7 @@ impl WingDesign {
     /// let fitted = WingModel {
     ///     stiffness_per_s2: 0.0,
     ///     roll_in_per_s2: -1.2,
+    ///     roll_in_lag_s: 0.0,
     ///     damping_per_s: 7.0,
     ///     control_radps2: 14.0,
     ///     lag_s: 0.02,
@@ -329,6 +334,51 @@ impl WingDesign {
     /// ```
     pub fn model(&self) -> WingModel {
         self.model
+    }
+
+    /// Where the model's rate step (`rate_step_radps` held `rate_step_s`, from level and
+    /// still) ends at `gains`, as a share of the step: what the design holds the feedforward
+    /// to on a wing that rolls in, to set beside a flown step's end.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use stable_flight::controllers::RateGains;
+    /// use stable_flight::tuning::{WingDesign, WingDesignConfig, WingModel};
+    ///
+    /// let config = WingDesignConfig {
+    ///     amplitude_rad: 0.17,
+    ///     step_duration_s: 4.0,
+    ///     max_rate_radps: 1.0,
+    ///     max_moment: 0.8,
+    ///     max_integral: 2.0,
+    ///     static_trim: 0.0,
+    ///     max_overshoot: 0.05,
+    ///     max_saturated_s: 0.042,
+    ///     time_constant_range_s: [0.2, 1.5],
+    ///     rise_per_time_constant: 2.2,
+    ///     rate_step_radps: 0.14,
+    ///     rate_step_s: 1.0,
+    ///     rate_step_max_overshoot: 0.05,
+    /// };
+    /// let model = WingModel {
+    ///     stiffness_per_s2: 0.0,
+    ///     roll_in_per_s2: 0.0,
+    ///     roll_in_lag_s: 0.0,
+    ///     damping_per_s: 8.0,
+    ///     control_radps2: 40.0,
+    ///     lag_s: 0.0,
+    ///     delay_s: 0.0,
+    ///     path_turn_per_s: 0.0,
+    ///     trim_moment: 0.0,
+    /// };
+    /// let design = WingDesign::new(model, config);
+    /// // The model's own feedforward holds the rate on a wing that doesn't roll in.
+    /// let gains = RateGains { p: 0.0, i: 0.0, ff: model.feedforward() };
+    /// assert!((design.rate_step_end(gains) - 1.0).abs() < 0.01);
+    /// ```
+    pub fn rate_step_end(&self, gains: RateGains) -> f32 {
+        rate_step_end(&self.model, gains, &self.config)
     }
 
     /// Steps up to `candidates` candidates on the model, and returns where the design stands.
@@ -633,6 +683,10 @@ struct ModelAxis<'a> {
     tick: usize,
     /// The attitude from level, in rad: the bank on a roll axis.
     angle_rad: f32,
+    /// The bank through the roll-in's lag, in rad.
+    lagged_bank_rad: f32,
+    /// The share of the gap to the bank the lagged bank closes each tick.
+    bank_share: f32,
     rate_radps: f32,
     alpha_rad: f32,
     surface: f32,
@@ -653,6 +707,8 @@ impl<'a> ModelAxis<'a> {
             queue: [0.0; MAX_MODEL_DELAY_TICKS],
             tick: 0,
             angle_rad: 0.0,
+            lagged_bank_rad: 0.0,
+            bank_share: MODEL_DT / (MODEL_DT + model.roll_in_lag_s),
             rate_radps: 0.0,
             alpha_rad: 0.0,
             surface: 0.0,
@@ -679,8 +735,9 @@ impl<'a> ModelAxis<'a> {
         };
         self.surface += self.surface_share * (felt - self.surface);
         // Nose-down stiffness against the angle of attack, roll-in toward the bank.
+        self.lagged_bank_rad += self.bank_share * (self.angle_rad - self.lagged_bank_rad);
         let accel_radps2 = -model.stiffness_per_s2 * self.alpha_rad
-            + model.roll_in_per_s2 * self.angle_rad
+            + model.roll_in_per_s2 * self.lagged_bank_rad
             - model.damping_per_s * self.rate_radps
             + model.control_radps2 * self.surface;
         self.alpha_rad += (self.rate_radps - model.path_turn_per_s * self.alpha_rad) * MODEL_DT;

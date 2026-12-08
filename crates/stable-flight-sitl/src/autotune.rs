@@ -599,10 +599,11 @@ pub fn log_event<T: Debug, C: TunedConfig>(
             target,
             measurement: Measurement::Wing(model),
         } => info!(
-            "autotune: {target:?} fit: stiffness {:.2}/s², roll-in {:.2}/s², damping {:.2}/s, \
-             control {:.2} rad/s², lag {}, delay {}, path turn {:.2}/s, trim moment {:.3}",
+            "autotune: {target:?} fit: stiffness {:.2}/s², roll-in {:.2}/s² over {}, damping \
+             {:.2}/s, control {:.2} rad/s², lag {}, delay {}, path turn {:.2}/s, trim moment {:.3}",
             model.stiffness_per_s2,
             model.roll_in_per_s2,
+            format_ms(Some(model.roll_in_lag_s)),
             model.damping_per_s,
             model.control_radps2,
             format_ms(Some(model.lag_s)),

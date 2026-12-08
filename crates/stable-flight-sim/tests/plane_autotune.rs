@@ -19,7 +19,7 @@ use stable_flight::tuning::autotune::{
     AutotuneAbort, AutotuneEvent, AutotuneStatus, Outcome, PLANE_RATE_STEP, PlaneAutotune,
     PlaneEnvelope, PlaneMethod, PlaneSide, SideConfig, SideTunable, StagePlan,
 };
-use stable_flight::tuning::{Measurement, WingModel};
+use stable_flight::tuning::{Measurement, WingDesign, WingModel};
 use stable_flight::{
     Command, Commander, FlightLoop, FlightMode, FlightRegime, Guidance, Mixer, Setpoint,
     Stabilizer, TelemetryPublisher, Vec2, Vehicle, VehicleState,
@@ -633,21 +633,43 @@ fn the_design_tunes_a_cobra_that_ends_past_its_bank_to_the_spec() {
 const ROLLS_IN_C_ROLL_R_SCALES: [f32; 3] =
     [HOLDS_PAST_C_ROLL_R_SCALE, 5.0, ENDS_PAST_C_ROLL_R_SCALE];
 
+/// The wings that roll into their turns the rate step is held on: the quadplane at
+/// [`ROLLS_IN_C_ROLL_R_SCALES`], and the eXplora, whose turn's sideslip rolls it in over a few
+/// tenths of a second (#769).
+const ROLLS_IN: [Subject; 4] = [
+    Subject::CobraRollingIn(ROLLS_IN_C_ROLL_R_SCALES[0]),
+    Subject::CobraRollingIn(ROLLS_IN_C_ROLL_R_SCALES[1]),
+    Subject::CobraRollingIn(ROLLS_IN_C_ROLL_R_SCALES[2]),
+    Subject::Explora,
+];
+
+/// Most a flown rate step's end may differ from where the design's model ends it, as a share
+/// of the step (#769). Measured: 0.015 on the eXplora, 0.008–0.015 on the quadplane.
+const MAX_MODEL_END_ERROR: f32 = 0.03;
+
 /// On a wing that rolls into its turns, the designed roll gains end the step test's 8°/s rate
-/// steps within its settle band (10%) of the rate. On the fitted damping over control alone
-/// they ended 1.15–1.16, 1.23–1.24, and 1.30–1.33 at 4, 5, and 6 times the yaw-rate roll
-/// moment, as RealFlight's Titan Cobra ended 1.25–1.27 (#640).
+/// steps within its settle band (10%) of the rate, and where the design's model ends them. On
+/// the fitted damping over control alone the quadplane ended them 1.15–1.16, 1.23–1.24, and
+/// 1.30–1.33 at 4, 5, and 6 times the yaw-rate roll moment, as RealFlight's Titan Cobra ended
+/// 1.25–1.27 (#640). With the roll-in on the bank itself, the eXplora's model ended them at
+/// 1.050 where it flew 1.105–1.147 (#769).
 #[test]
-fn the_designed_roll_feedforward_holds_a_rate_step_on_a_cobra_that_rolls_in() {
-    for scale in ROLLS_IN_C_ROLL_R_SCALES {
-        let subject = Subject::CobraRollingIn(scale);
-        let run = design_run(subject, subject.plane_config());
+fn the_designed_roll_gains_hold_a_rate_step_on_a_wing_that_rolls_in() {
+    for subject in ROLLS_IN {
+        let start = subject.plane_config();
+        let plan = design_plan(subject, &start);
+        let run = design_run_on(subject, start, &plan);
         check!(
             run.events.last() == Some(&AutotuneEvent::Complete),
-            "x{scale}: {:?}",
+            "{subject:?}: {:?}",
             run.events.last()
         );
         let tuned = run.config.0;
+        let PlaneMethod::Design(roll) = &plan[0].method else {
+            unreachable!("a design's plan");
+        };
+        let fit = wing_fit(&run, PlaneLoop::RollRate);
+        let model_end = WingDesign::new(fit, roll.design).rate_step_end(tuned.rate.roll);
         let plan = [StagePlan::plane_step_test(PlaneLoop::RollRate, &tuned)];
         let hold = PlaneTuneHoldConfig {
             return_radius_m: 1000.0,
@@ -661,16 +683,24 @@ fn the_designed_roll_feedforward_holds_a_rate_step_on_a_cobra_that_rolls_in() {
             (0.0, Some(tuned)),
         );
         let Some((_, Outcome::Measured, Some(summary))) = measured(&steps).first().copied() else {
-            panic!("x{scale}: no rate steps in {:?}", steps.events);
+            panic!("{subject:?}: no rate steps in {:?}", steps.events);
         };
         let band = PLANE_RATE_STEP.settle_band;
-        check!(summary.count() == 6, "x{scale}");
+        let ends = summary.final_value;
+        check!(summary.count() == 6, "{subject:?}");
         check!(
-            summary.final_value.min >= 1.0 - band && summary.final_value.max <= 1.0 + band,
-            "x{scale}: rate steps end {}–{} on roll {:?}",
-            summary.final_value.min,
-            summary.final_value.max,
+            ends.min >= 1.0 - band && ends.max <= 1.0 + band,
+            "{subject:?}: rate steps end {}–{} on roll {:?}",
+            ends.min,
+            ends.max,
             tuned.rate.roll
+        );
+        check!(
+            (ends.min - model_end).abs() <= MAX_MODEL_END_ERROR
+                && (ends.max - model_end).abs() <= MAX_MODEL_END_ERROR,
+            "{subject:?}: rate steps end {}–{}, the model {model_end} on {fit:?}",
+            ends.min,
+            ends.max
         );
     }
 }
@@ -748,10 +778,10 @@ type FitRow = (
 fn explora_fits_as_in_realflight() {
     use PlaneLoop::{PitchRate, RollRate};
     let rows: [FitRow; 7] = [
-        // Measured 24.3, 0.8 above.
+        // Measured 23.4, inside.
         (RollRate, "damping", |m| m.damping_per_s, 22.9, 23.5, 2.0),
-        // Measured 212, 28 above: the fit reads the sim eXplora rolling into its turns at
-        // 3.3/s², and without that term its control at 194 (#640).
+        // Measured 209, 25 above: the fit reads the sim eXplora rolling into its turns at
+        // 9.3/s² over 0.3 s, and without that term its control at 194 (#640, #769).
         (
             RollRate,
             "control",
@@ -760,7 +790,7 @@ fn explora_fits_as_in_realflight() {
             184.0,
             30.0,
         ),
-        // Measured 61.2, 7.6 below: the stiffness barely follows `c_pitch_alpha` here.
+        // Measured 60.5, 8.3 below: the stiffness barely follows `c_pitch_alpha` here.
         (
             PitchRate,
             "stiffness",
@@ -769,13 +799,13 @@ fn explora_fits_as_in_realflight() {
             93.4,
             10.0,
         ),
-        // Measured 0.89, inside.
+        // Measured 0.85, inside.
         (PitchRate, "damping", |m| m.damping_per_s, 0.0, 1.3, 0.5),
-        // Measured 88.8, 6.8 above: the cruise wash over the elevons. It moves with the roll
+        // Measured 86.3, 4.3 above: the cruise wash over the elevons. It moves with the roll
         // gains the pitch fit flies on: 86.8 on the roll fit's own feedforward, 88.8 on the
-        // design's lower one (#640).
+        // roll design's with the roll-in on the bank itself (#640), 86.3 lagged (#769).
         (PitchRate, "control", |m| m.control_radps2, 80.0, 82.0, 8.0),
-        // Measured 19.0, 0.8 above.
+        // Measured 18.7, 0.5 above.
         (
             PitchRate,
             "path turn",
@@ -784,7 +814,7 @@ fn explora_fits_as_in_realflight() {
             18.29,
             1.0,
         ),
-        // Measured 0.089, inside.
+        // Measured 0.091, 0.002 above.
         (
             PitchRate,
             "trim moment",
@@ -831,9 +861,10 @@ fn wing_fit(run: &Run, target: PlaneLoop) -> WingModel {
 fn explora_fits_at_18_mps_as_in_realflight() {
     use PlaneLoop::{PitchRate, RollRate};
     let rows: [FitRow; 5] = [
-        // Measured 29.8, 0.9 below.
+        // Measured 28.5, 2.2 below.
         (RollRate, "damping", |m| m.damping_per_s, 30.7, 31.1, 5.0),
-        // Measured 334, 15 above (305 without the fit's roll-in term, #640).
+        // Measured 328, 9 above (305 without the fit's roll-in term, #640; 334 with it on the
+        // bank itself, #769).
         (
             RollRate,
             "control",

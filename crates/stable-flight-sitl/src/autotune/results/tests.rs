@@ -260,6 +260,7 @@ fn reads_back_plane_gains_and_wing_fits() {
     let model = WingModel {
         stiffness_per_s2: 40.0,
         roll_in_per_s2: 0.0,
+        roll_in_lag_s: 0.0,
         damping_per_s: 8.0,
         control_radps2: 120.0,
         lag_s: 0.02,
@@ -291,6 +292,7 @@ fn reads_back_plane_gains_and_wing_fits() {
                 fit: FitRecord::Wing {
                     stiffness_per_s2: Some(40.0),
                     roll_in_per_s2: Some(0.0),
+                    roll_in_lag_s: Some(0.0),
                     damping_per_s: Some(8.0),
                     control_radps2: Some(120.0),
                     lag_s: Some(0.02),

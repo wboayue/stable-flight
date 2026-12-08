@@ -51,8 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** `FitRecord::Wing` gains `roll_in_per_s2` (#640), the wing fit's roll-in, and the
-  wing fit's log line reports it: a struct literal needs it.
+- **Breaking:** `FitRecord::Wing` gains `roll_in_per_s2` (#640) and `roll_in_lag_s` (#769), the
+  wing fit's roll-in and the lag it builds over, and the wing fit's log line reports them: a
+  struct literal needs them.
 - **Breaking:** `RunStats` gains `slow_stretches` and `slow_time` (#741), the host's slow
   stretches so far and the time spent in them: a `RunStats` struct literal needs them or
   `..Default::default()`.

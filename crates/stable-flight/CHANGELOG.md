@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `WingDesign::rate_step_end` (#769): where the design's model ends its rate step at given
+  gains, to set beside a flown step's end.
 - `home` (#722): `Home`, the takeoff point (altitude and horizontal position, each once known),
   and `HomeTracker`, which latches it at each arming (moved from `stable-flight-mavlink`), so the
   flight controller keeps home.
@@ -113,9 +115,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of its target and rejects P and I that end past it on no FF, and each verify nudge takes the
   FF for its P and I. On damping over control alone the sim quadplane at 4–6× its yaw-rate roll
   moment ended rate steps 1.15–1.33; now 1.04–1.07.
-- **Breaking:** `WingModel` gains `roll_in_per_s2`, and `WingDesignConfig` gains
-  `rate_step_radps`, `rate_step_s`, and `rate_step_max_overshoot` (#640): struct literals need
-  them. `PlaneDesignPlan::for_plane` sets them from `PLANE_RATE_STEP` and `PLANE_MAX_OVERSHOOT`.
+- **Breaking (behavior):** the wing fit lags its roll-in (#769): a roll-in above 0 is refitted
+  on the bank through each of a grid of lags (0–0.6 s), and the lag that lowers the simulated
+  rate's residual 5% below the bank's own kept (`WingModel::roll_in_lag_s`); the design's model
+  flies it. The sim eXplora's model ended 8°/s rate steps 1.05 where it flew 1.105–1.147; from
+  its own gains, a third, and three times them it now fits 8.6–16.5/s² over 0.3–0.4 s, and its
+  designed gains fly them 1.026–1.029 against the model's 1.032–1.052. Wings whose roll-in
+  isn't above 0, or whose lag doesn't clear the 5% (the sim quadplane, the sim and X-Plane
+  Alias, RealFlight's Titan Cobra), fit as before.
+- **Breaking:** `WingModel` gains `roll_in_per_s2` and `roll_in_lag_s` (#640, #769), and
+  `WingDesignConfig` gains `rate_step_radps`, `rate_step_s`, and `rate_step_max_overshoot`
+  (#640): struct literals need them. `PlaneDesignPlan::for_plane` sets them from `PLANE_RATE_STEP` and `PLANE_MAX_OVERSHOOT`.
 - **Breaking (behavior):** the plane design raises I by half on a pair whose steps end close
   together but either short of its target by more than three quarters of the settle band,
   ahead of a clip's time constant and a slow rise's P raise, as it does for steps that end

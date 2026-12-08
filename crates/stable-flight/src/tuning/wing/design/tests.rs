@@ -29,6 +29,7 @@ const CONFIG: WingDesignConfig = WingDesignConfig {
 const ROLL: WingModel = WingModel {
     stiffness_per_s2: 0.0,
     roll_in_per_s2: 0.0,
+    roll_in_lag_s: 0.0,
     damping_per_s: 8.0,
     control_radps2: 40.0,
     lag_s: 0.0,
@@ -41,6 +42,7 @@ const ROLL: WingModel = WingModel {
 const PITCH: WingModel = WingModel {
     stiffness_per_s2: 15.3,
     roll_in_per_s2: 0.0,
+    roll_in_lag_s: 0.0,
     damping_per_s: 7.05,
     control_radps2: 13.0,
     lag_s: 0.0,
@@ -100,6 +102,7 @@ fn designs_gains_whose_model_step_meets_the_targets() {
             WingModel {
                 stiffness_per_s2: 4.49,
                 roll_in_per_s2: 0.0,
+                roll_in_lag_s: 0.0,
                 damping_per_s: 0.32,
                 control_radps2: 0.61,
                 lag_s: 0.06,
@@ -346,6 +349,59 @@ fn a_wing_that_rolls_in_runs_its_rate_step_fast_on_the_models_feedforward() {
     check!(rate_step_end(&ROLLING_IN, gains, &CONFIG) > 1.2);
 }
 
+/// A roll-in that builds over a lag runs the rate step fast, less so than one on the bank
+/// itself: over the 1 s step the lagged bank trails the bank (#769).
+#[test]
+fn a_lagged_roll_in_runs_the_rate_step_less_fast() {
+    let gains = RateGains {
+        p: 0.0229,
+        i: 0.08,
+        ff: ROLLING_IN.feedforward(),
+    };
+    let end = |roll_in_per_s2, roll_in_lag_s| {
+        let model = WingModel {
+            roll_in_per_s2,
+            roll_in_lag_s,
+            ..ROLLING_IN
+        };
+        rate_step_end(&model, gains, &CONFIG)
+    };
+    let (none, lagged, on_the_bank) = (end(0.0, 0.0), end(3.0, 0.4), end(3.0, 0.0));
+    check!(none < lagged, "{none} {lagged}");
+    check!(lagged < on_the_bank, "{lagged} {on_the_bank}");
+}
+
+/// A roll-in lag below 0 or NaN is designed as none.
+#[test]
+fn a_roll_in_lag_below_zero_designs_as_none() {
+    for roll_in_lag_s in [-0.4, f32::NAN] {
+        let fitted = WingModel {
+            roll_in_lag_s,
+            ..ROLLING_IN
+        };
+        let design = WingDesign::new(fitted, CONFIG);
+        check!(design.model() == ROLLING_IN, "{roll_in_lag_s}");
+    }
+}
+
+/// The design reports the rate step on the model it designs on: a wing that rolls out ends it
+/// as one that doesn't.
+#[test]
+fn the_design_reports_its_models_rate_step_end() {
+    let gains = RateGains {
+        p: 0.0229,
+        i: 0.08,
+        ff: ROLLING_IN.feedforward(),
+    };
+    let rolls_out = WingModel {
+        roll_in_per_s2: -3.0,
+        ..ROLLING_IN
+    };
+    let design = WingDesign::new(rolls_out, CONFIG);
+    check!(design.rate_step_end(gains) == rate_step_end(&design.model(), gains, &CONFIG));
+    check!(design.rate_step_end(gains) != rate_step_end(&rolls_out, gains, &CONFIG));
+}
+
 /// A step its I runs past on its own keeps no feedforward and still ends past: at P 0.1 and
 /// I 2.51 the [`ROLLING_IN`] wing's step ends 1.12 with none, 1.16 on the model's.
 #[test]
@@ -446,6 +502,7 @@ fn the_alias_roll_design_holds_its_p_over_its_fits_scatter() {
             let model = WingModel {
                 stiffness_per_s2: 0.0,
                 roll_in_per_s2: 0.0,
+                roll_in_lag_s: 0.0,
                 damping_per_s,
                 control_radps2,
                 lag_s: 0.0,
@@ -492,6 +549,7 @@ fn the_alias_12_degps_roll_design_holds_its_gains_over_its_fits_scatter() {
             let model = WingModel {
                 stiffness_per_s2: 0.0,
                 roll_in_per_s2: 0.0,
+                roll_in_lag_s: 0.0,
                 damping_per_s,
                 control_radps2: damping_per_s / feedforward,
                 lag_s: 0.0,
@@ -539,6 +597,7 @@ fn the_alias_pitch_design_holds_one_p_cell_over_its_fits_scatter() {
                     let model = WingModel {
                         stiffness_per_s2,
                         roll_in_per_s2: 0.0,
+                        roll_in_lag_s: 0.0,
                         damping_per_s,
                         control_radps2,
                         lag_s: 0.0,

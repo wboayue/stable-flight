@@ -22,12 +22,13 @@ const CONFIG: IdentifyConfig = IdentifyConfig {
 const RATE_P: f32 = 0.2;
 
 /// A wing axis as [`WingModel`] describes it, stepped at [`DT`]: `α′ = rate − path_turn·α`,
-/// `bank′ = rate`.
+/// `bank′ = rate`, the roll-in on the bank through its lag.
 struct Axis {
     model: WingModel,
     rate_radps: f32,
     alpha_rad: f32,
     bank_rad: f32,
+    lagged_bank_rad: f32,
     surface: f32,
     queue: VecDeque<f32>,
 }
@@ -40,6 +41,7 @@ impl Axis {
             rate_radps: 0.0,
             alpha_rad: 0.0,
             bank_rad: 0.0,
+            lagged_bank_rad: 0.0,
             surface: 0.0,
             queue: VecDeque::from(vec![0.0; delay_ticks]),
         }
@@ -51,7 +53,9 @@ impl Axis {
         let felt = self.queue.pop_front().unwrap_or(moment);
         let share = DT / (DT + m.lag_s);
         self.surface += share * (felt - self.surface);
-        let accel = -m.stiffness_per_s2 * self.alpha_rad + m.roll_in_per_s2 * self.bank_rad
+        self.lagged_bank_rad +=
+            DT / (DT + m.roll_in_lag_s) * (self.bank_rad - self.lagged_bank_rad);
+        let accel = -m.stiffness_per_s2 * self.alpha_rad + m.roll_in_per_s2 * self.lagged_bank_rad
             - m.damping_per_s * self.rate_radps
             + m.control_radps2 * self.surface;
         self.alpha_rad += (self.rate_radps - m.path_turn_per_s * self.alpha_rad) * DT;
@@ -86,6 +90,7 @@ fn fitted(status: WingStatus) -> WingModel {
 const PITCH: WingModel = WingModel {
     stiffness_per_s2: 15.0,
     roll_in_per_s2: 0.0,
+    roll_in_lag_s: 0.0,
     damping_per_s: 7.0,
     control_radps2: 13.0,
     lag_s: 0.0,
@@ -98,6 +103,7 @@ const PITCH: WingModel = WingModel {
 const ROLL: WingModel = WingModel {
     stiffness_per_s2: 0.0,
     roll_in_per_s2: 0.0,
+    roll_in_lag_s: 0.0,
     damping_per_s: 8.0,
     control_radps2: 40.0,
     lag_s: 0.0,
@@ -109,7 +115,7 @@ const ROLL: WingModel = WingModel {
 /// The body rate per unit moment `model` answers with at `w_radps`: the moment through the
 /// surfaces' lag and delay, against the damping and, through the angle of attack
 /// (`α = rate / (jω + path_turn)`), the stiffness, helped by the roll-in through the bank
-/// (`bank = rate / jω`).
+/// (`bank = rate / jω`) through its lag.
 fn response(model: &WingModel, w_radps: f32) -> Complex<f32> {
     let jw = Complex::new(0.0, w_radps);
     let late_rad = -w_radps * model.delay_s;
@@ -119,7 +125,7 @@ fn response(model: &WingModel, w_radps: f32) -> Complex<f32> {
     } else {
         Complex::new(model.stiffness_per_s2, 0.0) / (jw + model.path_turn_per_s)
     };
-    let roll_in = Complex::new(model.roll_in_per_s2, 0.0) / jw;
+    let roll_in = Complex::new(model.roll_in_per_s2, 0.0) / (jw * (jw * model.roll_in_lag_s + 1.0));
     surface * model.control_radps2 / (jw + model.damping_per_s + stiffness - roll_in)
 }
 
@@ -141,6 +147,16 @@ fn recovers_a_wing_axis() {
             "roll, rolling into its turns",
             WingModel {
                 roll_in_per_s2: 3.0,
+                ..ROLL
+            },
+            false,
+        ),
+        // The sim eXplora fits 12.4/s² built over 0.4 s (#769).
+        (
+            "roll, rolling into its turns as the bank builds",
+            WingModel {
+                roll_in_per_s2: 12.0,
+                roll_in_lag_s: 0.4,
                 ..ROLL
             },
             false,
@@ -331,8 +347,14 @@ fn refines_roll_terms_or_keeps_the_start() {
     ];
     for (name, amplitude, start, expected) in rows {
         let (window, surface) = refine_case(amplitude);
-        let refined =
-            refine_roll_terms(&window, &surface, 0, REFINE_SAMPLE_S, &fit_holding(&start));
+        let (refined, _) = refine_roll_terms(
+            &window,
+            &surface,
+            &window.angles_rad,
+            0,
+            REFINE_SAMPLE_S,
+            &fit_holding(&start),
+        );
         for (got, want) in [
             (refined.roll_in_per_s2, expected.roll_in_per_s2),
             (refined.damping_per_s, expected.damping_per_s),
@@ -350,9 +372,26 @@ fn refines_roll_terms_or_keeps_the_start() {
 #[test]
 fn a_runaway_simulation_is_infinitely_off() {
     let (window, surface) = refine_case(0.3);
-    let residual = simulate(&window, &surface, 0, REFINE_SAMPLE_S, &RUNAWAY_ROLL, None);
+    let bank = &window.angles_rad;
+    let residual = simulate(
+        &window,
+        &surface,
+        bank,
+        0,
+        REFINE_SAMPLE_S,
+        &RUNAWAY_ROLL,
+        None,
+    );
     check!(residual == f64::INFINITY);
-    let exact = simulate(&window, &surface, 0, REFINE_SAMPLE_S, &TRUE_ROLL, None);
+    let exact = simulate(
+        &window,
+        &surface,
+        bank,
+        0,
+        REFINE_SAMPLE_S,
+        &TRUE_ROLL,
+        None,
+    );
     check!(exact < 1e-6);
 }
 
@@ -369,14 +408,23 @@ fn a_pitch_axis_fits_no_roll_in() {
     check!(model.roll_in_per_s2 == 0.0);
 }
 
-/// The roll-in a roll axis fits, `(row, true roll-in)`: within a tenth of the damping, the
-/// size the response check in [`recovers_a_wing_axis`] tells apart.
+/// The roll-in and its lag a roll axis fits, `(row, true roll-in, true lag)`: the roll-in
+/// within a tenth of the damping, the size the response check in [`recovers_a_wing_axis`]
+/// tells apart, and the lag the grid's own.
 #[test]
 fn a_roll_axis_fits_its_roll_in() {
-    let rows = [("none", 0.0), ("rolls in", 3.0), ("rolls out", -3.0)];
-    for (row, roll_in_per_s2) in rows {
+    let rows = [
+        ("none", 0.0, 0.0),
+        ("rolls in", 3.0, 0.0),
+        ("rolls out", -3.0, 0.0),
+        // As the sim eXplora's sideslip builds through its turn (#769).
+        ("rolls in as the bank builds", 12.0, 0.4),
+        ("rolls in a little later", 3.0, 0.1),
+    ];
+    for (row, roll_in_per_s2, roll_in_lag_s) in rows {
         let truth = WingModel {
             roll_in_per_s2,
+            roll_in_lag_s,
             ..ROLL
         };
         let model = fitted(identify(truth, false));
@@ -384,7 +432,41 @@ fn a_roll_axis_fits_its_roll_in() {
             (model.roll_in_per_s2 - roll_in_per_s2).abs() < 0.1 * ROLL.damping_per_s,
             "{row}: {model:?}"
         );
+        check!(model.roll_in_lag_s == roll_in_lag_s, "{row}: {model:?}");
     }
+}
+
+/// Rate noise on each tick, in rad/s, uniform: a thirtieth of the square wave.
+const RATE_NOISE_RADPS: f32 = 0.01;
+
+/// [`identify`] on a roll axis whose rate the probe reads with [`RATE_NOISE_RADPS`] of noise.
+fn identify_noisy(model: WingModel) -> WingStatus {
+    let mut probe = WingIdentifyProbe::new(CONFIG);
+    let mut axis = Axis::new(model);
+    let mut last_moment = 0.0f32;
+    // A fixed linear congruential sequence, so the noise is the same each run.
+    let mut seed = 1u32;
+    while matches!(probe.status(), WingStatus::Running { .. }) {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let unit = (seed >> 8) as f32 / (1u32 << 24) as f32;
+        let read_radps = axis.rate_radps + RATE_NOISE_RADPS * (2.0 * unit - 1.0);
+        let offset = probe.step(DT, read_radps, last_moment, 0.0);
+        last_moment = (RATE_P * (offset - read_radps)).clamp(-1.0, 1.0);
+        axis.step(last_moment);
+    }
+    probe.status()
+}
+
+/// A small roll-in read through rate noise fits no lag: one fits a little better on the
+/// noise alone (0.2 s, its roll-in −0.12/s², without the margin).
+#[test]
+fn a_noisy_roll_in_fits_no_lag() {
+    let truth = WingModel {
+        roll_in_per_s2: 0.5,
+        ..ROLL
+    };
+    let model = fitted(identify_noisy(truth));
+    check!(model.roll_in_lag_s == 0.0, "{model:?}");
 }
 
 #[test]
