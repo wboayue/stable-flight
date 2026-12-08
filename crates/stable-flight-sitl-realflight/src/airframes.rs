@@ -617,7 +617,7 @@ pub fn titan_cobra() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerCon
                     // fast and never settled, at 0.48 it rises in 260 ms and ends 9% fast;
                     // 30° angle steps overshoot 7% (4% at 0.61). Higher FF: faster rate, more
                     // overshoot in a rate step (#536).
-                    // TODO(#640): the design's FF, without the hand correction.
+                    // TODO(#768): the designed gains, without the hand correction.
                     roll: RateGains {
                         p: 0.0138,
                         i: 0.2025,
