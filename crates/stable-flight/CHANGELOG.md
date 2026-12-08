@@ -100,7 +100,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `margin`) may settle slower than the baseline by start ÷ result on top of
   `Acceptance::settling_ratio`, and a complete verify that fails `Acceptance` against a
   baseline that met the criterion is judged once more against the start gains flown again
-  right after it (`test.pairs` pairs). The design search kept `quad_x`'s pitch rate design as
+  right after it (`test.pairs` pairs); a recheck that misses the criterion holds the verify to
+  the criterion, as a failing baseline does. The design search kept `quad_x`'s pitch rate design as
   worse under the combined perturbations on 3 of 12 noise seeds: a 0.9 back-off settles
   1.10–1.15 times slower by design, and under a trim the baseline, flown before the bracket,
   isn't comparable to the verify after it (#761). `AutotuneEvent::StageDone::baseline` reports

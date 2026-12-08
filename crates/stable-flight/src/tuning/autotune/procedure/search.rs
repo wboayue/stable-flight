@@ -277,6 +277,13 @@ impl Search {
     /// them, so the same gains can verify 1.24 times slower than their baseline and overshoot
     /// 10% one way against its 6.5% (`quad_x`, combined perturbations, #761). The recheck
     /// flies in the verify's context.
+    ///
+    /// A recheck that misses the criterion is no standard to fly no worse than: the verify
+    /// must then meet the criterion, or miss it by no more than the recheck does, as against
+    /// a failing baseline ([`verified`](Self::verified)). The recheck flies the committed
+    /// gains, so a vehicle that won't settle before one of its steps fails the stage
+    /// ([`AutotuneAbort::NotSettled`]), as it does before a verify step, and a breach during
+    /// one fails it as on the baseline.
     fn rechecked(
         &self,
         gain: f32,
@@ -284,10 +291,14 @@ impl Search {
         complete: bool,
         recheck: StepSummary,
     ) -> Action {
+        let criterion = self.plan.criterion;
         let accepted = complete
-            && self
-                .acceptance_at(gain)
-                .accepts(&self.plan.criterion, &recheck, &verify);
+            && if criterion.passes(&recheck) {
+                self.acceptance_at(gain)
+                    .accepts(&criterion, &recheck, &verify)
+            } else {
+                criterion.passes(&verify) || criterion.no_further_than(&recheck, &verify)
+            };
         if accepted {
             self.finish(self.with(gain), Outcome::Tuned, Some(verify), recheck)
         } else {
