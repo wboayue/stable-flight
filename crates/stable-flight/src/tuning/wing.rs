@@ -54,7 +54,9 @@ pub struct WingModel {
     /// on a roll axis.
     pub stiffness_per_s2: f32,
     /// Roll acceleration per rad of bank, toward the bank, in 1/s²: positive on a wing that
-    /// rolls into its turns, negative on one that rolls out of them; 0 on a pitch axis.
+    /// rolls into its turns, negative on one that rolls out of them; 0 on an axis fitted with
+    /// angle of attack (pitch). The fit takes an axis whose angle of attack doesn't vary for
+    /// roll, and fits it a roll-in.
     pub roll_in_per_s2: f32,
     /// Rate acceleration per rad/s of body rate, against the rate, in 1/s.
     pub damping_per_s: f32,

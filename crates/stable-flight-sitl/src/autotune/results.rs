@@ -474,7 +474,7 @@ pub enum FitRecord {
         /// 1/s²; 0 on a roll axis.
         stiffness_per_s2: Option<f64>,
         /// Roll acceleration per rad of bank, toward the bank, in 1/s²: positive on a wing
-        /// that rolls into its turns; 0 on a pitch axis.
+        /// that rolls into its turns; 0 on an axis fitted with angle of attack (pitch).
         roll_in_per_s2: Option<f64>,
         /// Rate acceleration per rad/s of body rate, against the rate, in 1/s.
         damping_per_s: Option<f64>,

@@ -546,6 +546,28 @@ fn fails_after_its_pairs() {
     check!(last == Action::Fail(AutotuneAbort::Unverified));
 }
 
+/// Past the plan's pairs the stage fails unverified when each pair flies and misses.
+#[test]
+fn fails_after_its_pairs_miss() {
+    let mut design = PlaneDesign::new(PlaneDesignPlan {
+        max_verify_pairs: 2,
+        ..plan()
+    });
+    let tau_s = designed(&mut design).time_constant_s;
+    let rising_slowly = StepMetrics {
+        rise_time_s: Some(3.0 * tau_s),
+        ..good_step(tau_s)
+    };
+    let mut last = Action::Compute;
+    for _ in 0..2 {
+        design.next(Decide::Held { settled: true });
+        design.next(stepped(rising_slowly));
+        design.next(Decide::Held { settled: true });
+        last = design.next(stepped(rising_slowly));
+    }
+    check!(last == Action::Fail(AutotuneAbort::Unverified));
+}
+
 /// Three fits the design can't use fail the stage: an unexcited fit, or a model no gains fly.
 #[test]
 fn fails_on_unusable_fits() {
