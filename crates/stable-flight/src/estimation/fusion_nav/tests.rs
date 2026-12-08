@@ -557,9 +557,9 @@ fn without_a_magnetometer_or_barometer_has_tilt_alone() {
 }
 
 /// The true state of a copter flying a figure-eight, `t_s` after it starts at rest over the
-/// crossing, where it waits [`ALIGN_S`] for the filter to align: a Gerono lemniscate 60 m by 30 m, climbing and descending between 15 m and 40 m,
-/// once round every 30 s after a 5 s run-up from rest, nose along the track (yaw rate up to
-/// 37°/s, tilt up to 16°). Rates and accelerations are differenced from the path; the
+/// crossing, where it waits [`ALIGN_S`] for the filter to align: a Gerono lemniscate 60 m by
+/// 30 m, climbing and descending between 15 m and 40 m, once round every 30 s after a 5 s
+/// run-up from rest, nose along the track (yaw rate up to 37°/s, tilt up to 16°). Rates and accelerations are differenced from the path; the
 /// arithmetic is in `f64` so they are exact to `f32`.
 fn figure_eight(t_s: f32) -> VehicleState {
     use core::f64::consts::{FRAC_PI_2, TAU};
@@ -882,6 +882,50 @@ fn trusts_the_heading_again_after_a_restart() {
     check!(filter.heading_innovation_rad().abs() < 1_f32.to_radians());
     hold_on(&mut filter, &disagreeing, 30.0);
     check!(filter.health() == NO_HORIZONTAL);
+}
+
+/// A magnetometer the gate keeps rejecting is adopted after fusion-nav's recovery timeout: the
+/// heading is then the magnetometer's, with nothing left to disagree with.
+#[test]
+fn trusts_the_heading_again_once_the_magnetometer_is_adopted() {
+    let mut filter = FusionNav::default();
+    let level = ideal_sensors(&VehicleState::default());
+    hold(&mut filter, &level, ALIGN_S);
+    let turned = VehicleState {
+        attitude: UnitQuaternion::from_euler_angles(0.0, 0.0, 90_f32.to_radians()),
+        heading_rad: 90_f32.to_radians(),
+        ..Default::default()
+    };
+    let disagreeing = SensorFrame {
+        mag: ideal_sensors(&turned).mag,
+        ..level
+    };
+    let mut seconds = 0;
+    while filter.filter().diagnostics().mag_heading.recovered == 0 {
+        hold_on(&mut filter, &disagreeing, 1.0);
+        seconds += 1;
+        check!(seconds < 20, "never adopted");
+        if seconds == 3 {
+            check!(!filter.health().heading);
+        }
+    }
+    let state = hold_on(&mut filter, &disagreeing, 0.5);
+    check!(heading_error_deg(&state, &turned) < 1.0);
+    check!(filter.heading_innovation_rad().abs() < 1_f32.to_radians());
+    check!(filter.health().heading);
+}
+
+#[test]
+fn starts_with_the_heading_noise_as_its_heading_uncertainty() {
+    for heading_noise_rad in [DEFAULT_HEADING_NOISE_RAD, 0.3] {
+        let filter = FusionNav::new(FusionNavConfig {
+            heading_noise_rad,
+            ..Default::default()
+        });
+        let sigma_rad = filter.filter().config().init.sigma_yaw.as_radians();
+        check!(sigma_rad == heading_noise_rad);
+        check!(filter.config().filter.init.sigma_yaw.as_radians() == heading_noise_rad);
+    }
 }
 
 #[test]
