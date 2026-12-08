@@ -39,15 +39,17 @@ const MIN_ANGLE_SPREAD_RAD: f32 = 1e-4;
 /// surfaces' lag and a delay, accelerates the axis against its damping and, in pitch, the
 /// wing's stiffness in angle of attack; in roll, how the bank rolls it further in.
 ///
-/// `rate′ = −stiffness·α + roll_in·φ − damping·rate + control·surface`, with `rate` the body
-/// rate in rad/s, `α` the angle of attack off its trim in rad, `φ` the bank in rad, and
-/// `surface` the normalized moment command through a first-order lag of `lag_s`, `delay_s`
-/// late. A stable wing has positive stiffness and damping. In pitch the flight path turns with
+/// `rate′ = −stiffness·α + roll_in·φ_lag − damping·rate + control·surface`, with `rate` the
+/// body rate in rad/s, `α` the angle of attack off its trim in rad, `φ_lag` the bank in rad
+/// through a first-order lag of `roll_in_lag_s`, and `surface` the normalized moment command
+/// through a first-order lag of `lag_s`, `delay_s` late. A stable wing has positive stiffness and damping. In pitch the flight path turns with
 /// angle of attack, `γ′ = path_turn·α`, so a held pitch settles back to the trim angle of
 /// attack over `1 / path_turn` seconds. In roll a banked wing turns, and the turn's yaw rate
 /// rolls it further in (the outer wing flies faster): a moment that grows with the bank, which
 /// the rate loop's feedforward doesn't hold against, so a held roll rate runs fast and keeps
-/// speeding up (#640).
+/// speeding up (#640). Where the wing turns faster than its flight path, it skids, and the
+/// sideslip rolls it further in still as it builds over the turn: the roll-in lags the bank
+/// (#769).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WingModel {
     /// Pitch acceleration per rad of angle of attack, nose down for a positive one, in 1/s²; 0
@@ -58,6 +60,10 @@ pub struct WingModel {
     /// angle of attack (pitch). The fit takes an axis whose angle of attack doesn't vary for
     /// roll, and fits it a roll-in.
     pub roll_in_per_s2: f32,
+    /// How long the roll-in takes to build after the bank, in s: the roll-in acts on the bank
+    /// through a first-order lag of this. 0 on a wing whose roll-in follows the bank at once,
+    /// one that doesn't roll in, and an axis fitted with angle of attack.
+    pub roll_in_lag_s: f32,
     /// Rate acceleration per rad/s of body rate, against the rate, in 1/s.
     pub damping_per_s: f32,
     /// Rate acceleration per unit moment at full surface, in rad/s².
@@ -87,6 +93,7 @@ impl WingModel {
     /// let model = WingModel {
     ///     stiffness_per_s2: 0.0,
     ///     roll_in_per_s2: 0.0,
+    ///     roll_in_lag_s: 0.0,
     ///     damping_per_s: 7.0,
     ///     control_radps2: 14.0,
     ///     lag_s: 0.0,
@@ -132,15 +139,23 @@ pub enum WingStatus {
 /// rate biases the fit on its change, which fitted the X-Plane Alia 250's three recorded roll
 /// windows' feedforward at 2.09 to 3.12, against 2.80 to 3.17 refined (#694). Without the
 /// bank the fit lays a roll-in on the damping: the sim quadplane at 4 and 6 times its yaw
-/// rate's roll moment fitted damping 7.4 and 6.9/s, against 7.7 and 7.6/s with it (#640). The
+/// rate's roll moment fitted damping 7.4 and 6.9/s, against 7.7 and 7.6/s with it (#640). A
+/// roll-in above 0 is refined again on the bank through each roll-in lag in a grid from 0 to
+/// 0.6 s, and the lag that leaves the least residual kept if it beats the bank's own by 5%.
+/// The square wave's banks are brief, so a roll-in on the bank itself reads only what builds
+/// at once: the sim eXplora fitted 3.3/s² and its model ended 8°/s rate steps at 1.05 where it
+/// flew 1.105–1.147; lagged, from its own gains, a third, and three times them, it fits 8.6
+/// to 16.5/s² over 0.3–0.4 s, and its designed gains fly them 1.026–1.029 against the model's
+/// 1.032–1.052 (#769). The
 /// flight path's turn is fitted apart: the climb angle (pitch less angle of attack) changes at
 /// `rate − α′`, regressed on α. A wing's pitch damping and stiffness both change the moment a
 /// held rate needs, so a fit on rate and moment alone misreads the feedforward (0.53 against
 /// the Alia 250's 0.907 on the sim, #533).
 ///
 /// The window holds 750 samples (9 KB) and is fitted on the tick the excitation ends: 12 lags
-/// × 6 delays over it and, without angle of attack, up to 21 simulations: about 0.25 ms on a
-/// desktop, so that tick runs long. A non-finite rate, moment, or angle of attack is recorded
+/// × 6 delays over it and, without angle of attack, up to 21 simulations, or on a wing that
+/// rolls in up to 21 for each of 8 roll-in lags: about 0.3 ms on a desktop, 1 ms on a wing
+/// that rolls in, so that tick runs long. A non-finite rate, moment, or angle of attack is recorded
 /// as the last finite one.
 ///
 /// # Examples
@@ -340,7 +355,14 @@ fn fit(window: &mut Window) -> Option<WingModel> {
     for lag_s in LAGS_S {
         lag_through(window, lag_s, sample_s, &mut surface);
         for delay in 0..=MAX_DELAY_SAMPLES {
-            let Some(fit) = fit_at(window, &surface, delay, sample_s, with_angle) else {
+            let Some(fit) = fit_at(
+                window,
+                &surface,
+                &window.angles_rad,
+                delay,
+                sample_s,
+                with_angle,
+            ) else {
                 continue;
             };
             if best
@@ -352,14 +374,19 @@ fn fit(window: &mut Window) -> Option<WingModel> {
         }
     }
     let (mut fit, lag_s, delay) = best?;
+    let mut roll_in_lag_s = 0.0;
     if angle == Angle::Bank {
         // The sweep left `surface` at the last lag: rebuild the best one's.
         lag_through(window, lag_s, sample_s, &mut surface);
-        let refined = refine_roll_terms(window, &surface, delay, sample_s, &fit);
-        // The constant and starting rate only absorb the trim and the window's first rate.
-        fit.terms[0] = refined.roll_in_per_s2;
-        fit.terms[1] = -refined.damping_per_s;
-        fit.terms[2] = refined.control_radps2;
+        if let Some((refined, bank_lag_s)) =
+            refine_roll(window, &surface, delay, sample_s, with_angle)
+        {
+            // The constant and starting rate only absorb the trim and the window's first rate.
+            fit.terms[0] = refined.roll_in_per_s2;
+            fit.terms[1] = -refined.damping_per_s;
+            fit.terms[2] = refined.control_radps2;
+            roll_in_lag_s = bank_lag_s;
+        }
     }
     let moments = &window.moments[..window.len];
     let trim_moment = moments.iter().sum::<f32>() / moments.len() as f32;
@@ -370,6 +397,7 @@ fn fit(window: &mut Window) -> Option<WingModel> {
     Some(WingModel {
         stiffness_per_s2,
         roll_in_per_s2,
+        roll_in_lag_s,
         damping_per_s: -fit.terms[1] as f32,
         control_radps2: fit.terms[2] as f32,
         lag_s,
@@ -390,6 +418,64 @@ fn lag_through(window: &Window, lag_s: f32, sample_s: f32, surface: &mut [f32; W
     }
 }
 
+/// The roll-in lags the fit tries, in s.
+const ROLL_IN_LAGS_S: [f32; 8] = [0.0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6];
+
+/// The share by which a roll-in lag must lower the simulated rate's RMS difference below the
+/// bank's own before the fit takes it: 5%. The sim eXplora's lags lower it 11–29% from its
+/// own gains, a third, and three times them; RealFlight's Titan Cobra's 0.5%, and the sim
+/// Alia 250's at roll rate I 3 from a third of its gains 3.8%, a 0.6 s lag on a roll-in of
+/// 0.1/s² that slowed its roll design to τ 1.5 s (#769).
+const MIN_ROLL_IN_LAG_GAIN: f64 = 0.05;
+
+/// A roll axis's terms refined to its rate ([`refine_roll_terms`]) at the least squares'
+/// `surface` and `delay`, with the roll-in on the bank through each of [`ROLL_IN_LAGS_S`], and
+/// the roll-in lag that leaves the least residual. Only a roll-in above 0 on the bank itself
+/// is lagged, and a lag is taken only where it beats the bank's residual by
+/// [`MIN_ROLL_IN_LAG_GAIN`]. `None` when no least squares solves.
+fn refine_roll(
+    window: &Window,
+    surface: &[f32; WINDOW_CAPACITY],
+    delay: usize,
+    sample_s: f32,
+    with_angle: bool,
+) -> Option<(RollTerms, f32)> {
+    let mut lagged_bank = [0.0f32; WINDOW_CAPACITY];
+    let mut best: Option<(RollTerms, f32)> = None;
+    let mut to_beat = f64::INFINITY;
+    for bank_lag_s in ROLL_IN_LAGS_S {
+        lag_bank(window, bank_lag_s, sample_s, &mut lagged_bank);
+        let Some(start) = fit_at(window, surface, &lagged_bank, delay, sample_s, with_angle) else {
+            continue;
+        };
+        let (terms, residual) =
+            refine_roll_terms(window, surface, &lagged_bank, delay, sample_s, &start);
+        if best.is_none() || residual < to_beat {
+            best = Some((terms, bank_lag_s));
+            to_beat = residual;
+        }
+        if bank_lag_s == 0.0 {
+            // On noise a lag beats the bank by a little.
+            to_beat *= 1.0 - MIN_ROLL_IN_LAG_GAIN;
+            let rolls_in = with_angle && terms.roll_in_per_s2 > 0.0;
+            if !rolls_in {
+                break;
+            }
+        }
+    }
+    best
+}
+
+/// The window's bank through a first-order lag of `lag_s` into `lagged`, from the first.
+fn lag_bank(window: &Window, lag_s: f32, sample_s: f32, lagged: &mut [f32; WINDOW_CAPACITY]) {
+    let share = sample_s / (sample_s + lag_s);
+    let mut bank_rad = window.angles_rad[0];
+    for (out, &angle) in lagged.iter_mut().zip(&window.angles_rad[..window.len]) {
+        bank_rad += share * (angle - bank_rad);
+        *out = bank_rad;
+    }
+}
+
 /// The least squares of the rate's change per second from sample `k − 1` to `k` on the angle
 /// (when `with_angle`) and the rate between them, `surface` `delay` samples before `k` (the
 /// moments that moved the rate), and a constant. `None` when it doesn't solve or the window is
@@ -397,6 +483,7 @@ fn lag_through(window: &Window, lag_s: f32, sample_s: f32, surface: &mut [f32; W
 fn fit_at(
     window: &Window,
     surface: &[f32; WINDOW_CAPACITY],
+    angles: &[f32; WINDOW_CAPACITY],
     delay: usize,
     sample_s: f32,
     with_angle: bool,
@@ -407,11 +494,7 @@ fn fit_at(
     }
     let between = |values: &[f32; WINDOW_CAPACITY], k: usize| 0.5 * (values[k] + values[k - 1]);
     let regressors = |k: usize| {
-        let angle = if with_angle {
-            between(&window.angles_rad, k)
-        } else {
-            0.0
-        };
+        let angle = if with_angle { between(angles, k) } else { 0.0 };
         SVector::<f64, TERMS>::new(
             f64::from(angle),
             f64::from(between(&window.rates_radps, k)),
@@ -512,13 +595,22 @@ const MAX_REFINE_DAMPING: f64 = 1e6;
 fn refine_roll_terms(
     window: &Window,
     surface: &[f32; WINDOW_CAPACITY],
+    bank: &[f32; WINDOW_CAPACITY],
     delay: usize,
     sample_s: f32,
     fit: &Fit,
-) -> RollTerms {
+) -> (RollTerms, f64) {
     let mut terms = RollTerms::from_fit(fit, window, delay);
     let mut slopes = Slopes::zeros();
-    let mut residual = simulate(window, surface, delay, sample_s, &terms, Some(&mut slopes));
+    let mut residual = simulate(
+        window,
+        surface,
+        bank,
+        delay,
+        sample_s,
+        &terms,
+        Some(&mut slopes),
+    );
     let mut damping = REFINE_DAMPING;
     for _ in 0..MAX_REFINE_STEPS {
         if damping > MAX_REFINE_DAMPING {
@@ -536,6 +628,7 @@ fn refine_roll_terms(
         let tried_residual = simulate(
             window,
             surface,
+            bank,
             delay,
             sample_s,
             &tried,
@@ -548,7 +641,7 @@ fn refine_roll_terms(
             damping *= 10.0;
         }
     }
-    terms
+    (terms, residual)
 }
 
 /// A simulated fit's first-order slopes: `JᵀJ` and `Jᵀe` of the rate's error `e` against
@@ -576,6 +669,7 @@ impl Slopes {
 fn simulate(
     window: &Window,
     surface: &[f32; WINDOW_CAPACITY],
+    bank: &[f32; WINDOW_CAPACITY],
     delay: usize,
     sample_s: f32,
     terms: &RollTerms,
@@ -596,7 +690,7 @@ fn simulate(
     let mut sum_squares = 0.0f64;
     for k in first..window.len {
         let moment = f64::from(surface[k - delay]);
-        let bank_rad = f64::from(0.5 * (window.angles_rad[k] + window.angles_rad[k - 1]));
+        let bank_rad = f64::from(0.5 * (bank[k] + bank[k - 1]));
         let push =
             terms.roll_in_per_s2 * bank_rad + terms.control_radps2 * moment + terms.constant_radps2;
         effect = SVector::<f64, ROLL_TERMS>::from([

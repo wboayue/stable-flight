@@ -93,10 +93,6 @@ pub(in crate::tuning::autotune) struct PlaneDesign {
     unusable: usize,
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one per stage, replaced between stages; the core has no allocator to box with"
-)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     Fitting,

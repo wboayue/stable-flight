@@ -9,6 +9,7 @@ use crate::tuning::{IdentifyAbort, StepAbort, WingModel};
 const ROLL: WingModel = WingModel {
     stiffness_per_s2: 0.0,
     roll_in_per_s2: 0.0,
+    roll_in_lag_s: 0.0,
     damping_per_s: 8.0,
     control_radps2: 40.0,
     lag_s: 0.0,
