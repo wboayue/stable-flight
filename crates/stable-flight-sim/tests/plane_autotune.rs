@@ -635,7 +635,7 @@ const ROLLS_IN_C_ROLL_R_SCALES: [f32; 3] =
 
 /// On a wing that rolls into its turns, the designed roll gains end the step test's 8°/s rate
 /// steps within its settle band (10%) of the rate. On the fitted damping over control alone
-/// they ended 1.15–1.16, 1.20–1.24, and 1.25–1.33 at 4, 5, and 6 times the yaw-rate roll
+/// they ended 1.15–1.16, 1.23–1.24, and 1.30–1.33 at 4, 5, and 6 times the yaw-rate roll
 /// moment, as RealFlight's Titan Cobra ended 1.25–1.27 (#640).
 #[test]
 fn the_designed_roll_feedforward_holds_a_rate_step_on_a_cobra_that_rolls_in() {

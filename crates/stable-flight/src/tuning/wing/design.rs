@@ -160,13 +160,14 @@ pub enum WingDesignStatus {
 /// (`rate_step_radps` held `rate_step_s`) no further past its target than
 /// `rate_step_max_overshoot`, no more than the model's, and P and I whose step ends further
 /// past even with none fail. On the model's feedforward the sim quadplane at 4 and 6 times its
-/// yaw rate's roll moment ended 8°/s steps 1.17 and 1.26, and RealFlight's Titan Cobra 1.27
-/// (#640). For P, I, and the time constant τ, each candidate flies an attitude step on the
-/// model through the plane's loops (the rate target the error over τ within the rate limit,
-/// the moment its P, I, and feedforward terms within the limit) and passes when the step
-/// overshoots by no more than the allowance, settles, rises within `rise_per_time_constant` ×
-/// τ, and clips for no longer than allowed: the plane spec's targets. τ is bisected to the quickest at which some P and I
-/// on a coarse grid pass (16 × 12), then raised by 15% for margin; at that τ the design takes
+/// yaw rate's roll moment ended 8°/s steps 1.15–1.16 and 1.30–1.33, and RealFlight's Titan
+/// Cobra 1.27 (#640). For P, I, and the time constant τ, each candidate flies an attitude step
+/// on the model through the plane's loops (the rate target the error over τ within the rate
+/// limit, the moment its P, I, and feedforward terms within the limit) and passes when the
+/// step overshoots by no more than the allowance, settles, rises within
+/// `rise_per_time_constant` × τ, and clips for no longer than allowed: the plane spec's
+/// targets. τ is bisected to the quickest at which some P and I on a coarse grid pass
+/// (16 × 12), then raised by 15% for margin; at that τ the design takes
 /// the passing P and I deepest inside what passes, counted along P and along I, the middle of
 /// what works, so a model a little off still flies. An I too small to hold the model's trim
 /// (beyond the static trim) within half the integral limit never passes: the integral would
@@ -289,8 +290,43 @@ impl WingDesign {
         }
     }
 
-    /// The model the design flies: the fit's, its damping read as none at or below 0 on a
-    /// stiff axis.
+    /// The model the design flies: the fit's, with a damping or roll-in below 0 read as none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use stable_flight::tuning::{WingDesign, WingDesignConfig, WingModel};
+    ///
+    /// let config = WingDesignConfig {
+    ///     amplitude_rad: 0.17,
+    ///     step_duration_s: 4.0,
+    ///     max_rate_radps: 1.0,
+    ///     max_moment: 0.8,
+    ///     max_integral: 2.0,
+    ///     static_trim: 0.0,
+    ///     max_overshoot: 0.05,
+    ///     max_saturated_s: 0.042,
+    ///     time_constant_range_s: [0.2, 1.5],
+    ///     rise_per_time_constant: 2.2,
+    ///     rate_step_radps: 0.14,
+    ///     rate_step_s: 1.0,
+    ///     rate_step_max_overshoot: 0.05,
+    /// };
+    /// // A wing that rolls out of its turns.
+    /// let fitted = WingModel {
+    ///     stiffness_per_s2: 0.0,
+    ///     roll_in_per_s2: -1.2,
+    ///     damping_per_s: 7.0,
+    ///     control_radps2: 14.0,
+    ///     lag_s: 0.02,
+    ///     delay_s: 0.0,
+    ///     path_turn_per_s: 0.0,
+    ///     trim_moment: 0.0,
+    /// };
+    /// let design = WingDesign::new(fitted, config);
+    /// assert_eq!(design.model().roll_in_per_s2, 0.0);
+    /// assert_eq!(design.model().damping_per_s, 7.0);
+    /// ```
     pub fn model(&self) -> WingModel {
         self.model
     }

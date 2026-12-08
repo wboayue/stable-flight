@@ -335,7 +335,7 @@ fn the_feedforward_holds_the_rate_step_on_a_wing_that_rolls_in() {
 }
 
 /// On the model's feedforward, the [`ROLLING_IN`] wing's rate step runs past its target, as
-/// the sim quadplane's ran 1.26 (#640).
+/// the sim quadplane's ran 1.30–1.33 at 6 times its yaw rate's roll moment (#640).
 #[test]
 fn a_wing_that_rolls_in_runs_its_rate_step_fast_on_the_models_feedforward() {
     let gains = RateGains {
