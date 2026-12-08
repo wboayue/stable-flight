@@ -57,22 +57,29 @@ fn counts_the_excess_of_long_frames() {
     assert_relative_eq!(clock.ratio(), 108.0 / 97.0, max_relative = 0.02);
 }
 
-/// Only the last second counts: a rate change shows fully a second later.
+/// Only the last second counts: a rate change shows fully a second later, after a gap in the
+/// frames too; a frame exactly a second old still counts.
 #[test]
 fn forgets_frames_older_than_the_window() {
     let mut clock = ClockRatio::default();
     let start = Instant::now();
     feed(&mut clock, start, 1000.0, 10, 1.0, 300);
-    let later = start + Duration::from_millis(3000);
+    // 0.51 s without frames, the simulator 0.01 s on.
+    let later = start + Duration::from_millis(3500);
     feed(&mut clock, later, 1003.0, 10, 1.2, 150);
     assert_relative_eq!(clock.ratio(), 1.2, max_relative = 1e-3);
+
+    let mut clock = ClockRatio::default();
+    clock.observe(1000.0, false, start);
+    clock.observe(1000.9, false, start + WINDOW);
+    assert_relative_eq!(clock.ratio(), 0.9, max_relative = 1e-3);
 }
 
 /// Until the frames span half a second (after connecting), the ratio is the host's clock.
 #[test]
 fn reads_one_until_the_window_spans_half_a_second() {
     // (frames 10 ms apart, expected)
-    let rows = [(0, 1.0), (1, 1.0), (45, 1.0), (60, 1.2)];
+    let rows = [(0, 1.0), (1, 1.0), (50, 1.0), (51, 1.2), (60, 1.2)];
     for (count, expected) in rows {
         let mut clock = ClockRatio::default();
         feed(&mut clock, Instant::now(), 1000.0, 10, 1.2, count);

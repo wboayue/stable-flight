@@ -193,7 +193,11 @@ fn scales_each_ticks_dt_and_sums_the_loop_time() {
             reads += 1;
             scales[reads - 1]
         },
-        |_, _| {
+        |_, stats| {
+            // The `dt`s of the ticks so far: 1 + 1.25 ms before the third.
+            if hooks == 2 {
+                check!(stats.loop_time == Duration::from_micros(2250));
+            }
             hooks += 1;
             if hooks == scales.len() {
                 trigger.trigger();
