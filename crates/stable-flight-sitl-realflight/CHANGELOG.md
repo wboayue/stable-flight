@@ -50,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the companion a waypoint to a position lands when there is none.
 - **Breaking (behavior):** `copter-auto-realflight` arms once the estimator beside the truth
   trusts its tilt (#92), as a board's arming check would, so it starts at rest, not in the climb.
+- **Breaking (behavior):** `airframes::titan_cobra` flies the plane design's medians over three
+  RealFlight runs, with no hand correction (#768): roll rate P 0.482, I 5.01, FF 0.057 (was
+  P 0.0138, I 0.2025, FF 0.48), roll time constant 0.257 s (was 0.396 s), and pitch rate FF
+  0.2481 (was 0.1845). On each run's own gains, 8°/s roll rate steps ended 1.00–1.05, where
+  the hand-corrected set ended them 1.09.
 
 ### Fixed
 

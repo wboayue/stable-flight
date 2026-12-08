@@ -609,36 +609,37 @@ pub fn titan_cobra() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerCon
             },
             plane: PlaneStabilizerConfig {
                 // The plane design's (`StagePlan::plane_design`), each gain the median of
-                // three RealFlight runs at 14 m/s and cruise thrust, roll FF apart (#536).
+                // three RealFlight runs at 14 m/s and cruise thrust (#768).
                 rate: PlaneRateControllerConfig {
-                    // Roll is all damping (15–19/s, no stiffness) on weak ailerons (25–31
-                    // rad/s² per unit moment), and in a bank the Cobra rolls further in, which
-                    // I holds. FF 0.48, not the design's 0.61: at 0.61 an 8°/s step ran 27%
-                    // fast and never settled, at 0.48 it rises in 260 ms and ends 9% fast;
-                    // 30° angle steps overshoot 7% (4% at 0.61). Higher FF: faster rate, more
-                    // overshoot in a rate step (#536).
-                    // TODO(#768): the designed gains, without the hand correction.
+                    // Roll is all damping (17.6–20.9/s, no stiffness) on weak ailerons
+                    // (30–35 rad/s² per unit moment), and a banked Cobra rolls further in
+                    // (roll-in 6.9–8.4/s²), which a large I holds. The design sets FF so that
+                    // an 8°/s rate step ends at most 5% fast; at I 5.01 the I alone nearly
+                    // does, so FF lands near 0 (0–0.13 over the runs). The runs chose three
+                    // P/I pairs (0.482/5.01, 0.482/2.51, 0.29/5.01); on each run's own gains
+                    // 8°/s steps ended 1.00–1.05 and 30° steps overshot at most 4.4% (#768).
+                    // Higher FF: faster rate, ending further past the step.
                     roll: RateGains {
-                        p: 0.0138,
-                        i: 0.2025,
-                        ff: 0.48,
+                        p: 0.482,
+                        i: 5.01,
+                        ff: 0.0570,
                     },
-                    // Pitch is stiff (56–67/s² of weathercock), lightly damped (3–4/s), and
-                    // weak (16–18 rad/s²), so P and a large I hold it: rate steps rise in
-                    // 125 ms to 93%, 10° angle steps in 420 ms, 2% over (the hand tune's
-                    // reached half the step). Higher P: less damped; P spread 0.18–0.48
-                    // across the runs, I stayed 5.01 (#536).
+                    // Pitch is stiff (54–55/s² of weathercock), lightly damped (3.1–4.4/s),
+                    // and weak (16–17 rad/s²), so P and a large I hold it: rate steps rise in
+                    // about 110 ms to 0.92–0.95, and 10° angle steps overshoot at most 2%.
+                    // Higher P: less damped; P was 0.29–0.482 over the runs, I 5.01 on every
+                    // run (#768).
                     pitch: RateGains {
                         p: 0.29,
                         i: 5.01,
-                        ff: 0.1845,
+                        ff: 0.2481,
                     },
                     ..PlaneRateControllerConfig::default()
                 },
                 // How fast the attitude loops close an angle error, in s: 30° roll steps rise
-                // in 640 ms, 10° pitch steps in 420 ms (#536). Lower: faster, until the rate
-                // loop can't follow.
-                time_constant_s: Vec2::new(0.396, 0.226),
+                // in 415–739 ms (τ 0.234–0.445 over the runs), 10° pitch steps in 430–490 ms
+                // (#768). Lower: faster, until the rate loop can't follow.
+                time_constant_s: Vec2::new(0.257, 0.226),
                 // The scripts' plane legs' cruise, and where the plane autotune's hold flies:
                 // at `TRIM_ARSPD_CM`'s 12.4 m/s its 10° nose-up steps bled to 10.0 m/s, under
                 // `ARSPD_FBW_MIN` 11, and sank back to 0.56–0.68 of the step (#536).

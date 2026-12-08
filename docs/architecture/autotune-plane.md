@@ -71,7 +71,10 @@ Part of the [architecture overview](../../architecture.md).
     roll P 0.482, I 5.01, FF 0: at that I the I alone ends the model's step at 1.053, and FF
     across its range (0 to 0.59) moves it only to 1.057, so the trim sits at its floor and the
     P and I hold the rate. Flown, its 8°/s steps end 1.00–1.02 and its 30° steps overshoot
-    0.04, where the design's FF of damping over control ran the steps 1.27 (#640). τ is bisected to the quickest at which some P and I on a 16 × 12
+    0.04, where the design's FF of damping over control ran the steps 1.27 (#640). Over five
+    runs its roll fits (roll-in 6.9–13.5/s²) put P and I in three cells (0.482/5.01,
+    0.482/2.51, 0.29/5.01), and FF at 0–0.18. On each completed run's own gains the 8°/s steps
+    ended 1.00–1.05 (#768). τ is bisected to the quickest at which some P and I on a 16 × 12
     grid pass, raised 15%, and the passing cell deepest inside what passes taken, its depth
     along P plus its depth along I. A depth that needs every direction at once tied along the
     X-Plane Alia's roll, which passes P 0.005–2.21 in two or three I cells, and took the
