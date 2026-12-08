@@ -10,8 +10,10 @@ use crate::{
     ActuatorMapping, Anchor, LocalOrigin, MappingError, OriginEvent, StateDatarefs, Surface,
     SurfaceLink, XPlaneSample, vehicle_state, wait_ready,
 };
+use clock::ClockRatio;
 use health::{Liveness, SILENCE_S};
 
+mod clock;
 mod health;
 #[cfg(test)]
 mod tests;
@@ -95,6 +97,10 @@ impl<B> XPlaneConfiguration<B> {
 /// latency is also up to one frame. See the core `Vehicle` docs for the cross-backend
 /// contract.
 ///
+/// X-Plane's simulator clock runs ahead of the host's: it steps a frame that took long to draw
+/// further than the frame took. [`clock_ratio`](Self::clock_ratio) measures by how much, for
+/// the runner to scale each tick's `dt` by, so the loop's clocks keep X-Plane's time.
+///
 /// # Liveness
 ///
 /// UDP has no connection, so the vehicle watches the stream:
@@ -158,6 +164,7 @@ pub struct XPlaneVehicle<B: DatarefSource + DatarefSink> {
     /// [`StateDatarefs::incomplete`]): only a frame can change it.
     lagging: bool,
     liveness: Liveness,
+    clock: ClockRatio,
 }
 
 impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
@@ -215,6 +222,7 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
             paused: false,
             lagging: false,
             liveness: Liveness::default(),
+            clock: ClockRatio::default(),
         };
         vehicle.take_control()?;
         vehicle.zero_engines()?;
@@ -238,6 +246,30 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
     /// aircraft's response, such as an autotune, waits.
     pub fn state_is_stale(&self) -> bool {
         self.liveness.is_silent() || self.lagging || self.paused
+    }
+
+    /// X-Plane's simulator seconds per host second over the last second of frames, within
+    /// [0.5, 2]; 1 (the host's clock) while X-Plane is silent or paused, and for half a second
+    /// after connecting, a pause, or a reset. The runner multiplies each tick's `dt` by it
+    /// (`stable_flight_sitl::RealTimeRunner::run_scaled`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use stable_flight_sitl_xplane::xplane_bridge::XPlaneUdpBridge;
+    /// use stable_flight_sitl_xplane::{ActuatorMapping, XPlaneConfiguration, XPlaneVehicle};
+    ///
+    /// let bridge = XPlaneUdpBridge::connect("127.0.0.1:49000").expect("Failed to open socket");
+    /// let config = XPlaneConfiguration::new(bridge, ActuatorMapping::default());
+    /// let vehicle = XPlaneVehicle::connect(config).expect("X-Plane not ready");
+    /// // Just connected: no second of frames yet.
+    /// assert_eq!(vehicle.clock_ratio(), 1.0);
+    /// ```
+    pub fn clock_ratio(&self) -> f32 {
+        if self.liveness.is_silent() {
+            return 1.0;
+        }
+        self.clock.ratio()
     }
 
     /// Whether X-Plane was paused as of the last frame: the aircraft is frozen, not flying on
@@ -314,6 +346,7 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
         if let Some(frame) = frame {
             self.fresh = true;
             self.latest.apply(&frame);
+            let arrived = frame.received_at();
             self.lagging = self
                 .datarefs
                 .incomplete(&self.latest, Duration::from_secs_f32(SILENCE_S));
@@ -325,6 +358,8 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
                 }
             }
             if let Some(sample) = self.datarefs.sample(&self.latest) {
+                self.clock
+                    .observe(sample.sim_time_s, sample.paused, arrived);
                 self.update(&sample);
             }
         }

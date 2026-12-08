@@ -263,125 +263,130 @@ fn main() -> ExitCode {
     let mut finished = false;
     let mut searched = Vec::new();
     let mut results = AutotuneLog::beside(args.record.as_deref(), "copter-autotune-xplane");
-    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
-        // Inverted, in any phase (climb, tune, landing), the vehicle never touches down to end
-        // the run.
-        if !is_inverted(flight_loop.state(), &flight_loop.stabilizer().probe_frame()) {
-            inverted_since = None;
-        } else if inverted_since.is_none() {
-            inverted_since = Some(stats.elapsed);
-        }
-        if let Some(since) = inverted_since
-            && stats.elapsed.saturating_sub(since) >= INVERTED_EXIT
-        {
-            error!("inverted for {} s: stopping", INVERTED_EXIT.as_secs());
-            stayed_inverted = true;
-            shutdown.trigger();
-            return;
-        }
-        timing.update(stats, &mut autotune);
-        // A stale state is the aircraft flying on unseen; the vehicle logs why.
-        let stale = flight_loop.vehicle().state_is_stale();
-        // Paused, the aircraft is frozen with its state: the run waits on it for good, since
-        // ending it would hand the throttles to X-Plane in the air.
-        let unseen = stale && !flight_loop.vehicle().is_paused();
-        unseen_since = if unseen {
-            unseen_since.or(Some(stats.elapsed))
-        } else {
-            None
-        };
-        if let Some(since) = unseen_since
-            && stats.elapsed.saturating_sub(since) >= STALE_EXIT
-        {
-            error!(
-                "X-Plane state stale for {} s: stopping",
-                STALE_EXIT.as_secs()
-            );
-            state_lost = true;
-            shutdown.trigger();
-            return;
-        }
-        match (stale, stale_since) {
-            (true, None) => {
-                info!("X-Plane state stale: autotune waits");
-                stale_since = Some(stats.elapsed);
+    let stats = runner.run_scaled(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| f64::from(flight_loop.vehicle().clock_ratio()),
+        |flight_loop, stats| {
+            // Inverted, in any phase (climb, tune, landing), the vehicle never touches down to end
+            // the run.
+            if !is_inverted(flight_loop.state(), &flight_loop.stabilizer().probe_frame()) {
+                inverted_since = None;
+            } else if inverted_since.is_none() {
+                inverted_since = Some(stats.elapsed);
             }
-            (false, Some(since)) => {
-                info!(
-                    "X-Plane state back after {:.2} s",
-                    stats.elapsed.saturating_sub(since).as_secs_f32()
-                );
-                stale_since = None;
-            }
-            _ => {}
-        }
-        autotune.set_state_stale(stale);
-        // The landing waits for a fresh state: on a stale one, the touchdown detector would
-        // read the held vertical speed as a touchdown and disarm in the air.
-        if finished && !stale && !land.is_landing() {
-            info!("landing");
-            land.land();
-        }
-        match poller.poll(flight_loop) {
-            Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
-                debug!("link: {stats:?}");
-            }
-            Ok(_) => {}
-            Err(e) => warn!("link receive failed: {e}"),
-        }
-
-        if land.is_landing() {
-            if !flight_loop.armed() {
-                info!("touched down: disarmed");
+            if let Some(since) = inverted_since
+                && stats.elapsed.saturating_sub(since) >= INVERTED_EXIT
+            {
+                error!("inverted for {} s: stopping", INVERTED_EXIT.as_secs());
+                stayed_inverted = true;
                 shutdown.trigger();
+                return;
             }
-            return;
-        }
-        if autotune.status() == AutotuneStatus::Idle
-            && flight_loop.commander().at_hover_point(flight_loop.state())
-        {
-            match autotune.start(flight_loop) {
-                Ok(()) => info!("autotune: started"),
-                Err(e) => warn!("autotune: can't start: {e}"),
-            }
-        }
-        ticks = ticks.wrapping_add(1);
-        if ticks.is_multiple_of(STATUS_EVERY_TICKS)
-            && let Some((target, status)) = flight_loop.probe()
-        {
-            debug!("autotune: {target:?} {status:?}");
-        }
-        let Some(event) = autotune.update(flight_loop, LOOP_DT_S) else {
-            return;
-        };
-        log_event(
-            &event,
-            flight_loop.stabilizer().config(),
-            "copter-autotune-xplane",
-        );
-        results.write(&event, flight_loop.stabilizer().config());
-        if let AutotuneEvent::StageDone {
-            target,
-            outcome,
-            steps: Some(verify),
-            baseline: Some(baseline),
-            ..
-        } = event
-        {
-            searched.push((target, outcome, baseline, verify));
-        }
-        // Every finished search's baseline vs verify, however the run ends.
-        if !autotune.is_running() {
-            for (target, outcome, baseline, verify) in &searched {
-                info!(
-                    "autotune: {target:?} {outcome:?}: {} -> {}",
-                    format_brief(baseline),
-                    format_brief(verify)
+            timing.update(stats, &mut autotune);
+            // A stale state is the aircraft flying on unseen; the vehicle logs why.
+            let stale = flight_loop.vehicle().state_is_stale();
+            // Paused, the aircraft is frozen with its state: the run waits on it for good, since
+            // ending it would hand the throttles to X-Plane in the air.
+            let unseen = stale && !flight_loop.vehicle().is_paused();
+            unseen_since = if unseen {
+                unseen_since.or(Some(stats.elapsed))
+            } else {
+                None
+            };
+            if let Some(since) = unseen_since
+                && stats.elapsed.saturating_sub(since) >= STALE_EXIT
+            {
+                error!(
+                    "X-Plane state stale for {} s: stopping",
+                    STALE_EXIT.as_secs()
                 );
+                state_lost = true;
+                shutdown.trigger();
+                return;
             }
-        }
-        finished = !autotune.is_running();
-    });
+            match (stale, stale_since) {
+                (true, None) => {
+                    info!("X-Plane state stale: autotune waits");
+                    stale_since = Some(stats.elapsed);
+                }
+                (false, Some(since)) => {
+                    info!(
+                        "X-Plane state back after {:.2} s",
+                        stats.elapsed.saturating_sub(since).as_secs_f32()
+                    );
+                    stale_since = None;
+                }
+                _ => {}
+            }
+            autotune.set_state_stale(stale);
+            // The landing waits for a fresh state: on a stale one, the touchdown detector would
+            // read the held vertical speed as a touchdown and disarm in the air.
+            if finished && !stale && !land.is_landing() {
+                info!("landing");
+                land.land();
+            }
+            match poller.poll(flight_loop) {
+                Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
+                    debug!("link: {stats:?}");
+                }
+                Ok(_) => {}
+                Err(e) => warn!("link receive failed: {e}"),
+            }
+
+            if land.is_landing() {
+                if !flight_loop.armed() {
+                    info!("touched down: disarmed");
+                    shutdown.trigger();
+                }
+                return;
+            }
+            if autotune.status() == AutotuneStatus::Idle
+                && flight_loop.commander().at_hover_point(flight_loop.state())
+            {
+                match autotune.start(flight_loop) {
+                    Ok(()) => info!("autotune: started"),
+                    Err(e) => warn!("autotune: can't start: {e}"),
+                }
+            }
+            ticks = ticks.wrapping_add(1);
+            if ticks.is_multiple_of(STATUS_EVERY_TICKS)
+                && let Some((target, status)) = flight_loop.probe()
+            {
+                debug!("autotune: {target:?} {status:?}");
+            }
+            let Some(event) = autotune.update(flight_loop, LOOP_DT_S) else {
+                return;
+            };
+            log_event(
+                &event,
+                flight_loop.stabilizer().config(),
+                "copter-autotune-xplane",
+            );
+            results.write(&event, flight_loop.stabilizer().config());
+            if let AutotuneEvent::StageDone {
+                target,
+                outcome,
+                steps: Some(verify),
+                baseline: Some(baseline),
+                ..
+            } = event
+            {
+                searched.push((target, outcome, baseline, verify));
+            }
+            // Every finished search's baseline vs verify, however the run ends.
+            if !autotune.is_running() {
+                for (target, outcome, baseline, verify) in &searched {
+                    info!(
+                        "autotune: {target:?} {outcome:?}: {} -> {}",
+                        format_brief(baseline),
+                        format_brief(verify)
+                    );
+                }
+            }
+            finished = !autotune.is_running();
+        },
+    );
     runner.summary(&stats).write_beside(args.record.as_deref());
     info!("X-Plane: {:?}", flight_loop.vehicle().bridge().stats());
     // Dropping the flight loop on return hands control back.

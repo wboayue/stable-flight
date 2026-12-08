@@ -100,32 +100,37 @@ fn main() {
 
     let mut failsafe = None;
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
-    runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
-        match poller.poll(flight_loop) {
-            Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
-                debug!("link: {stats:?}");
-            }
-            Ok(_) => {}
-            Err(e) => warn!("link receive failed: {e}"),
-        }
-        // Log each handover (lifecycle events), not every tick.
-        let state = flight_loop.commander().failsafe();
-        if state != failsafe {
-            match state {
-                Some(FailsafeState::Fallback)
-                    if flight_loop.commander().fallback().is_landing() =>
-                {
-                    info!("link quiet: landing");
+    runner.run_scaled(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| f64::from(flight_loop.vehicle().clock_ratio()),
+        |flight_loop, _| {
+            match poller.poll(flight_loop) {
+                Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
+                    debug!("link: {stats:?}");
                 }
-                Some(FailsafeState::Fallback) => info!("link quiet: holding position"),
-                Some(FailsafeState::AwaitingSticks) => {
-                    info!("link back: holding until the sticks move");
-                }
-                Some(FailsafeState::Primary) => info!("link back: flying from the link"),
-                _ => {}
+                Ok(_) => {}
+                Err(e) => warn!("link receive failed: {e}"),
             }
-            failsafe = state;
-        }
-    });
+            // Log each handover (lifecycle events), not every tick.
+            let state = flight_loop.commander().failsafe();
+            if state != failsafe {
+                match state {
+                    Some(FailsafeState::Fallback)
+                        if flight_loop.commander().fallback().is_landing() =>
+                    {
+                        info!("link quiet: landing");
+                    }
+                    Some(FailsafeState::Fallback) => info!("link quiet: holding position"),
+                    Some(FailsafeState::AwaitingSticks) => {
+                        info!("link back: holding until the sticks move");
+                    }
+                    Some(FailsafeState::Primary) => info!("link back: flying from the link"),
+                    _ => {}
+                }
+                failsafe = state;
+            }
+        },
+    );
     info!("X-Plane: {:?}", flight_loop.vehicle().bridge().stats());
 }

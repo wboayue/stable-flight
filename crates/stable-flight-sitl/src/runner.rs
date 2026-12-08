@@ -54,6 +54,9 @@ pub struct RunStats {
     pub slow_stretches: u64,
     /// Time spent in those stretches so far, the current one up to this tick.
     pub slow_time: Duration,
+    /// The `dt`s given so far, summed: the loop's own clock. The ticks times the period,
+    /// unless [`run_scaled`](RealTimeRunner::run_scaled) scaled them.
+    pub loop_time: Duration,
 }
 
 impl RunStats {
@@ -67,8 +70,9 @@ impl RunStats {
 /// Runs a [`FlightLoop`] at a fixed wall-clock rate until a [`ShutdownSignal`] is set.
 ///
 /// For simulators that run in real time on their own clock, such as RealFlight. Each period
-/// it calls [`FlightLoop::step_timed`] with the nominal period and the measured time since the
-/// previous step started, then sleeps until the next deadline.
+/// it calls [`FlightLoop::step_timed`] with the nominal period (scaled to the simulator's
+/// clock under [`run_scaled`](Self::run_scaled)) and the measured time since the previous step
+/// started, then sleeps until the next deadline.
 /// Deadlines accumulate, so jitter of up to 100 ms is caught up by running ticks back-to-back,
 /// keeping the average rate (and the sum of nominal `dt`s) on wall time. After a longer stall
 /// (e.g. a simulator reconnect), the missed deadlines are dropped, not replayed: the next tick
@@ -174,6 +178,43 @@ impl RealTimeRunner {
         &self,
         flight_loop: &mut FlightLoop<C, V, G, S, M, T>,
         shutdown: &ShutdownSignal,
+        before_step: impl FnMut(&mut FlightLoop<C, V, G, S, M, T>, &RunStats),
+    ) -> RunStats
+    where
+        C: Commander,
+        V: Vehicle,
+        G: Guidance,
+        S: Stabilizer,
+        M: Mixer,
+        T: TelemetryPublisher,
+    {
+        self.run_scaled(flight_loop, shutdown, |_| 1.0, before_step)
+    }
+
+    /// [`run_with`](Self::run_with), each tick's `dt` the period times `dt_scale` of the loop
+    /// before that tick: for a simulator whose clock runs apart from the host's, `dt_scale`
+    /// reads its simulator seconds per host second (X-Plane's `XPlaneVehicle::clock_ratio`),
+    /// so the loop's `dt`-based clocks keep the simulator's time. A scale that isn't positive
+    /// and finite reads 1. Pacing, the measured `elapsed`, and the slow-host watch stay on the
+    /// host's clock; [`RunStats::loop_time`] sums the `dt`s given.
+    ///
+    /// With `flight_loop` and `shutdown` as in the [type-level example](Self), and an
+    /// `XPlaneVehicle` as the loop's vehicle:
+    ///
+    /// ```ignore
+    /// let runner = RealTimeRunner::new(250.0)?;
+    /// runner.run_scaled(
+    ///     &mut flight_loop,
+    ///     &shutdown,
+    ///     |flight_loop| f64::from(flight_loop.vehicle().clock_ratio()),
+    ///     |_flight_loop, _stats| {},
+    /// );
+    /// ```
+    pub fn run_scaled<C, V, G, S, M, T>(
+        &self,
+        flight_loop: &mut FlightLoop<C, V, G, S, M, T>,
+        shutdown: &ShutdownSignal,
+        mut dt_scale: impl FnMut(&FlightLoop<C, V, G, S, M, T>) -> f64,
         mut before_step: impl FnMut(&mut FlightLoop<C, V, G, S, M, T>, &RunStats),
     ) -> RunStats
     where
@@ -191,6 +232,7 @@ impl RealTimeRunner {
         let mut ticks: u64 = 0;
         let mut overruns: u64 = 0;
         let mut skipped_ticks: u64 = 0;
+        let mut loop_time = Duration::ZERO;
         let max_lag = MAX_LAG.max(self.period);
         let mut tick_rate = TickRate::standard(self.period.as_secs_f64().recip()).ok();
 
@@ -203,6 +245,7 @@ impl RealTimeRunner {
                 elapsed: start.elapsed(),
                 overruns,
                 skipped_ticks,
+                loop_time,
                 ..RunStats::default()
             };
             if let Some(tick_rate) = &mut tick_rate {
@@ -213,7 +256,9 @@ impl RealTimeRunner {
             let step_start = Instant::now();
             let elapsed = last_step.map_or(self.period, |last| step_start - last);
             last_step = Some(step_start);
-            flight_loop.step_timed(self.period, elapsed);
+            let dt = scaled(self.period, dt_scale(flight_loop));
+            flight_loop.step_timed(dt, elapsed);
+            loop_time = loop_time.saturating_add(dt);
             ticks += 1;
 
             if ticks.is_multiple_of(RATE_LOG_INTERVAL) {
@@ -238,6 +283,7 @@ impl RealTimeRunner {
             elapsed: start.elapsed(),
             overruns,
             skipped_ticks,
+            loop_time,
             ..RunStats::default()
         };
         if let Some(tick_rate) = &tick_rate {
@@ -302,6 +348,18 @@ fn watch_rate(tick_rate: &mut TickRate, stats: &RunStats) {
     } else {
         let slow_s = tick_rate.last_slow_stretch().as_secs_f64();
         info!("host keeping time at {at_s:.1} s ({hz:.0} Hz): slow {slow_s:.1} s");
+    }
+}
+
+/// `period` times `scale`, or `period` when `scale` isn't positive and finite or the product
+/// doesn't fit a non-zero [`Duration`] (`FlightLoop` needs `dt > 0`).
+fn scaled(period: Duration, scale: f64) -> Duration {
+    if !(scale.is_finite() && scale > 0.0) {
+        return period;
+    }
+    match Duration::try_from_secs_f64(period.as_secs_f64() * scale) {
+        Ok(dt) if !dt.is_zero() => dt,
+        _ => period,
     }
 }
 

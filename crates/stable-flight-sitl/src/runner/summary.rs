@@ -17,9 +17,11 @@ mod tests;
 /// from the [`RunStats`] it returned, and written beside the recording as
 /// `<stem>.summary.json` ([`sidecar`]).
 ///
-/// The runner gives every tick the nominal `dt`, so a run whose average rate falls short of
-/// nominal, that skipped ticks, or that ran slow, ran its `dt`-based clocks slow in wall time.
-/// Seconds and rates are rounded to 3 decimals.
+/// The runner gives every tick the nominal `dt` (or, under
+/// [`run_scaled`](super::RealTimeRunner::run_scaled), the nominal `dt` scaled to the
+/// simulator's clock), so a run whose average rate falls short of nominal, that skipped ticks,
+/// or that ran slow, ran its `dt`-based clocks slow. `loop_s` against `elapsed_s` shows the
+/// scaling. Seconds and rates are rounded to 3 decimals.
 ///
 /// # Examples
 ///
@@ -36,7 +38,7 @@ mod tests;
 /// let summary = RealTimeRunner::new(250.0).expect("valid").summary(&stats);
 /// assert_eq!(
 ///     serde_json::to_string(&summary).expect("serializes"),
-///     r#"{"ticks":500,"elapsed_s":2.0,"nominal_hz":250.0,"average_hz":250.0,"overruns":0,"skipped_ticks":0,"slow_stretches":0,"slow_s":0.0}"#
+///     r#"{"ticks":500,"elapsed_s":2.0,"nominal_hz":250.0,"average_hz":250.0,"overruns":0,"skipped_ticks":0,"slow_stretches":0,"slow_s":0.0,"loop_s":0.0}"#
 /// );
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -57,6 +59,10 @@ pub struct RunSummary {
     pub slow_stretches: u64,
     /// Time spent in those stretches, in s.
     pub slow_s: f64,
+    /// The `dt`s the loop was given, summed, in s: the loop's own clock
+    /// ([`RunStats::loop_time`]). 0 in a summary written before it existed.
+    #[serde(default)]
+    pub loop_s: f64,
 }
 
 impl RunSummary {
@@ -74,6 +80,7 @@ impl RunSummary {
             skipped_ticks: stats.skipped_ticks,
             slow_stretches: stats.slow_stretches,
             slow_s: seconds(stats.slow_time),
+            loop_s: seconds(stats.loop_time),
         }
     }
 

@@ -17,6 +17,7 @@ fn summarizes_the_stats_in_seconds_and_hz() {
         host_slow: true,
         slow_stretches: 1,
         slow_time: Duration::from_micros(3_400_400),
+        loop_time: Duration::from_micros(201_234_567),
     };
 
     let summary = RunSummary::new(&stats, PERIOD);
@@ -32,6 +33,7 @@ fn summarizes_the_stats_in_seconds_and_hz() {
                 skipped_ticks: 61,
                 slow_stretches: 1,
                 slow_s: 3.4,
+                loop_s: 201.235,
             }
     );
 }
@@ -76,4 +78,11 @@ fn logs_rather_than_fails_a_write_in_a_missing_directory() {
     let summary = RunSummary::new(&RunStats::default(), PERIOD);
     let record = Path::new("/no-such-dir-run-summary/run.csv");
     check!(summary.write_beside(Some(record)).is_none());
+}
+
+#[test]
+fn reads_a_summary_written_before_the_loop_time() {
+    let json = r#"{"ticks":500,"elapsed_s":2.0,"nominal_hz":250.0,"average_hz":250.0,"overruns":0,"skipped_ticks":0,"slow_stretches":0,"slow_s":0.0}"#;
+    let read: RunSummary = serde_json::from_str(json).expect("parses");
+    check!(read.loop_s == 0.0);
 }

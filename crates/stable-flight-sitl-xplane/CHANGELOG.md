@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `XPlaneVehicle::clock_ratio` (#789): X-Plane's simulator seconds per host second over the
+  last second of frames; X-Plane steps a long frame further than it took, so its clock ran
+  1.10–1.11 times the host's.
 - `capture::read_capture_with` reads a capture's own columns beside its samples, and
   `capture-state-xplane` ends each row in `wall_s`, the host's clock, so a capture shows where
   X-Plane's clock ran apart from the wall's (#701).
@@ -25,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** the X-Plane examples run under `RealTimeRunner::run_scaled` with
+  `XPlaneVehicle::clock_ratio`, so each tick's `dt` covers X-Plane's simulator time, about
+  12% more than the 4 ms period on the Alia's descent lap (#789): rate and position
+  derivatives read lower, integrators, ramps, and timeouts run faster against the airframe.
 - **Breaking (behavior):** `airframes::alia250()`'s plane roll rate limit is 12°/s
   (`PSTAB_RMAX_X`, was 15°/s): within the 0.8 of the aileron the plane design holds a rate
   with, where at 15°/s its roll design flipped between τ 0.6 and 1.4 s over three runs (#694).

@@ -322,8 +322,17 @@ sequenceDiagram
   replaying them, since a long burst would step stale state; heavy resyncing therefore slows
   `dt`-based clocks. Feeding the pipeline the measured time instead was rejected: a stall would
   hand the integrators one huge step.
+* Under `run_scaled`, multiplies each tick's `dt` by a scale read from the loop before it: a
+  simulator whose clock runs apart from the host's (X-Plane's runs ahead,
+  [finding](../findings/xplane-long-frames-step-ahead.md)) reports its simulator seconds per
+  host second, so `dt`-based clocks keep the physics' time while ticks stay paced on the host's.
+  Pacing ticks on simulator time instead was rejected: it gives the same loop time but moves the
+  wall rate (270–300 Hz at X-Plane's ratios) and the slow-host watch's nominal rate with it. So
+  was stepping each tick by the simulator time since the last: exact over a lap, but X-Plane's
+  time arrives in frame-sized jumps, so `dt` swung 1.6–14 ms
+  ([#789](https://github.com/wboayue/stable-flight/issues/789)).
 * Returns `RunStats` (ticks, elapsed, average rate, overruns, skipped ticks, slow stretches and
-  time slow). The examples write it beside the recording as a `RunSummary` sidecar
+  time slow, and the loop time: the `dt`s summed). The examples write it beside the recording as a `RunSummary` sidecar
   (`<stem>.summary.json`), so a run's tick rate is screened from data, not log lines.
 
 Wiring a vehicle means one implementation per trait (commander, `RealFlightVehicle`, guidance and

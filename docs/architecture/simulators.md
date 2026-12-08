@@ -55,6 +55,12 @@ elevation above sea level, not `local_y`, which is height over the plane tangent
 origin and drifts from the ground with distance. Rejected: horizontal position from latitude and
 longitude (`f32` on the wire: 0.4–0.8 m steps).
 
+X-Plane's simulator clock runs ahead of the host's: a frame that takes long to draw steps the
+physics further than it took ([finding](../findings/xplane-long-frames-step-ahead.md)).
+`XPlaneVehicle::clock_ratio` measures the simulator time over the host's across the last second
+of frames, and the X-Plane examples run under `RealTimeRunner::run_scaled` with it, so each
+tick's `dt` covers the physics it steers.
+
 `actuate` writes once per received frame: X-Plane applies only the last write before each
 frame, and between frames the state, so the commands, barely move (only `dt`-driven ramps and
 integrators). A quadplane writes 21 datarefs a frame; writing every tick would send five times
