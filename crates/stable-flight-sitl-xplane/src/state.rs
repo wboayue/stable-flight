@@ -27,8 +27,8 @@ mod tests;
 ///   the curvature's rate added to up: elevation's rate is `local_vy` + (r · v)/R, r the
 ///   horizontal local position and v the horizontal local velocity (0.4 m/s at 50 m/s,
 ///   56 km out, flying away from local (0, 0)). With it, up integrated over X-Plane's
-///   simulator time follows elevation (#701). Acceleration's matching term (under 0.01 m/s²)
-///   is left out.
+///   simulator time follows elevation (#701). Acceleration's matching term, (|v|² + r · a)/R,
+///   is left out: about 0.03 m/s² in a 20° bank 56 km out.
 /// - **Airspeed:** true airspeed.
 ///
 /// # Examples
