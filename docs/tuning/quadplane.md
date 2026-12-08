@@ -203,21 +203,40 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
   - **Trim airspeed:** at ArduPilot's `TRIM_ARSPD_CM` 12.4 m/s, 10° nose-up steps on the hold's
     fixed thrust bled to 10.0 m/s, under `ARSPD_FBW_MIN` 11, and sank back to 0.56–0.68 of the
     step. `PSTAB_ASPD_TRIM` 14, the scripts' cruise, holds them.
-  - **Roll:** all damping (15–19/s) on weak ailerons (25–31 rad/s²), and in a 30° bank the
-    Cobra rolls further in: steps held 2–13% past the target until the design raised I for it
-    ([#635](https://github.com/wboayue/stable-flight/issues/635)). The design's FF 0.61 ran 8°/s rate steps 27% fast without settling;
-    FF 0.48 ends them 9% fast in 0.29 s, at a roll angle overshoot of 7% (4% at 0.61).
-  - **Pitch:** stiff (56–67/s²), lightly damped (3–4/s); I 5.01 every run, P 0.18–0.48 (median
-    0.29). The hand tune's pitch steps reached half the step. One `--step-test` run's 10°
-    nose-down step passed the Cobra's 18 m/s (`PSTAB_ASPD_MAX`) and ended the run on
-    `AirspeedHigh`, recovering to a hover; the next two held under it.
+  - **Roll:** all damping (17.6–20.9/s) on weak ailerons (30–35 rad/s²), and a banked Cobra
+    rolls further in (roll-in 6.9–8.4/s²): 30° steps held 2–13% past the target until the
+    design raised I for it ([#635](https://github.com/wboayue/stable-flight/issues/635)).
+    Without a roll-in term the design's FF of damping over control (0.61) ran 8°/s rate steps
+    27% fast, and a hand FF of 0.48 still ran them 9% fast. The design now sets FF to end that
+    step within 5% ([#640](https://github.com/wboayue/stable-flight/issues/640)). At the I
+    the Cobra needs (2.51–5.01), FF lands at 0–0.13.
+  - **Spread over runs** ([#768](https://github.com/wboayue/stable-flight/issues/768)): three
+    runs put roll's P and I in three cells (0.482/5.01, 0.482/2.51, 0.29/5.01), with τ
+    0.234–0.445 s. Each run's own gains ended 8°/s steps 1.00–1.05 and overshot 30° steps at
+    most 0.044, so the spread doesn't reach the steps. The airframe flies each gain's median:
+    roll P 0.482 I 5.01 FF 0.057, `PSTAB_TC_X` 0.257 s; pitch P 0.29 I 5.01 FF 0.248,
+    `PSTAB_TC_Y` 0.226 s. Two more runs failed their pitch stage on `Stalled`: RealFlight's
+    short host-slow dips spoiled three verify steps in a row
+    ([#777](https://github.com/wboayue/stable-flight/issues/777)). A run without a
+    `complete` line gives no gains.
+  - **Pitch:** stiff (54–55/s²), lightly damped (3.1–4.4/s); I 5.01 every run, P 0.29–0.482
+    (median 0.29). The hand tune's pitch steps reached half the step. One `--step-test` run's
+    10° nose-down step passed the Cobra's 18 m/s (`PSTAB_ASPD_MAX`) and ended the run on
+    `AirspeedHigh`, recovering to a hover; the next two held under it
+    ([#536](https://github.com/wboayue/stable-flight/issues/536)).
+  - **Accepted costs:** pitch rate steps overshoot 0.07 (0.03 on the #536 set, whose pitch FF
+    was 0.18 against the design's 0.25), and 10° pitch steps rise 46 ms slower.
+  - **Laps:** on `flights/cobra_transition_lap.csv`, roll tracking RMS falls from 8.7° to 7.2°
+    and the peak bank from 49° to 47°. Peak sink in plane flight is 0.70 m/s (0.63–0.64 on the
+    #536 set), far inside `PGUID_SINK_MAX` 5. Neither set's handoff dips, and both touch down
+    within 0.03 m.
 
-  | Loop | Hand tune (12.4 m/s): overshoot / rise / settle / final | Autotuned (14 m/s) |
-  |---|---|---|
-  | Roll rate | 0.06 / 567 / 618 ms / 1.05 | 0.09 / 261 / 287 ms / 1.09 |
-  | Pitch rate | 0.00 / 149 ms / — / 0.46 | 0.03 / 125 / 600 ms / 0.93 |
-  | Roll angle | 0.14 / 657 / 2344 ms / 1.10 | 0.07 / 644 / 762 ms / 1.04 |
-  | Pitch angle | 0.00 / — / — / 0.51 | 0.02 / 423 / 517 ms / 0.98 |
+  | Loop: overshoot / rise / settle / final | Hand tune (12.4 m/s) | #536 set, hand roll FF 0.48 | Designed medians (#768) |
+  |---|---|---|---|
+  | Roll rate | 0.06 / 567 / 618 ms / 1.05 | 0.09 / 261 / 287 ms / 1.09 | 0.03 / 219 / 236 ms / 1.02 |
+  | Pitch rate | 0.00 / 149 ms / — / 0.46 | 0.03 / 125 / 600 ms / 0.93 | 0.07 / 105 / 572 ms / 0.94 |
+  | Roll angle | 0.14 / 657 / 2344 ms / 1.10 | 0.07 / 644 / 762 ms / 1.04 | 0.03 / 461 / 573 ms / 1.01 |
+  | Pitch angle | 0.00 / — / — / 0.51 | 0.02 / 423 / 517 ms / 0.98 | 0.01 / 469 / 559 ms / 0.98 |
 
 ## Plane altitude and airspeed (total energy control)
 

@@ -617,7 +617,8 @@ pub fn titan_cobra() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerCon
                     // an 8°/s rate step ends at most 5% fast; at I 5.01 the I alone nearly
                     // does, so FF lands near 0 (0–0.13 over the runs). The runs chose three
                     // P/I pairs (0.482/5.01, 0.482/2.51, 0.29/5.01); on each run's own gains
-                    // 8°/s steps ended 1.00–1.05 and 30° steps overshot at most 4.4% (#768).
+                    // 8°/s steps ended 1.00–1.05 and 30° steps overshot at most 4.4%; on
+                    // these medians 1.01–1.02 and 3.7% (#768).
                     // Higher FF: faster rate, ending further past the step.
                     roll: RateGains {
                         p: 0.482,
