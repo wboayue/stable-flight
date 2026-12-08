@@ -13,9 +13,10 @@ curvature added: 401.2 m up from the spawn and back down. Integrated over the wa
 same speed read 9–11% short on both: 363.5 m up, −356.0 m down.
 
 A recorder row's `wall_s` is the host's clock, so on X-Plane an altitude rate differenced over
-it reads high by the clock ratio, and vertical speed integrated over it reads short. The flight
-loop's ticks are wall-clock too: each 4 ms tick covers about 4.5 ms of X-Plane's physics
-(#789).
+it reads high by the clock ratio, and vertical speed integrated over it reads short. A loop ticking
+4 ms of wall clock covers about 4.5 ms of X-Plane's physics, so the X-Plane examples scale each
+tick's `dt` to X-Plane's clock
+([xplane-long-frames-step-ahead](xplane-long-frames-step-ahead.md), #789).
 
 **So:** read X-Plane runs over simulator time (a capture's `sim_time_s`;
 `check_frames --sim xplane` reports both clocks), or by vertical speed rather than altitude
