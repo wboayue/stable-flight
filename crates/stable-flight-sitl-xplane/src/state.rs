@@ -20,11 +20,15 @@ mod tests;
 /// - **Position:** north and east from the OpenGL local frame (x east, z south) plus
 ///   `offset_m` (north, east), which [`LocalOrigin`](crate::LocalOrigin) keeps so position
 ///   stays continuous when X-Plane moves its local origin. Up is the elevation above mean sea
-///   level, not `local_y`: that is height in the flat local frame, which parts from elevation
-///   (1% short over a 400 m climb near Oceano).
-/// - **Velocity, acceleration:** the local frame's (east, up, south) as north/east/up. Up,
-///   integrated over X-Plane's simulator time, follows `local_y`, and elevation within 1%
-///   (`docs/findings/xplane-sim-clock-runs-fast.md`).
+///   level, not `local_y`: the local frame is flat, its up straight up only at local (0, 0),
+///   so the earth's surface falls d²/2R below it at horizontal distance d from there (R the
+///   earth's radius; 30 m over 6 km of flight 56 km out, at Oceano).
+/// - **Velocity, acceleration:** the local frame's (east, up, south) as north/east/up, with
+///   the curvature's rate added to up: elevation's rate is `local_vy` + (r · v)/R, r the
+///   horizontal local position and v the horizontal local velocity (0.4 m/s at 50 m/s,
+///   56 km out, flying away from local (0, 0)). With it, up integrated over X-Plane's
+///   simulator time follows elevation (#701). Acceleration's matching term (under 0.01 m/s²)
+///   is left out.
 /// - **Airspeed:** true airspeed.
 ///
 /// # Examples
@@ -52,7 +56,8 @@ pub fn vehicle_state(sample: &XPlaneSample, offset_m: Vec2) -> VehicleState {
     let north_east_m = local_north_east(sample.local_position_m) + offset_m;
     VehicleState {
         position_m: Vec3::new(north_east_m.x, north_east_m.y, sample.elevation_m),
-        velocity_mps: north_east_up(sample.local_velocity_mps),
+        velocity_mps: north_east_up(sample.local_velocity_mps)
+            + Vec3::new(0.0, 0.0, curvature_climb_mps(sample)),
         acceleration_mps2: north_east_up(sample.local_acceleration_mps2),
         attitude,
         angular_velocity_radps: Vec3::from(sample.body_rates_degps.map(f32::to_radians)),
@@ -61,6 +66,20 @@ pub fn vehicle_state(sample: &XPlaneSample, offset_m: Vec2) -> VehicleState {
         heading_rad,
         airspeed_mps: Some(sample.true_airspeed_mps),
     }
+}
+
+/// The earth's mean radius, m.
+const EARTH_RADIUS_M: f32 = 6_371_000.0;
+
+/// How fast the earth's surface falls away below X-Plane's flat local frame under the
+/// aircraft, m/s: the rate of d²/2R, d the horizontal distance from local (0, 0). Positive
+/// flying away from it, where `local_vy` reads a climb short by this.
+fn curvature_climb_mps(sample: &XPlaneSample) -> f32 {
+    let [east_m, _, south_m] = sample.local_position_m;
+    let [east_mps, _, south_mps] = sample.local_velocity_mps;
+    // d·ḋ = r · v, horizontal.
+    let distance_rate_m2ps = east_m * east_mps + south_m * south_mps;
+    distance_rate_m2ps / EARTH_RADIUS_M
 }
 
 /// North and east of an OpenGL local vector (x east, y up, z south).

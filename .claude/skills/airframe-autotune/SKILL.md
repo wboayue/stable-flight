@@ -65,8 +65,10 @@ Cobra), #537 (X-Plane Alia), #540 (Alia hover).
    on `main` (build `main` in a throwaway worktree with its own `CARGO_TARGET_DIR`).
    `lap_stats` on their CSVs prints the lap table (`--format json`: the same as data). Compare
    peak sink in plane against `PGUID_SINK_MAX` + 0.25 (it reads `climb_mps`; on X-Plane,
-   altitude over `wall_s` sinks faster, as X-Plane's clock runs ahead:
-   [finding](../../../docs/findings/xplane-sim-clock-runs-fast.md)), the dip after the handoff
+   altitude over `wall_s` sinks faster, as X-Plane's clock runs ahead,
+   [finding](../../../docs/findings/xplane-sim-clock-runs-fast.md), and `climb_mps` carries
+   the curvature under its flat local frame,
+   [finding](../../../docs/findings/xplane-local-frame-is-flat.md)), the dip after the handoff
    into plane, tracking error, and touchdown distance. A lap limit an earlier issue set (#547's descent)
    must still hold.
 

@@ -8,7 +8,8 @@
 //! also run beside a flight example (e.g. `quadplane-auto-xplane`) to capture its flight.
 //!
 //! Flown by hand, fly a mix of roll, pitch, yaw, translation, and climb, and sit still on the
-//! ground for a few seconds (the gravity check); stop with Ctrl-C. X-Plane listens on UDP 49000 by default; `--host` takes a hostname (e.g.
+//! ground for a few seconds (the gravity check); stop with Ctrl-C. X-Plane listens on UDP
+//! 49000 by default; `--host` takes a hostname (e.g.
 //! `oya.local:49000`) for X-Plane on another machine.
 //!
 //! ```text
