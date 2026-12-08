@@ -625,11 +625,11 @@ pub fn titan_cobra() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerCon
                         i: 5.01,
                         ff: 0.0570,
                     },
-                    // Pitch is stiff (54–55/s² of weathercock), lightly damped (3.1–4.4/s),
-                    // and weak (16–17 rad/s²), so P and a large I hold it: rate steps rise in
-                    // about 110 ms to 0.92–0.95, and 10° angle steps overshoot at most 2%.
-                    // Higher P: less damped; P was 0.29–0.482 over the runs, I 5.01 on every
-                    // run (#768).
+                    // Pitch is stiff (53.5–55.2/s² of weathercock), lightly damped
+                    // (3.1–4.4/s), and weak (15.7–17.1 rad/s²), so P and a large I hold it:
+                    // rate steps rise in about 110 ms to 0.92–0.95, and 10° angle steps
+                    // overshoot at most 2%. Higher P: less damped; P was 0.29–0.482 over the
+                    // runs, I 5.01 on every run (#768).
                     pitch: RateGains {
                         p: 0.29,
                         i: 5.01,
