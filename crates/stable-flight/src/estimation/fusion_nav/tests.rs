@@ -559,8 +559,9 @@ fn without_a_magnetometer_or_barometer_has_tilt_alone() {
 /// The true state of a copter flying a figure-eight, `t_s` after it starts at rest over the
 /// crossing, where it waits [`ALIGN_S`] for the filter to align: a Gerono lemniscate 60 m by
 /// 30 m, climbing and descending between 15 m and 40 m, once round every 30 s after a 5 s
-/// run-up from rest, nose along the track (yaw rate up to 37°/s, tilt up to 16°). Rates and accelerations are differenced from the path; the
-/// arithmetic is in `f64` so they are exact to `f32`.
+/// run-up from rest, nose along the track (yaw rate up to 37°/s, tilt up to 16°). Rates and
+/// accelerations are differenced from the path; the arithmetic is in `f64` so they are exact
+/// to `f32`.
 fn figure_eight(t_s: f32) -> VehicleState {
     use core::f64::consts::{FRAC_PI_2, TAU};
     use nalgebra::{Matrix3, Rotation3, UnitQuaternion as Quat64, Vector3};
