@@ -99,6 +99,9 @@ cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- f
 # The board estimator (fusion-nav) recorded beside the truth it flies on; every script arms once
 # the estimator trusts its tilt (about 2.5 s at rest)
 cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --record fig8.csv
+# The same with a 0.5°/s gyro bias about body z added to the estimator's readings from 30 s on:
+# how far its heading turns off, whether est_heading_ok drops, and how fast it comes back
+cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --gyro-bias-step-degps 0.5 --record fig8.csv
 # flights/heading_steps.csv turns the heading 30° each way over the start, holding 8 s each
 # (absolute headings, from Eli Field's spawn), to check the heading loop's damping
 

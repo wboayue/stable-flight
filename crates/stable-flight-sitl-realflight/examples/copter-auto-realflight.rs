@@ -20,7 +20,10 @@
 //! (the default) or the board's (`fusion-nav`). A script can't fly on either's estimate: neither
 //! has a horizontal position to start from. `copter-manual-realflight --estimator` flies on them.
 //! The script arms once the estimator trusts its tilt, as a board's arming check would, so the
-//! estimator starts at rest rather than in the climb.
+//! estimator starts at rest rather than in the climb. `--gyro-bias-step-degps` adds a gyro bias
+//! about body z to the estimator's readings from `--gyro-bias-step-at-s` on, one it didn't
+//! measure at its start: the recording shows how far its heading turns off, whether it is
+//! distrusted (`est_heading_ok`), and how fast it comes back.
 //!
 //! ```text
 //! cargo run -p stable-flight-bridge   # once, in a second terminal
@@ -28,6 +31,7 @@
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --end loop
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --end land --record fig8.csv
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --record fig8.csv
+//! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --gyro-bias-step-degps 0.5 --record fig8.csv
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- flights/wide.csv --host 192.168.1.20:8080
 //! ```
 
@@ -38,9 +42,9 @@ use env_logger::Builder;
 use log::{debug, info, warn};
 
 use stable_flight::commanders::RouteEnd;
-use stable_flight::estimation::Estimator;
 use stable_flight::estimation::complementary::ComplementaryFilter;
 use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
+use stable_flight::estimation::{Estimator, EstimatorHealth, SensorFrame};
 use stable_flight::guidance::copter::CopterGuidance;
 use stable_flight::stabilizers::copter::CopterStabilizer;
 use stable_flight::{Command, Commander, FlightLoop, FlyOn, Sensed, VehicleState};
@@ -85,6 +89,36 @@ struct Args {
     /// Estimator recorded beside the truth.
     #[arg(long, value_enum, default_value_t = Beside::Complementary)]
     estimator: Beside,
+    /// Gyro bias, in °/s about body z (nose right), added to the estimator's readings from
+    /// `--gyro-bias-step-at-s` on. 0 adds none.
+    #[arg(long, default_value_t = 0.0)]
+    gyro_bias_step_degps: f32,
+    /// When the gyro bias step begins, in s after the start.
+    #[arg(long, default_value_t = 30.0)]
+    gyro_bias_step_at_s: f32,
+}
+
+/// An estimator whose gyro reads `step_radps` more about body z from `at_s` on.
+struct GyroBiasStep<E> {
+    estimator: E,
+    step_radps: f32,
+    at_s: f32,
+    elapsed_s: f32,
+}
+
+impl<E: Estimator> Estimator for GyroBiasStep<E> {
+    fn estimate(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
+        self.elapsed_s += dt.as_secs_f32();
+        let mut frame = *frame;
+        if let Some(imu) = frame.imu.as_mut().filter(|_| self.elapsed_s >= self.at_s) {
+            imu.gyro_radps.z += self.step_radps;
+        }
+        self.estimator.estimate(dt, &frame)
+    }
+
+    fn health(&self) -> EstimatorHealth {
+        self.estimator.health()
+    }
 }
 
 /// `--estimator`: the estimator that runs beside the flight.
@@ -179,7 +213,12 @@ fn main() {
     let vehicle = RecordedSensed::new(Sensed::new(
         vehicle,
         SensorModel::new(sensors),
-        args.estimator.estimator(&sensors),
+        GyroBiasStep {
+            estimator: args.estimator.estimator(&sensors),
+            step_radps: args.gyro_bias_step_degps.to_radians(),
+            at_s: args.gyro_bias_step_at_s,
+            elapsed_s: 0.0,
+        },
         FlyOn::Truth,
     ));
 
