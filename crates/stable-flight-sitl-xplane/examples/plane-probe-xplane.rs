@@ -5,7 +5,7 @@
 //! It flies a waypoint script (default `flights/alia_plane_probe.csv`, from Oceano, L52: a climb
 //! in hover, a transition, then level plane legs offshore at 48, 46, 44, and 40 m/s and a second
 //! lap at 44, and a back transition home) and records every tick (`--record`,
-//! `QuadPlaneColumns`). For the climb at full power, fly `flights/alia_full_power.csv` on
+//! `QuadPlaneColumns`, then `sim_time_s`). For the climb at full power, fly `flights/alia_full_power.csv` on
 //! `quadplane-auto-xplane` with `--param PGUID_THR_MIN=1`. On each
 //! plane leg, once the airspeed has held within 1.5 m/s of the leg's speed and the wings within
 //! 3° of level for 5 s, it adds a cruise moment of `--pulse` for 1 s on one axis at a time, each
@@ -48,7 +48,7 @@ use stable_flight::{
     TelemetryPublisher, TelemetryRecord, Vec3,
 };
 use stable_flight_sitl::commanders::ScriptCommander;
-use stable_flight_sitl::recorder::{CsvRecorder, QuadPlaneColumns, RunMeta};
+use stable_flight_sitl::recorder::{CsvRecorder, QuadPlaneColumns, RunMeta, SimTimeColumns};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_xplane::xplane_bridge::XPlaneUdpBridge;
 use stable_flight_sitl_xplane::{XPlaneConfiguration, XPlaneVehicle, airframes};
@@ -132,7 +132,10 @@ fn main() {
     // The probe's log times read on this clock, the recorder's `wall_s` made with it, so a fit
     // finds each hold at its logged time.
     let wall_start = Instant::now();
-    let recorder = CsvRecorder::create(args.record.as_deref(), QuadPlaneColumns)
+    // Each row ends in X-Plane's simulator time (`sim_time_s`), which runs apart from `wall_s`.
+    let sim_time = vehicle.sim_time();
+    let columns = SimTimeColumns::new(QuadPlaneColumns, move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
     let injection = Rc::new(Cell::new(Vec3::zeros()));
     let hold = Rc::new(Cell::new(None));

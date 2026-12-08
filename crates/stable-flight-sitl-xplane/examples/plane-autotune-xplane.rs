@@ -77,7 +77,9 @@ use stable_flight_sitl::autotune::{
 };
 use stable_flight_sitl::cli::parse_param;
 use stable_flight_sitl::commanders::ScriptCommander;
-use stable_flight_sitl::recorder::{CsvRecorder, ParamSnapshot, QuadPlaneColumns, RunMeta};
+use stable_flight_sitl::recorder::{
+    CsvRecorder, ParamSnapshot, QuadPlaneColumns, RunMeta, SimTimeColumns,
+};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_xplane::xplane_bridge::{DatarefSource, XPlaneUdpBridge};
 use stable_flight_sitl_xplane::{XPlaneConfiguration, XPlaneVehicle, airframes};
@@ -155,7 +157,7 @@ struct Args {
     #[arg(long)]
     step_test: bool,
 
-    /// Writes every tick (`QuadPlaneColumns`) to this CSV, to diagnose a run. The autotune's
+    /// Writes every tick (`QuadPlaneColumns`, then `sim_time_s`) to this CSV, to diagnose a run. The autotune's
     /// results go beside it as data (`<stem>.autotune.jsonl`).
     #[arg(long)]
     record: Option<String>,
@@ -290,7 +292,10 @@ fn main() -> ExitCode {
         .into_halves();
     let mut fc_link = FcLink::<32, 16>::new();
     let (poller, link) = fc_link.wire(link_rx, link_tx);
-    let recorder = CsvRecorder::create(args.record.as_deref(), QuadPlaneColumns)
+    // Each row ends in X-Plane's simulator time (`sim_time_s`), which runs apart from `wall_s`.
+    let sim_time = vehicle.sim_time();
+    let columns = SimTimeColumns::new(QuadPlaneColumns, move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
 
     let mut flight_loop = FlightLoop::new(

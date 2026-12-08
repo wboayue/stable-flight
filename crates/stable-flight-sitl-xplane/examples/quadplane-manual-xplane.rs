@@ -27,10 +27,10 @@
 //! The link binds `--link-bind` and talks to the bridge (`stable-flight-bridge`) at
 //! `--link-peer`; both default to the localhost ports the bridge expects. `--record <csv>`
 //! writes one row per tick (`stable_flight_sitl::recorder::QuadPlaneColumns`: both sides'
-//! outputs, every lift rotor, the pusher, the surfaces, and the lift share); `plot_flight
-//! --record` plots it. `--param NAME=VALUE` (repeatable) sets a param before takeoff, as the
-//! link would (e.g. `PSTAB_RLL_P=0.6`); an unknown name or a rejected value stops the example
-//! before it flies.
+//! outputs, every lift rotor, the pusher, the surfaces, and the lift share; then X-Plane's
+//! simulator time, `sim_time_s`); `plot_flight --record` plots it. `--param NAME=VALUE`
+//! (repeatable) sets a param before takeoff, as the link would (e.g. `PSTAB_RLL_P=0.6`); an
+//! unknown name or a rejected value stops the example before it flies.
 //!
 //! ```text
 //! cargo run -p stable-flight-sitl-xplane --example quadplane-manual-xplane
@@ -49,7 +49,9 @@ use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::cli::parse_param;
 use stable_flight_sitl::commanders::{Extreme3DCommander, SpektrumCommander};
-use stable_flight_sitl::recorder::{CsvRecorder, ParamSnapshot, QuadPlaneColumns, RunMeta};
+use stable_flight_sitl::recorder::{
+    CsvRecorder, ParamSnapshot, QuadPlaneColumns, RunMeta, SimTimeColumns,
+};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_xplane::xplane_bridge::{DatarefSource, XPlaneUdpBridge};
 use stable_flight_sitl_xplane::{XPlaneConfiguration, XPlaneVehicle, airframes};
@@ -125,7 +127,10 @@ fn fly(commander: impl Commander, args: &Args) {
         .into_halves();
     let mut fc_link = FcLink::<32, 16>::new();
     let (mut poller, link) = fc_link.wire(link_rx, link_tx);
-    let recorder = CsvRecorder::create(args.record.as_deref(), QuadPlaneColumns)
+    // Each row ends in X-Plane's simulator time (`sim_time_s`), which runs apart from `wall_s`.
+    let sim_time = vehicle.sim_time();
+    let columns = SimTimeColumns::new(QuadPlaneColumns, move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
 
     let mut flight_loop = FlightLoop::new(

@@ -18,8 +18,8 @@ it reads high by the clock ratio, and vertical speed integrated over it reads sh
 tick's `dt` to X-Plane's clock
 ([xplane-long-frames-step-ahead](xplane-long-frames-step-ahead.md), #789).
 
-**So:** read X-Plane runs over simulator time (a capture's `sim_time_s`;
-`check_frames --sim xplane` reports both clocks), or by vertical speed rather than altitude
-differenced over `wall_s` (`lap_stats`' peak sink); a sim-time column in the recorder is #790.
+**So:** read X-Plane runs over simulator time: the recorder's `sim_time_s` (the X-Plane
+examples write it; `lap_stats` times laps by it), or a capture's (`check_frames --sim xplane`
+reports both clocks); else by vertical speed rather than altitude differenced over `wall_s`.
 The other way round, a slow loop slows the controller's clocks against the simulator's
 ([low-tick-rate-slows-clocks](low-tick-rate-slows-clocks.md)).

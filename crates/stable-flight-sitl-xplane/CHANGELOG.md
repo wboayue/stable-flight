@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `XPlaneVehicle::sim_time` (#790): a `SimTime` handle reading the simulator time of the
+  vehicle's newest state, outside the flight loop that owns it. The examples that take
+  `--record` end each row in it, `sim_time_s` (`SimTimeColumns`), so a run reads on X-Plane's
+  clock without a capture beside it.
 - `XPlaneVehicle::clock_ratio` (#789): X-Plane's simulator seconds per host second over the
   last second of frames; X-Plane steps a long frame further than it took, so its clock ran
   1.10–1.11 times the host's.

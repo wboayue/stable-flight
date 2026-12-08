@@ -466,3 +466,56 @@ fn follows_pause_and_relocation() {
     check!(state.position_m.xy().norm() < 1e-3);
     check!(vehicle.anchor().expect("anchored").latitude_deg == f64::from(37.62f32));
 }
+
+/// A recorder row wired as the X-Plane examples wire it carries the simulator time of the
+/// sample its state came from, held with the state between frames (#790).
+#[test]
+fn a_recorder_row_carries_its_samples_simulator_time() {
+    use stable_flight::guidance::copter::CopterGuidance;
+    use stable_flight::mixers::TableMixer;
+    use stable_flight::stabilizers::copter::CopterStabilizer;
+    use stable_flight::testing::ConstantCommander;
+    use stable_flight::{Command, FlightLoop};
+    use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, SimTimeColumns};
+
+    let (vehicle, shared) = connected(alia());
+    let sim_time = vehicle.sim_time();
+    let columns = SimTimeColumns::new(CopterColumns, move || sim_time.seconds());
+    let recorder = CsvRecorder::new(Some(Vec::new()), columns).expect("header written");
+    let mut flight_loop = FlightLoop::new(
+        ConstantCommander::new(Command::default()),
+        vehicle,
+        CopterGuidance::new(Default::default()),
+        CopterStabilizer::new(Default::default()),
+        TableMixer::quad_x(),
+        recorder,
+    );
+    flight_loop.prime();
+    // Connect's sample, then a frame 12.5 ms on and 1 m higher, held for a second tick.
+    flight_loop.step(DT);
+    let climbed = XPlaneSample {
+        sim_time_s: hovering().sim_time_s + 0.0125,
+        elevation_m: hovering().elevation_m + 1.0,
+        ..hovering()
+    };
+    shared
+        .fake()
+        .push_frame(handles().frame(&climbed, Instant::now(), &[]));
+    flight_loop.step(DT);
+    flight_loop.step(DT);
+
+    let (.., recorder) = flight_loop.into_parts();
+    let csv = String::from_utf8(recorder.into_writer().expect("a writer")).expect("UTF-8");
+    let mut lines = csv.lines().map(|line| line.split(',').collect::<Vec<_>>());
+    let header = lines.next().expect("a header");
+    let at = |name| header.iter().position(|h| *h == name).expect(name);
+    let (altitude, sim_time_s) = (at("altitude"), at("sim_time_s"));
+    let rows: Vec<(&str, &str)> = lines.map(|row| (row[altitude], row[sim_time_s])).collect();
+    check!(
+        rows == [
+            ("1520.000", "100.0000"),
+            ("1521.000", "100.0125"),
+            ("1521.000", "100.0125"),
+        ]
+    );
+}
