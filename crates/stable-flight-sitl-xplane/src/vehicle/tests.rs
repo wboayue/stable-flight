@@ -3,6 +3,7 @@ use std::io::ErrorKind;
 use std::rc::Rc;
 use std::time::Instant;
 
+use approx::assert_relative_eq;
 use assert2::{assert, check};
 use stable_flight::{Vec2, Vec3};
 use xplane_bridge::datarefs::wing;
@@ -338,6 +339,35 @@ fn resubscribes_through_a_silence_and_retakes_control() {
     check!(shared.count_writes(&overrides::THROTTLES, true) == takeovers + 1);
     check!(shared.count_writes(&engine(0), 0.0) == zeros);
     check!(!vehicle.state_is_stale());
+}
+
+/// The clock ratio follows X-Plane's simulator time against the frames' arrival, and reads 1
+/// (the host's clock) once X-Plane falls silent.
+#[test]
+fn measures_the_simulator_clock_and_reads_one_when_silent() {
+    let (mut vehicle, shared) = connected(alia());
+    check!(vehicle.clock_ratio() == 1.0);
+    // 1.2 s of frames 10 ms apart, each stepping the simulator 12 ms.
+    let start = Instant::now();
+    for i in 0..120 {
+        let sample = XPlaneSample {
+            sim_time_s: 100.0 + 0.012 * i as f32,
+            ..hovering()
+        };
+        shared.fake().push_frame(handles().frame(
+            &sample,
+            start + Duration::from_millis(10) * i,
+            &[],
+        ));
+        vehicle.state(DT);
+    }
+    assert_relative_eq!(vehicle.clock_ratio(), 1.2, max_relative = 1e-3);
+
+    // 0.6 s of silence.
+    for _ in 0..150 {
+        vehicle.state(DT);
+    }
+    check!(vehicle.clock_ratio() == 1.0);
 }
 
 /// While frames flow, a dataref that stopped arriving triggers a resubscribe, and the state

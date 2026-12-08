@@ -166,6 +166,80 @@ fn before_step_runs_once_before_each_tick_and_can_write_params() {
     check!(flight_loop.param("STAB_RATE_RLL_P") == Some(0.01 * 5.0));
 }
 
+/// Under `run_scaled`, each tick's `dt` is the period times the scale read before it, and the
+/// run's loop time sums them; `run_with`'s loop time is the ticks times the period.
+#[test]
+fn scales_each_ticks_dt_and_sums_the_loop_time() {
+    let (commander, vehicle, guidance, stabilizer, mixer, _) = hover_loop().into_parts();
+    let mut flight_loop = FlightLoop::new(
+        commander,
+        vehicle,
+        guidance,
+        stabilizer,
+        mixer,
+        RecordingTelemetry::<8>::new(),
+    );
+    let shutdown = ShutdownSignal::new();
+    let trigger = shutdown.clone();
+    let scales = [1.0, 1.25, 0.5, f64::NAN, 2.0];
+    let mut reads = 0;
+    let mut hooks = 0;
+
+    let runner = RealTimeRunner::new(1000.0).expect("valid frequency");
+    let stats = runner.run_scaled(
+        &mut flight_loop,
+        &shutdown,
+        |_| {
+            reads += 1;
+            scales[reads - 1]
+        },
+        |_, _| {
+            hooks += 1;
+            if hooks == scales.len() {
+                trigger.trigger();
+            }
+        },
+    );
+
+    let (.., telemetry) = flight_loop.into_parts();
+    let dt: Vec<Duration> = telemetry.iter().map(|tick| tick.dt).collect();
+    let ms = Duration::from_micros;
+    check!(dt == [ms(1000), ms(1250), ms(500), ms(1000), ms(2000)]);
+    check!(stats.loop_time == ms(5750));
+
+    let mut flight_loop = hover_loop();
+    let shutdown = ShutdownSignal::new();
+    let trigger = shutdown.clone();
+    let stats = runner.run_with(&mut flight_loop, &shutdown, |_, stats| {
+        if stats.ticks == 2 {
+            trigger.trigger();
+        }
+    });
+    check!(stats.loop_time == ms(3000));
+}
+
+/// A scale that isn't positive and finite, or whose `dt` isn't a non-zero `Duration`, gives
+/// the period: `FlightLoop` needs `dt > 0`.
+#[test]
+fn scaled_dt_falls_back_to_the_period() {
+    let period = Duration::from_millis(4);
+    // (scale, expected dt)
+    let rows = [
+        (1.0, period),
+        (1.116, Duration::from_micros(4464)),
+        (0.0, period),
+        (-1.0, period),
+        (f64::NAN, period),
+        (f64::INFINITY, period),
+        (f64::NEG_INFINITY, period),
+        (1e-30, period),
+        (1e300, period),
+    ];
+    for (scale, expected) in rows {
+        check!(scaled(period, scale) == expected, "scale {scale}");
+    }
+}
+
 #[test]
 fn already_set_signal_never_calls_before_step() {
     let mut flight_loop = hover_loop();

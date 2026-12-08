@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `RealTimeRunner::run_scaled` (#789): `run_with`, each tick's `dt` the period times a scale
+  read from the loop, for a simulator whose clock runs apart from the host's (X-Plane's
+  `XPlaneVehicle::clock_ratio`). `RunStats::loop_time` and `RunSummary`'s `loop_s` sum the
+  `dt`s given.
 - `runner::RunSummary` (#741): a run's ticks, elapsed and average rate against nominal,
   overruns, skipped ticks, and the host's slow stretches and time slow as data.
   `RealTimeRunner::summary` makes it from the returned `RunStats`, and

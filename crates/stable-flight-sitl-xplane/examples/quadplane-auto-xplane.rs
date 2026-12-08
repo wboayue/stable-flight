@@ -162,30 +162,35 @@ fn main() {
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut complete = false;
-    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
-        if !complete && flight_loop.commander().follower().is_complete() {
-            complete = true;
-            match args.end {
-                End::Land => {
-                    let position_m =
-                        flight_loop.state().position_m - flight_loop.commander().origin_m();
-                    info!(
-                        "touched down {:.2} m north, {:.2} m east of the start: disarmed",
-                        position_m.x, position_m.y
-                    );
+    let stats = runner.run_scaled(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| f64::from(flight_loop.vehicle().clock_ratio()),
+        |flight_loop, _| {
+            if !complete && flight_loop.commander().follower().is_complete() {
+                complete = true;
+                match args.end {
+                    End::Land => {
+                        let position_m =
+                            flight_loop.state().position_m - flight_loop.commander().origin_m();
+                        info!(
+                            "touched down {:.2} m north, {:.2} m east of the start: disarmed",
+                            position_m.x, position_m.y
+                        );
+                    }
+                    End::Hold => info!("reached the last waypoint: holding"),
+                    End::Loop => {}
                 }
-                End::Hold => info!("reached the last waypoint: holding"),
-                End::Loop => {}
             }
-        }
-        match poller.poll(flight_loop) {
-            Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
-                debug!("link: {stats:?}");
+            match poller.poll(flight_loop) {
+                Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
+                    debug!("link: {stats:?}");
+                }
+                Ok(_) => {}
+                Err(e) => warn!("link receive failed: {e}"),
             }
-            Ok(_) => {}
-            Err(e) => warn!("link receive failed: {e}"),
-        }
-    });
+        },
+    );
     runner.summary(&stats).write_beside(args.record.as_deref());
     info!("X-Plane: {:?}", flight_loop.vehicle().bridge().stats());
 }

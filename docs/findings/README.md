@@ -28,6 +28,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [The Titan Cobra rolls into its sideways drift late in a hover angle step](titan-cobra-hover-roll-in.md) | 2026-12-07 | #569 |
 | [X-Plane's simulator clock runs ahead of the wall clock](xplane-sim-clock-runs-fast.md) | 2026-12-08 | #701 |
 | [X-Plane's local frame is flat: its height parts from elevation by d²/2R](xplane-local-frame-is-flat.md) | 2026-12-08 | #701 |
+| [X-Plane steps a long frame further than it took](xplane-long-frames-step-ahead.md) | 2026-12-08 | #789 |
 
 ## Format
 
