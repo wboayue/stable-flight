@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `recorder::SimTimeColumns` (#790): wraps a column set and appends `sim_time_s`, a
+  simulator's own time read from a closure each row, for one whose clock runs apart from
+  `wall_s` (X-Plane's).
 - `RealTimeRunner::run_scaled` (#789): `run_with`, each tick's `dt` the period times a scale
   read from the loop, for a simulator whose clock runs apart from the host's (X-Plane's
   `XPlaneVehicle::clock_ratio`). `RunSummary`'s `loop_s` sums the `dt`s given.

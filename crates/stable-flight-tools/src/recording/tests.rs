@@ -123,6 +123,26 @@ fn reads_the_loop_fields_of_each_column_set() {
     }
 }
 
+/// An X-Plane recording's simulator time reads back row by row; a recording without the
+/// column reads `None` (#790).
+#[test]
+fn reads_the_simulator_time_when_recorded() {
+    use stable_flight::FlightMode;
+    use stable_flight_sitl::recorder::{QuadPlaneColumns, SimTimeColumns};
+
+    let ticks = vec![recorded::tick(FlightMode::Plane, Default::default()); 2];
+    let mut sim_times_s = [250.5, 250.5045].into_iter();
+    let x_plane = SimTimeColumns::new(QuadPlaneColumns, move || {
+        sim_times_s.next().unwrap_or(f32::NAN)
+    });
+
+    let recording = Recording::parse(&recorded::csv(x_plane, &ticks)).expect("a recording");
+    check!(recording.sim_time_s() == Some(vec![250.5, 250.5045]));
+    let recording =
+        Recording::parse(&recorded::csv(QuadPlaneColumns, &ticks)).expect("a recording");
+    check!(recording.sim_time_s() == None);
+}
+
 /// A recording an example wrote, with its run metadata beside it: the CSV parses as ever, and
 /// the metadata reads back as written.
 #[test]

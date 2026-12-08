@@ -4,8 +4,9 @@
 //! since the recorder was made; from the first tick, [`TelemetryRecord::time`], for one made
 //! [`on_loop_time`](CsvRecorder::on_loop_time)), the loop's own fields (its measured tick time,
 //! failsafe state, and saturation: see [`CsvRecorder`]), then a [`Columns`] set's fields. Three
-//! sets ship: [`CopterColumns`], [`TailsitterColumns`], and [`QuadPlaneColumns`]. Fan it out
-//! with the link as the flight loop's telemetry, `(link, recorder)`.
+//! sets ship: [`CopterColumns`], [`TailsitterColumns`], and [`QuadPlaneColumns`];
+//! [`SimTimeColumns`] adds a simulator's own time to any of them. Fan it out with the link as
+//! the flight loop's telemetry, `(link, recorder)`.
 //!
 //! [`RunMeta`] says what produced a recording (build, example, arguments, airframe, changed
 //! params), written beside it as `<stem>.meta.json`; [`ParamSnapshot`] finds the changed params.
@@ -511,6 +512,49 @@ impl Columns for QuadPlaneColumns {
             wind.2,
             wind.3,
         )
+    }
+}
+
+/// Another set's columns, then `sim_time_s`: the simulator's own time for the tick's state, in
+/// s, read from `sim_time` each row. For a simulator whose clock runs apart from the host's
+/// `wall_s` (X-Plane's runs about 1.1 times faster: `XPlaneVehicle::sim_time`), so a rate or
+/// an integral over the recording can use the clock the physics kept.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, SimTimeColumns};
+///
+/// // A backend's handle to its simulator time; X-Plane's is `vehicle.sim_time()`.
+/// let sim_time_s = 12.5_f32;
+/// let columns = SimTimeColumns::new(CopterColumns, move || sim_time_s);
+/// let recorder = CsvRecorder::new(Some(Vec::new()), columns).expect("header written");
+/// let csv = String::from_utf8(recorder.into_writer().expect("a writer")).expect("UTF-8");
+/// assert!(csv.trim_end().ends_with(",motor_7,sim_time_s"));
+/// ```
+#[derive(Debug, Clone)]
+pub struct SimTimeColumns<C, F> {
+    columns: C,
+    sim_time: F,
+}
+
+impl<C: Columns, F: FnMut() -> f32> SimTimeColumns<C, F> {
+    /// `columns`, then `sim_time_s` from `sim_time` (s).
+    pub fn new(columns: C, sim_time: F) -> Self {
+        Self { columns, sim_time }
+    }
+}
+
+impl<C: Columns, F: FnMut() -> f32> Columns for SimTimeColumns<C, F> {
+    const HEADER: &'static str = "sim_time_s";
+
+    fn header(&self) -> Cow<'static, str> {
+        Cow::Owned(format!("{},{}", self.columns.header(), Self::HEADER))
+    }
+
+    fn write_row(&mut self, out: &mut impl Write, record: &TelemetryRecord) -> io::Result<()> {
+        self.columns.write_row(out, record)?;
+        write!(out, ",{:.4}", (self.sim_time)())
     }
 }
 

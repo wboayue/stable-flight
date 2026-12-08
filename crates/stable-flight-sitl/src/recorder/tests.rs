@@ -12,7 +12,8 @@ use stable_flight::{
 };
 
 use super::{
-    Columns, CopterColumns, CsvRecorder, LOOP_HEADER, QuadPlaneColumns, TailsitterColumns,
+    Columns, CopterColumns, CsvRecorder, LOOP_HEADER, QuadPlaneColumns, SimTimeColumns,
+    TailsitterColumns,
 };
 
 /// A level, armed tick with `setpoint` and `input`.
@@ -518,6 +519,33 @@ fn quadplane_columns_carry_lift_and_cruise() {
         let lines = recorded(QuadPlaneColumns, &[tick]);
         let got = names.map(|name| field(&lines[0], &lines[1], name));
         check!(got == expected, "{scenario}");
+    }
+}
+
+/// The simulator-time set follows the set it wraps with `sim_time_s`, read for each row: the
+/// wrapped set's fields stay where they were.
+#[test]
+fn sim_time_columns_follow_the_wrapped_set_with_each_rows_simulator_time() {
+    let mut sim_times_s = [100.0, 100.0045, 100.0091].into_iter();
+    let columns = SimTimeColumns::new(QuadPlaneColumns, move || {
+        sim_times_s.next().unwrap_or(f32::NAN)
+    });
+    let ticks = vec![tick(attitude_setpoint(), attitude_sticks(0.0)); 3];
+    let lines = recorded(columns, &ticks);
+    let plain = recorded(QuadPlaneColumns, &ticks);
+
+    let width = plain[0].len();
+    check!(lines[0][..width] == plain[0][..]);
+    check!(lines[0][width..] == ["sim_time_s"]);
+    let sim_time_s: Vec<&str> = lines[1..]
+        .iter()
+        .map(|row| field(&lines[0], row, "sim_time_s"))
+        .collect();
+    check!(sim_time_s == ["100.0000", "100.0045", "100.0091"]);
+    for (row, plain_row) in lines[1..].iter().zip(&plain[1..]) {
+        check!(row.len() == width + 1);
+        // `wall_s` differs between the two recordings; the set's fields don't.
+        check!(row[1..width] == plain_row[1..]);
     }
 }
 

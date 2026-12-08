@@ -394,6 +394,30 @@ fn reads_the_recorders_plane_column_sets() {
     }
 }
 
+/// An X-Plane recording is timed by its simulator time, not `wall_s`: plane time and the
+/// sink's window span X-Plane's seconds (#790). Its rows here come a few microseconds apart on
+/// the wall, so over `wall_s` the lap would read no plane time and no sink.
+#[test]
+fn times_a_recording_by_its_simulator_clock() {
+    use stable_flight::{FlightMode, Vec3};
+    use stable_flight_sitl::recorder::{QuadPlaneColumns, SimTimeColumns};
+
+    let mut sinking = recorded::tick(FlightMode::Plane, Vec3::new(0.0, 0.0, 50.0));
+    sinking.state.velocity_mps.z = -5.0;
+    let ticks = vec![sinking; 12];
+    let mut tick = 0.0_f32;
+    let x_plane = SimTimeColumns::new(QuadPlaneColumns, move || {
+        let sim_time_s = 100.0 + TICK_S * tick;
+        tick += 1.0;
+        sim_time_s
+    });
+
+    let recording = Recording::parse(&recorded::csv(x_plane, &ticks)).expect("a recording");
+    let stats = LapStats::from_recording(&recording).expect("lap stats");
+    assert_relative_eq!(stats.plane_s, 1.1, epsilon = 1e-3);
+    assert_relative_eq!(stats.peak_sink_mps, 5.0, epsilon = 1e-3);
+}
+
 /// A recording with its run metadata beside it (`<stem>.meta.json`) reads as one without.
 #[test]
 fn reads_a_recording_with_run_meta_beside_it() {

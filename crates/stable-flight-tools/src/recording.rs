@@ -27,6 +27,12 @@ mod tests;
 /// The time column every recorder writes first, seconds since the recorder was made.
 pub const TIME: &str = "wall_s";
 
+/// The simulator's own time, s, where the recording has it (X-Plane's examples:
+/// `SimTimeColumns`). X-Plane's clock runs about 1.1 times [`TIME`]'s
+/// (`docs/findings/xplane-sim-clock-runs-fast.md`), so a rate or an integral over the physics
+/// reads true over this one.
+pub const SIM_TIME: &str = "sim_time_s";
+
 /// `mode` in plane flight (every recorder column set: 0 copter, 1 plane, 2 to plane, 3 to
 /// copter, 9 other).
 pub const PLANE_MODE: f32 = 1.0;
@@ -162,6 +168,24 @@ impl Recording {
     /// The rows, in time order, [`TIME`] at index 0.
     pub fn rows(&self) -> &[Vec<f32>] {
         &self.rows
+    }
+
+    /// Each row's simulator time ([`SIM_TIME`]), s; `None` for a recording without it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use stable_flight_tools::recording::Recording;
+    ///
+    /// let csv = "wall_s,sim_time_s\n0.0,100.0\n0.1,100.112\n";
+    /// let x_plane = Recording::parse(csv).expect("a recording");
+    /// assert_eq!(x_plane.sim_time_s(), Some(vec![100.0, 100.112]));
+    /// let other = Recording::parse("wall_s,altitude\n0.0,1.5\n").expect("a recording");
+    /// assert_eq!(other.sim_time_s(), None);
+    /// ```
+    pub fn sim_time_s(&self) -> Option<Vec<f32>> {
+        let index = self.column(SIM_TIME)?;
+        Some(self.rows.iter().map(|row| row[index]).collect())
     }
 
     /// `name`'s (time, value · scale) points within `window` (seconds, inclusive), split at

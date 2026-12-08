@@ -1,3 +1,5 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use log::{info, warn};
@@ -100,6 +102,8 @@ impl<B> XPlaneConfiguration<B> {
 /// X-Plane's simulator clock runs ahead of the host's: it steps a frame that took long to draw
 /// further than the frame took. [`clock_ratio`](Self::clock_ratio) measures by how much, for
 /// the runner to scale each tick's `dt` by, so the loop's clocks keep X-Plane's time.
+/// [`sim_time`](Self::sim_time) shares the state's simulator time, for a recorder to write
+/// beside it.
 ///
 /// # Liveness
 ///
@@ -165,6 +169,7 @@ pub struct XPlaneVehicle<B: DatarefSource + DatarefSink> {
     lagging: bool,
     liveness: Liveness,
     clock: ClockRatio,
+    sim_time: SimTime,
 }
 
 impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
@@ -223,6 +228,7 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
             lagging: false,
             liveness: Liveness::default(),
             clock: ClockRatio::default(),
+            sim_time: SimTime::default(),
         };
         vehicle.take_control()?;
         vehicle.zero_engines()?;
@@ -270,6 +276,27 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
             return 1.0;
         }
         self.clock.ratio()
+    }
+
+    /// A handle reading the simulator time of the state [`StateSource::state`] last returned,
+    /// shared with the vehicle: for a recorder (or anything else outside the flight loop that
+    /// owns the vehicle) to time a tick on X-Plane's clock, which runs apart from the host's.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use stable_flight_sitl_xplane::xplane_bridge::XPlaneUdpBridge;
+    /// use stable_flight_sitl_xplane::{ActuatorMapping, XPlaneConfiguration, XPlaneVehicle};
+    ///
+    /// let bridge = XPlaneUdpBridge::connect("127.0.0.1:49000").expect("Failed to open socket");
+    /// let config = XPlaneConfiguration::new(bridge, ActuatorMapping::default());
+    /// let vehicle = XPlaneVehicle::connect(config).expect("X-Plane not ready");
+    /// let sim_time = vehicle.sim_time();
+    /// // The vehicle moves into the flight loop; the handle keeps reading it.
+    /// println!("X-Plane at {:.3} s", sim_time.seconds());
+    /// ```
+    pub fn sim_time(&self) -> SimTime {
+        self.sim_time.clone()
     }
 
     /// Whether X-Plane was paused as of the last frame: the aircraft is frozen, not flying on
@@ -331,6 +358,7 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
             None => {}
         }
         self.state = vehicle_state(sample, self.origin.offset_m());
+        self.sim_time.set(sample.sim_time_s);
     }
 
     /// Polls once; on a frame, applies it and converts the sample.
@@ -366,6 +394,24 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
                 self.update(&sample);
             }
         }
+    }
+}
+
+/// X-Plane's simulator time (`sim/time/total_running_time_sec`, s) of a vehicle's newest
+/// state, from [`XPlaneVehicle::sim_time`]: frozen while X-Plane is paused, and running about
+/// 1.1 times the host's clock otherwise (`docs/findings/xplane-sim-clock-runs-fast.md`).
+/// Clones share one value.
+#[derive(Debug, Clone, Default)]
+pub struct SimTime(Arc<AtomicU32>);
+
+impl SimTime {
+    /// The simulator time, s.
+    pub fn seconds(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+
+    fn set(&self, seconds: f32) {
+        self.0.store(seconds.to_bits(), Ordering::Relaxed);
     }
 }
 

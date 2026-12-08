@@ -2,14 +2,16 @@
 //! `TailsitterColumns` or `QuadPlaneColumns`), as a markdown table to paste on an issue, or
 //! (`--format csv|json`) as data.
 //!
-//! Per CSV, over the rows in plane mode (`mode` 1):
+//! Per CSV, over the rows in plane mode (`mode` 1), timed by the simulator's clock
+//! (`sim_time_s`) where the recording has it (X-Plane's examples), by `wall_s` otherwise:
 //!
 //! - **Plane time:** first plane row to last, in s.
 //! - **Peak sink:** the fastest mean vertical speed (`climb_mps`) over a trailing 0.5 s window,
 //!   in m/s, down positive (compare against guidance's `PGUID_SINK_MAX`, which limits the same
 //!   speed). Altitude differenced over the recorder's wall clock reads high when the simulator's
 //!   clock stalls and catches up (X-Plane, #700), and on X-Plane throughout, whose clock runs
-//!   ahead of the wall's (`docs/findings/xplane-sim-clock-runs-fast.md`). On X-Plane,
+//!   ahead of the wall's (`docs/findings/xplane-sim-clock-runs-fast.md`); over `wall_s`, the
+//!   window spans more of X-Plane's flight than 0.5 s. On X-Plane,
 //!   `climb_mps` includes the earth's curvature under its flat local frame
 //!   (`docs/findings/xplane-local-frame-is-flat.md`). A non-finite `climb_mps` row (a blank
 //!   cell) only lowers the windows over it.
@@ -165,6 +167,7 @@ impl LapStats {
 /// The columns the metrics read, one row's worth.
 #[derive(Debug, Clone, Copy)]
 struct Sample {
+    /// The simulator's time where recorded, else the wall clock's, in s.
     time_s: f32,
     armed: bool,
     plane: bool,
@@ -212,9 +215,10 @@ impl LapStats {
     }
 }
 
-/// Each row's metric columns, in time order.
+/// Each row's metric columns, in time order, timed by the simulator's clock where recorded.
 fn samples(recording: &Recording) -> Result<Vec<Sample>, LapError> {
     let column = |name| recording.require(name);
+    let sim_times_s = recording.sim_time_s();
     let armed = column("armed")?;
     let mode = column("mode")?;
     let altitude = column("altitude")?;
@@ -225,8 +229,9 @@ fn samples(recording: &Recording) -> Result<Vec<Sample>, LapError> {
     Ok(recording
         .rows()
         .iter()
-        .map(|row| Sample {
-            time_s: row[0],
+        .enumerate()
+        .map(|(i, row)| Sample {
+            time_s: sim_times_s.as_ref().map_or(row[0], |times_s| times_s[i]),
             armed: row[armed] == 1.0,
             plane: row[mode] == PLANE_MODE,
             altitude_m: row[altitude],

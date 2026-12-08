@@ -37,4 +37,6 @@ pub use mapping::{ActuatorMapping, ENGINE_COUNT, MappingError, Surface, SurfaceL
 pub use origin::{Anchor, LocalOrigin, OriginEvent};
 pub use sample::{STATE_RATE, StateDatarefs, XPlaneSample, wait_ready};
 pub use state::vehicle_state;
-pub use vehicle::{ConnectError, DEFAULT_READY_TIMEOUT, XPlaneConfiguration, XPlaneVehicle};
+pub use vehicle::{
+    ConnectError, DEFAULT_READY_TIMEOUT, SimTime, XPlaneConfiguration, XPlaneVehicle,
+};

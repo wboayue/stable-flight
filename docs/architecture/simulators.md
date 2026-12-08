@@ -59,7 +59,11 @@ X-Plane's simulator clock runs ahead of the host's: a frame that takes long to d
 physics further than it took ([finding](../findings/xplane-long-frames-step-ahead.md)).
 `XPlaneVehicle::clock_ratio` measures the simulator time over the host's across the last second
 of frames, and the X-Plane examples run under `RealTimeRunner::run_scaled` with it, so each
-tick's `dt` covers the physics it steers.
+tick's `dt` covers the physics it steers. Their recordings end each row in `sim_time_s`
+(`XPlaneVehicle::sim_time`, through sitl's `SimTimeColumns`), for reading a run on the clock its
+physics kept. Rejected: simulator time in core's `TelemetryRecord`, a contract change every
+backend and the link would carry for one simulator; the X-Plane crate supplying the column
+itself, since it never depends on sitl.
 
 `actuate` writes once per received frame: X-Plane applies only the last write before each
 frame, and between frames the state, so the commands, barely move (only `dt`-driven ramps and
