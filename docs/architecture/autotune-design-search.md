@@ -227,7 +227,9 @@ each loop from its design, so the search starts near its answer.
   P), the verify settled 1.24 times its baseline's and overshot 10% one way against 6.5%; held
   level 2 s before each step instead of 0.5 s, 1.02 times. So a result below its start may
   settle slower by start ÷ result times `settling_ratio`, and a verify that fails
-  `Acceptance` is judged again against the start flown right after it. On seeds 1–12 of all 3
+  `Acceptance` is judged again against the start flown right after it; a recheck that misses
+  the criterion is no standard to fly no worse than, so the verify must then meet the
+  criterion or miss it by no more than the recheck, as against a failing baseline. On seeds 1–12 of all 3
   airframes, 8 sets, and both starts (246 runs), only `quad_x`'s combined row from the low
   start changes: it kept its design as worse on seeds 1, 3, and 11 (verifies 1.21, 1.33, and
   1.23 times slower) and now tunes. No other run's outcome or time changes, and with

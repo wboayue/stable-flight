@@ -399,6 +399,74 @@ fn a_verify_worse_than_its_baseline_is_judged_against_a_recheck() {
     }
 }
 
+/// A recheck that misses the criterion doesn't loosen the verify's standard: the verify must
+/// then meet the criterion or miss it by no more than the recheck, as against a failing
+/// baseline. The baseline passes (overshoot 0, settling 0.1 s); the verify flies worse.
+#[test]
+fn a_recheck_that_misses_the_criterion_holds_the_verify_to_it() {
+    let plan = SearchPlan::copter_rate();
+    let passing = |gains: Gains| {
+        Some(metrics(
+            if gains.p <= 1.5 * START.p { 0.0 } else { 1.0 },
+            0.0,
+        ))
+    };
+    let (verified, _) = finished(&drive(plan, passing));
+    // (case, recheck's overshoot, verify's overshoot, outcome); the verify settles at 0.2 s.
+    let rows = [
+        (
+            "overshoots past the limit, more than the recheck",
+            0.12,
+            0.15,
+            Outcome::Kept(KeepReason::Worse),
+        ),
+        (
+            "far past the limit, more than the recheck",
+            0.3,
+            0.33,
+            Outcome::Kept(KeepReason::Worse),
+        ),
+        (
+            "past the limit, less than the recheck",
+            0.12,
+            0.1,
+            Outcome::Tuned,
+        ),
+        ("within the limit, only slower", 0.12, 0.04, Outcome::Tuned),
+    ];
+    for (case, recheck_overshoot, verify_overshoot, outcome) in rows {
+        let searched = RefCell::new(false);
+        let reply = |gains: Gains| {
+            if gains == verified {
+                *searched.borrow_mut() = true;
+                return Some(StepMetrics {
+                    settling_time_s: Some(0.2),
+                    ..metrics(verify_overshoot, 0.0)
+                });
+            }
+            if gains == START {
+                let overshoot = if *searched.borrow() {
+                    recheck_overshoot
+                } else {
+                    0.0
+                };
+                return Some(metrics(overshoot, 0.0));
+            }
+            passing(gains)
+        };
+        let run = drive(plan, reply);
+        check!(run.flown.last() == Some(&START), "{case}: rechecked");
+        let (gains, ended) = finished(&run);
+        check!(ended == outcome, "{case}");
+        let kept = if outcome == Outcome::Tuned {
+            verified
+        } else {
+            START
+        };
+        check!(gains == kept, "{case}");
+    }
+}
+
 /// Only a verify judged against a passing baseline that it completed gets a recheck: one whose
 /// steps abort, or whose baseline failed the criterion, ends the search on its own steps.
 #[test]
@@ -438,10 +506,11 @@ fn a_recheck_follows_only_a_complete_verify_against_a_passing_baseline() {
     }
 }
 
-/// A recheck flies the committed gains: a breach during it fails the stage, as on the
-/// baseline, and a step that aborts keeps the start.
+/// A recheck flies the committed gains: a vehicle that won't settle before its step fails the
+/// stage, as before a verify step, a breach during it fails the stage, as on the baseline,
+/// and a step that aborts keeps the start.
 #[test]
-fn a_recheck_breach_fails_the_stage_and_an_abort_keeps_the_start() {
+fn a_recheck_unsettled_or_breached_fails_the_stage_and_an_abort_keeps_the_start() {
     let plan = SearchPlan::copter_rate();
     // The start passes and settles at 0.1 s; above it, steps overshoot; the result, the
     // start backed off, settles at 0.2 s, worse even after the back-off.
@@ -476,6 +545,11 @@ fn a_recheck_breach_fails_the_stage_and_an_abort_keeps_the_start() {
     }
     check!(rechecking);
     let mut aborted = search;
+    let mut unsettled = search;
+    check!(
+        unsettled.next(Input::Unsettled { gains: START })
+            == Action::Fail(AutotuneAbort::NotSettled)
+    );
     check!(
         search.next(Input::Breached {
             reason: AutotuneAbort::Rate,
