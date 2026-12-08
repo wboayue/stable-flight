@@ -127,6 +127,7 @@ pub fn tailsitter() -> TailsitterAirframe {
             // yaw's (#374).
             max_integral: 0.5,
             yaw_max_integral: 0.05,
+            ..BodyRateControllerConfig::default()
         },
         attitude: AttitudeControllerConfig {
             roll_gains: gains(4.0, 0.0, 0.0),

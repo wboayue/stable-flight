@@ -115,7 +115,8 @@ Code comments and docs link here instead of redefining a term.
 - **D on measurement:** a PID whose D term damps the measured value's change instead of the
   error's: the same inside the loop, but a setpoint step moves the output through P and I only.
 - **Trim:** the steady output that holds the vehicle in balance with no error (a plane's
-  elevator at cruise, a hover's thrust). A trim term carries it so the I term doesn't have to.
+  elevator at cruise, a hover's thrust, a multirotor's yaw moment against its props' unequal
+  drag). A trim term carries it so the I term doesn't have to (a copter's `yaw_trim`).
 - **Saturation:** a value pinned at its limit (tilt cap, thrust range, motor range). Reported
   per tick in `Saturation`, so outer loops and telemetry know the request wasn't met.
 - **Headroom:** the margin left between a command and its limit, e.g. motor range kept free so

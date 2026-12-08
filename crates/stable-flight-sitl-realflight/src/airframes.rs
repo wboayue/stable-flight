@@ -111,7 +111,7 @@ pub fn quadcopter_x() -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, 
                 roll_gains: rate_roll_pitch,
                 pitch_gains: rate_roll_pitch,
                 // Yaw authority is differential prop drag only, so yaw needs its own, higher gains.
-                // The model needs a steady ~0.40 nose-right yaw moment to hover; core's default
+                // The model needs a steady nose-right yaw moment to hover; core's default
                 // yaw_max_integral (0.5) cancels it with margin; with less, acro drifts in yaw
                 // (#192). The RealFlight autotune's yaw search (I at 0.3 of P), at 250 Hz: 0.5
                 // rad/s steps overshoot 0.01 and rise in 0.50–0.89 s, one of six reaching only 0.89
@@ -123,6 +123,11 @@ pub fn quadcopter_x() -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, 
                     i: 0.3460,
                     d: 0.0,
                 },
+                // The yaw moment its hovers hold, 0.415–0.450 of 12 RealFlight runs (higher at
+                // higher throttle), from the first tick after arming: without it the I term
+                // builds it after liftoff, and the heading swings 6.6–7° (#712). The I term
+                // holds what the trim misses.
+                yaw_trim: 0.43,
                 ..BodyRateControllerConfig::default()
             },
             attitude: AttitudeControllerConfig {
@@ -324,6 +329,7 @@ pub fn explora_vtol()
                     // error, the larger of roll's and pitch's (#374).
                     max_integral: 0.28,
                     yaw_max_integral: 0.31,
+                    ..BodyRateControllerConfig::default()
                 },
                 attitude: AttitudeControllerConfig {
                     // 5° steps rise in 546 ms in roll, 164 ms in pitch, without overshoot
@@ -598,6 +604,7 @@ pub fn titan_cobra() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerCon
                     max_integral: 0.29,
                     // Its I gain × 1 rad (#374).
                     yaw_max_integral: 0.54,
+                    ..BodyRateControllerConfig::default()
                 },
                 attitude: AttitudeControllerConfig {
                     roll_gains: gains(7.1338, 0.0, 0.1),

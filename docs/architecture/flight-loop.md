@@ -227,7 +227,17 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   (`reset_rate_controller_I_terms_smoothly`), swings 4.5°; and
   dropping the moments at idle, as ArduPilot's `GROUND_IDLE` mixes none, would also cut
   attitude control for a throttle chopped in the air, which ArduPilot only drops after 400 ms
-  (`Copter::set_throttle_zero_flag`). A land the
+  (`Copter::set_throttle_zero_flag`). Arming primes the I terms to zero, as PX4 resets its rate
+  integral while disarmed (`MulticopterRateControl::Run`) and ArduPilot with the motors stopped
+  (`AC_AttitudeControl::reset_rate_controller_I_terms`), so a trim the I terms hold restarts at
+  the first liftoff after arming. A yaw trim large enough to swing the heading meanwhile goes
+  in the airframe's `yaw_trim` (`STAB_RATE_TRIM_Z`), a constant the rate loop adds in flight and
+  leaves out at idle, as ArduPilot's helicopter `H_YAW_TRIM` (`AP_MotorsHeli_Single::get_yaw_offset`):
+  on the sim's QuadCopterX yaw the first altitude-hold liftoff swings 1.0° on it, against 4.1°.
+  Rejected: keeping the I terms across a disarm, which neither autopilot does, swings 4.1° from
+  a cold start all the same and carries one flight's windup into the next arming; seeding them
+  from the last flight needs that flight's trim learned and saved, the same trim, set by hand
+  ([#712](https://github.com/wboayue/stable-flight/issues/712)). A land the
   commander disarms (`TouchdownDetector`, 1 s after the descent stops) disarms before guidance
   reads the ground; one held armed (a link's) idles at zero thrust. `arm` is a level the commander
   returns every tick; arming checks are commander-side policy ([#136](https://github.com/wboayue/stable-flight/issues/136),

@@ -16,6 +16,7 @@ impl ParamTable for CopterStabilizerConfig {
         param!("STAB_RATE_YAW_D", body_rate.yaw_gains.d),
         param!("STAB_RATE_IMAX", body_rate.max_integral),
         param!("STAB_RATE_IMAX_Z", body_rate.yaw_max_integral),
+        param!("STAB_RATE_TRIM_Z", body_rate.yaw_trim),
         param!("STAB_ATT_RLL_P", attitude.roll_gains.p),
         param!("STAB_ATT_RLL_I", attitude.roll_gains.i),
         param!("STAB_ATT_RLL_D", attitude.roll_gains.d),
@@ -77,6 +78,12 @@ mod metadata {
                 "Yaw rate loop integral limit, in normalized moment",
             )
             .at_least(0.0)
+            .at_most(1.0),
+            RATE.param(
+                "STAB_RATE_TRIM_Z",
+                "Yaw moment held in flight, nose right, in normalized moment",
+            )
+            .at_least(-1.0)
             .at_most(1.0),
             ATTITUDE.param("STAB_ATT_RLL_P", "Roll angle loop proportional gain"),
             ATTITUDE.param("STAB_ATT_RLL_I", "Roll angle loop integral gain"),

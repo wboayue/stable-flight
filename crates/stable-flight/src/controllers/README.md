@@ -262,6 +262,7 @@ let body_rate_config = BodyRateControllerConfig {
     yaw_gains: Gains { p: 0.3, i: 0.1, d: 0.0 },
     max_integral: 0.5,
     yaw_max_integral: 0.5,
+    yaw_trim: 0.0, // the yaw moment the airframe hovers on, nose right
 };
 
 // Attitude controller config  

@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** `airframes::quadcopter_x` flies a yaw trim of 0.43 (`yaw_trim`,
+  #712), the yaw moment its hovers hold, so the first liftoff after arming doesn't swing the
+  heading while the yaw I term builds it (6.6–7° on main).
 - **Breaking (behavior):** `airframes::quadcopter_x` flies core's square-root thrust curve, which
   linearizes its quadratic props (#360), at `hover_thrust` 0.453 (the same 0.606 hover motor),
   with altitude gains P 6, I 0.8, D 8: 4× core's, the hover response the squared curve flew

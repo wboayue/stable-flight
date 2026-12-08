@@ -36,6 +36,8 @@ const DEFAULT_MAX_INTEGRAL: f32 = 0.5;
 /// (`AC_ATC_MULTI_RATE_YAW_IMAX`). A multirotor's yaw trim can be large: QuadCopterX hovers on
 /// 0.40 of yaw moment in RealFlight (#192), past PX4's 0.3 (`MC_YR_INT_LIM`).
 const DEFAULT_YAW_MAX_INTEGRAL: f32 = 0.5;
+/// Default yaw trim, in normalized moment: none, so the yaw I term holds the whole trim.
+const DEFAULT_YAW_TRIM: f32 = 0.0;
 
 /// Configures the [BodyRateController] with PID gains and operational limits.
 ///
@@ -59,6 +61,17 @@ pub struct BodyRateControllerConfig {
 
     /// Most moment the yaw I term holds, in normalized moment.
     pub yaw_max_integral: f32,
+
+    /// Steady yaw moment added to the yaw rate loop's output, in normalized moment, positive
+    /// nose right (body z down): the airframe's yaw trim, the moment it needs to hover
+    /// without turning (a multirotor's motors and props never cancel their drag exactly). The
+    /// I term starts from zero at every arming, and without a trim it has to rebuild the
+    /// whole of it after liftoff while the heading swings; with the trim it holds only what
+    /// the trim misses. Set it to the yaw moment a settled hover holds (the recorder's
+    /// `moment_z`). Like ArduPilot's `H_YAW_TRIM`, it is left out while the vehicle sits at
+    /// ground idle ([`Setpoint::idle`](crate::Setpoint::idle)), where the props make no drag
+    /// to cancel. In `[-1, 1]`; defaults to 0.
+    pub yaw_trim: f32,
 }
 
 impl Default for BodyRateControllerConfig {
@@ -78,14 +91,16 @@ impl Default for BodyRateControllerConfig {
             },
             max_integral: DEFAULT_MAX_INTEGRAL,
             yaw_max_integral: DEFAULT_YAW_MAX_INTEGRAL,
+            yaw_trim: DEFAULT_YAW_TRIM,
         }
     }
 }
 
 impl BodyRateControllerConfig {
-    /// Checks the config: `max_integral` and `yaw_max_integral` must be in `[0, 1]`. The output
-    /// clips at ±1, so a larger limit would only leave the I term free to wind up; rejecting it
-    /// also catches a value saved under the old unit, rad of error (1 and 5 by default).
+    /// Checks the config: `max_integral` and `yaw_max_integral` must be in `[0, 1]`, and
+    /// `yaw_trim` in `[-1, 1]`. The output clips at ±1, so a larger limit would only leave the
+    /// I term free to wind up; rejecting it also catches a value saved under the old unit, rad
+    /// of error (1 and 5 by default).
     ///
     /// # Examples
     ///
@@ -97,10 +112,25 @@ impl BodyRateControllerConfig {
     /// assert!(bad.validate().is_err());
     /// let rad = BodyRateControllerConfig { yaw_max_integral: 5.0, ..Default::default() };
     /// assert!(rad.validate().is_err());
+    /// let trim = BodyRateControllerConfig { yaw_trim: -0.4, ..Default::default() };
+    /// assert!(trim.validate().is_ok());
     /// ```
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_moment_limit("max_integral", self.max_integral)?;
-        check_moment_limit("yaw_max_integral", self.yaw_max_integral)
+        check_moment_limit("yaw_max_integral", self.yaw_max_integral)?;
+        check(
+            "yaw_trim",
+            (-1.0..=1.0).contains(&self.yaw_trim),
+            "in [-1, 1]",
+        )
+    }
+
+    /// This config without its [`yaw_trim`](Self::yaw_trim).
+    pub(crate) fn untrimmed(&self) -> Self {
+        Self {
+            yaw_trim: 0.0,
+            ..*self
+        }
     }
 
     /// Gains per axis: roll, pitch, yaw.
@@ -111,6 +141,11 @@ impl BodyRateControllerConfig {
     /// I term limits per axis, in normalized moment: roll, pitch, yaw.
     fn axis_max_integrals(&self) -> [f32; 3] {
         [self.max_integral, self.max_integral, self.yaw_max_integral]
+    }
+
+    /// Trims per axis, in normalized moment: roll, pitch, yaw.
+    fn axis_trims(&self) -> [f32; 3] {
+        [0.0, 0.0, self.yaw_trim]
     }
 }
 
@@ -131,8 +166,9 @@ fn check_moment_limit(field: &'static str, limit: f32) -> Result<(), InvalidConf
 /// # Units
 /// - Time (`dt`) is in seconds.
 /// - Desired and estimated rates are expected in rad/s.
-/// - Output moments are `P·e + ∫I·e − D·ω̇`, saturated to `[-1, 1]` per axis; the mixer scales
-///   them to motor commands.
+/// - Output moments are `trim + P·e + ∫I·e − D·ω̇`, saturated to `[-1, 1]` per axis; the
+///   mixer scales them to motor commands. Only yaw has a trim
+///   ([`yaw_trim`](BodyRateControllerConfig::yaw_trim)).
 ///
 /// # The I term
 ///
@@ -167,9 +203,9 @@ struct RateAxis {
 }
 
 impl RateAxis {
-    /// `P·e + ∫I·e − D·ω̇` for one axis, with `e = desired − measured` and `ω̇` the measured
-    /// rate's change, saturated to `[-1, 1]`. A non-finite error gives 0 and stays out of the
-    /// integral and derivative state. A zero I gain zeroes the integral.
+    /// `trim + P·e + ∫I·e − D·ω̇` for one axis, with `e = desired − measured` and `ω̇` the
+    /// measured rate's change, saturated to `[-1, 1]`. A non-finite error gives 0 and stays
+    /// out of the integral and derivative state. A zero I gain zeroes the integral.
     ///
     /// While the moment is clipped, the integral may shrink but not grow: growing it can't
     /// add moment, and it would wind up and overshoot once the clip ends (anti-windup). The
@@ -179,6 +215,7 @@ impl RateAxis {
         &mut self,
         gains: Gains,
         max_integral: f32,
+        trim: f32,
         dt: f32,
         desired_radps: f32,
         measured_radps: f32,
@@ -190,17 +227,17 @@ impl RateAxis {
         }
 
         let accel_radps2 = self.derivative.step(measured_radps, dt);
-        let pd = gains.p * error_radps - gains.d * accel_radps2;
+        let without_integral = trim + gains.p * error_radps - gains.d * accel_radps2;
         if gains.i == 0.0 {
             self.integral = 0.0;
         }
         let integral = clamp_symmetric(self.integral + gains.i * error_radps * dt, max_integral);
-        let clipped = (pd + integral).abs() > 1.0;
+        let clipped = (without_integral + integral).abs() > 1.0;
         if !clipped || integral.abs() < self.integral.abs() {
             self.integral = integral;
         }
 
-        clamp_symmetric(pd + self.integral, 1.0)
+        clamp_symmetric(without_integral + self.integral, 1.0)
     }
 }
 
@@ -256,10 +293,12 @@ impl BodyRateController {
         assert_dt(dt);
         let gains = config.axis_gains();
         let max_integrals = config.axis_max_integrals();
+        let trims = config.axis_trims();
         Vec3::from_fn(|axis, _| {
             self.axes[axis].step(
                 gains[axis],
                 max_integrals[axis],
+                trims[axis],
                 dt,
                 desired_rates_radps[axis],
                 estimated_rates_radps[axis],
@@ -303,7 +342,7 @@ impl BodyRateController {
 mod tests {
     use super::*;
     use approx::assert_abs_diff_eq;
-    use assert2::assert;
+    use assert2::{assert, check};
 
     const DT: f32 = 0.004;
 
@@ -315,6 +354,7 @@ mod tests {
             yaw_gains: Gains { p, i, d },
             max_integral: 1.0,
             yaw_max_integral: 1.0,
+            yaw_trim: 0.0,
         }
     }
 
@@ -646,6 +686,7 @@ mod tests {
             yaw_gains: p_only(0.5),
             max_integral: 1.0,
             yaw_max_integral: 1.0,
+            yaw_trim: 0.0,
         };
         let out = BodyRateController::default().control(
             &cfg,
@@ -655,6 +696,105 @@ mod tests {
         );
 
         assert!((out - Vec3::new(0.15, 0.25, 0.5)).amax() < 1e-6);
+    }
+
+    /// The yaw trim adds to the yaw moment alone, before the clip: roll and pitch match an
+    /// untrimmed controller, and yaw is the untrimmed moment plus the trim, saturated.
+    #[test]
+    fn yaw_trim_adds_to_the_yaw_moment_only() {
+        // (case, trim, yaw error rad/s, expected yaw moment) at P 0.5, no I or D
+        let rows = [
+            ("no error: the trim alone", 0.4, 0.0, 0.4),
+            ("nose left trim", -0.4, 0.0, -0.4),
+            ("with P", 0.4, 0.2, 0.5),
+            ("against P", 0.4, -0.2, 0.3),
+            ("saturates high", 0.8, 1.0, 1.0),
+            ("saturates low", -0.8, -1.0, -1.0),
+            ("full-scale trim", 1.0, 0.0, 1.0),
+        ];
+        for (case, trim, error, expected) in rows {
+            let trimmed = BodyRateControllerConfig {
+                yaw_trim: trim,
+                ..config(0.5, 0.0, 0.0)
+            };
+            let desired = Vec3::new(0.3, -0.3, error);
+            let out = BodyRateController::default().control(&trimmed, DT, desired, Vec3::zeros());
+            let untrimmed = BodyRateController::default().control(
+                &trimmed.untrimmed(),
+                DT,
+                desired,
+                Vec3::zeros(),
+            );
+            check!((out.z - expected).abs() < 1e-6, "{case}: {out}");
+            check!(out.xy() == untrimmed.xy(), "{case}: {out} vs {untrimmed}");
+        }
+    }
+
+    /// The trim counts toward the clip that stops the I term growing: a trim that leaves P
+    /// and I short of ±1 on their own but clips with them holds the integral.
+    #[test]
+    fn a_trim_that_clips_the_yaw_moment_stops_the_integral_growing() {
+        // (case, trim, expected integral after one 0.1 s tick at P 0.4, I 0.1, error 1 rad/s)
+        let rows = [
+            ("untrimmed grows", 0.0, 0.51),
+            ("trimmed inside the clip grows", 0.05, 0.51),
+            ("trimmed into the clip holds", 0.2, 0.5),
+            ("trimmed against the error grows", -0.2, 0.51),
+        ];
+        for (case, trim, expected) in rows {
+            let cfg = BodyRateControllerConfig {
+                yaw_trim: trim,
+                ..config(0.4, 0.1, 0.0)
+            };
+            let mut c = BodyRateController::default();
+            c.axes[2].integral = 0.5;
+            let out = c.control(&cfg, 0.1, Vec3::new(0.0, 0.0, 1.0), Vec3::zeros());
+            let integral = c.integral().z;
+            check!((integral - expected).abs() < 1e-6, "{case}: {integral}");
+            check!(out.z.abs() <= 1.0, "{case}");
+        }
+    }
+
+    /// A non-finite yaw rate gives a zero yaw moment, trim included, as an untrimmed axis does.
+    #[test]
+    fn non_finite_yaw_rate_drops_the_trim_too() {
+        let cfg = BodyRateControllerConfig {
+            yaw_trim: 0.4,
+            ..config(0.5, 0.1, 0.0)
+        };
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut c = BodyRateController::default();
+            let out = c.control(&cfg, DT, Vec3::new(0.0, 0.0, bad), Vec3::zeros());
+            check!(out.z == 0.0, "{bad}");
+            check!(c.integral().z == 0.0, "{bad}");
+        }
+    }
+
+    /// `yaw_trim` must be in `[-1, 1]`: its ends pass; past them, NaN, and ±∞ fail.
+    #[test]
+    fn validate_checks_the_yaw_trim() {
+        // (trim, valid)
+        let rows = [
+            (0.0, true),
+            (1.0, true),
+            (-1.0, true),
+            (1.01, false),
+            (-1.01, false),
+            (f32::NAN, false),
+            (f32::INFINITY, false),
+            (f32::NEG_INFINITY, false),
+        ];
+        for (trim, valid) in rows {
+            let cfg = BodyRateControllerConfig {
+                yaw_trim: trim,
+                ..Default::default()
+            };
+            let result = cfg.validate().map_err(|e| e.field);
+            check!(result.is_ok() == valid, "{trim}: {result:?}");
+            if !valid {
+                check!(result == Err("yaw_trim"));
+            }
+        }
     }
 
     /// An I gain change between ticks keeps the I term, so the output doesn't bump; a zero I
