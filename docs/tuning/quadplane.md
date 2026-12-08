@@ -204,12 +204,12 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
     fixed thrust bled to 10.0 m/s, under `ARSPD_FBW_MIN` 11, and sank back to 0.56–0.68 of the
     step. `PSTAB_ASPD_TRIM` 14, the scripts' cruise, holds them.
   - **Roll:** all damping (17.6–20.9/s) on weak ailerons (30–35 rad/s²), and a banked Cobra
-    rolls further in (roll-in 6.9–8.4/s²): 30° steps held 2–13% past the target until the
-    design raised I for it ([#635](https://github.com/wboayue/stable-flight/issues/635)).
-    Without a roll-in term the design's FF of damping over control (0.61) ran 8°/s rate steps
-    27% fast, and a hand FF of 0.48 still ran them 9% fast. The design now sets FF to end that
-    step within 5% ([#640](https://github.com/wboayue/stable-flight/issues/640)). At the I
-    the Cobra needs (2.51–5.01), FF lands at 0–0.13.
+    rolls further in (roll-in 6.9–8.4/s²), which a large I holds: at a small I its 30° steps
+    hold 2–13% past the target ([#635](https://github.com/wboayue/stable-flight/issues/635)).
+    FF at damping over control (0.61) runs 8°/s rate steps 27% fast, and FF 0.48 runs them
+    9% fast, so the design sets FF to end that step within 5%
+    ([#640](https://github.com/wboayue/stable-flight/issues/640)): 0–0.13 at the I the Cobra
+    needs (2.51–5.01).
   - **Spread over runs** ([#768](https://github.com/wboayue/stable-flight/issues/768)): three
     runs put roll's P and I in three cells (0.482/5.01, 0.482/2.51, 0.29/5.01), with τ
     0.234–0.445 s. Each run's own gains ended 8°/s steps 1.00–1.05 and overshot 30° steps at
@@ -219,10 +219,10 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
     short host-slow dips spoiled three verify steps in a row
     ([#777](https://github.com/wboayue/stable-flight/issues/777)). A run without a
     `complete` line gives no gains.
-  - **Pitch:** stiff (54–55/s²), lightly damped (3.1–4.4/s); I 5.01 every run, P 0.29–0.482
-    (median 0.29). The hand tune's pitch steps reached half the step. One `--step-test` run's
-    10° nose-down step passed the Cobra's 18 m/s (`PSTAB_ASPD_MAX`) and ended the run on
-    `AirspeedHigh`, recovering to a hover; the next two held under it
+  - **Pitch:** stiff (53.5–55.2/s²), lightly damped (3.1–4.4/s); I 5.01 every run,
+    P 0.29–0.482 (median 0.29). The hand tune's pitch steps reached half the step. One
+    `--step-test` run's 10° nose-down step passed the Cobra's 18 m/s (`PSTAB_ASPD_MAX`) and
+    ended the run on `AirspeedHigh`, recovering to a hover; the next two held under it
     ([#536](https://github.com/wboayue/stable-flight/issues/536)).
   - **Accepted costs:** pitch rate steps overshoot 0.07 (0.03 on the #536 set, whose pitch FF
     was 0.18 against the design's 0.25), and 10° pitch steps rise 46 ms slower.
