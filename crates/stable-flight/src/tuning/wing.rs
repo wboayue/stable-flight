@@ -43,14 +43,13 @@ const MIN_ANGLE_SPREAD_RAD: f32 = 1e-4;
 /// body rate in rad/s, `α` the angle of attack off its trim in rad, `φ_lag` the bank in rad
 /// through a first-order lag of `roll_in_lag_s`, and `surface` the normalized moment command
 /// through a first-order lag of `lag_s`, `delay_s` late. A stable wing has positive stiffness
-/// and damping. In pitch the flight path turns with
-/// angle of attack, `γ′ = path_turn·α`, so a held pitch settles back to the trim angle of
-/// attack over `1 / path_turn` seconds. In roll a banked wing turns, and the turn's yaw rate
-/// rolls it further in (the outer wing flies faster): a moment that grows with the bank, which
-/// the rate loop's feedforward doesn't hold against, so a held roll rate runs fast and keeps
-/// speeding up (#640). Where the wing turns faster than its flight path it skids, and the
-/// sideslip, building over the turn, rolls it further in still: the roll-in lags the bank
-/// (#769).
+/// and damping. In pitch the flight path turns with angle of attack, `γ′ = path_turn·α`, so a
+/// held pitch settles back to the trim angle of attack over `1 / path_turn` seconds. In roll a
+/// banked wing turns, and the turn's yaw rate rolls it further in (the outer wing flies faster):
+/// a moment that grows with the bank, which the rate loop's feedforward doesn't hold against,
+/// so a held roll rate runs fast and keeps speeding up (#640). Where the wing turns faster than
+/// its flight path it skids, and the sideslip, building over the turn, rolls it further in
+/// still: the roll-in lags the bank (#769).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WingModel {
     /// Pitch acceleration per rad of angle of attack, nose down for a positive one, in 1/s²; 0
@@ -430,7 +429,7 @@ const MIN_ROLL_IN_LAG_GAIN: f64 = 0.05;
 /// A roll axis's terms refined to its rate ([`refine_roll_terms`]) from the least squares
 /// `fit` at its `surface` and `delay`, and the roll-in lag they take: none, or, on a roll-in
 /// above 0, the one of [`ROLL_IN_LAGS_S`] whose refined terms leave the least residual, where
-/// it beats the bank's own by [`MIN_ROLL_IN_LAG_GAIN`].
+/// it beats the bank's own by [`MIN_ROLL_IN_LAG_GAIN`] and still rolls in.
 fn refine_roll(
     window: &Window,
     surface: &[f32; WINDOW_CAPACITY],
@@ -456,12 +455,19 @@ fn refine_roll(
         };
         let (terms, residual) =
             refine_roll_terms(window, surface, &lagged_bank, delay, sample_s, &start);
-        if residual < to_beat {
+        if takes_roll_in_lag(&terms, residual, to_beat) {
             best = (terms, bank_lag_s);
             to_beat = residual;
         }
     }
     best
+}
+
+/// Whether the fit takes a roll-in lag whose refined `terms` leave `residual`: only on a
+/// roll-in still above 0 through the lag (a lag on a roll-out would describe a wing the
+/// design flies as one that doesn't roll in) and a residual below `to_beat`.
+fn takes_roll_in_lag(terms: &RollTerms, residual: f64, to_beat: f64) -> bool {
+    terms.roll_in_per_s2 > 0.0 && residual < to_beat
 }
 
 /// The window's bank through a first-order lag of `lag_s` into `lagged`, from the first.
