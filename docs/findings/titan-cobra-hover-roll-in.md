@@ -1,17 +1,18 @@
 # The Titan Cobra rolls into its sideways drift late in a hover angle step
 
-**Measured:** 2026-12-08, RealFlight, Titan Cobra VTOL, Eli Field, hovering at heading 38°,
+**Measured:** 2026-12-07, RealFlight, Titan Cobra VTOL, Eli Field, hovering at heading 38°,
 `copter-autotune-realflight --airframe titan-cobra --stages none --step-test --record`, build
 `1429b582`, 245–250 ticks/s. **Data:**
 [#569](https://github.com/wboayue/stable-flight/issues/569) (runs `cb569-1` to `cb569-4`).
 
 A roll angle step tilts the hover 5° and holds it for 1.5 s (`COPTER_TILT_STEP`), so the Cobra
 accelerates sideways the whole time and ends at 0.6–1.5 m/s. Every step rises in 152–212 ms and
-reads 0.966–1.021 at 1.0 s, but one that started still rolling. Past about 0.7 m/s sideways a roll
-moment into the motion builds, 0.02–0.03 of full moment, and the response creeps past the step in
-the last half second. The angle P holds that moment with an offset of moment / (rate P × angle P)
-= 0.026 / (0.485 × 7.13) = 0.0075 rad, 0.086 of the step, as the steps measured. The rate I (0.2
-of P) takes it out over about 5 s (P / I), so it barely moves inside the window.
+reads 0.966–1.021 at 1.0 s, but for one of the restarted steps below. Past about 0.7 m/s sideways
+a roll moment into the motion builds, 0.02–0.03 of full moment, and the response creeps on in the
+step's direction in the last half second. The angle P holds that moment with an offset of moment /
+(rate P × angle P) = 0.026 / (0.485 × 7.13) = 0.0075 rad, 0.086 of the step, as the steps
+measured. The rate I (0.2 of P) takes it out over about 5 s (P / I), so it barely moves inside the
+window.
 
 The hover holds no steady roll trim: its roll moment in a quiet hover has a median of −0.002 to
 −0.003 in all four runs, with 90% of ticks within ±0.02, far inside the rate I limit of 0.29.
@@ -27,18 +28,20 @@ last 0.2 s (against the step's direction when it holds a roll-in back):
 | cb569-1 | + | 0.997 | 1.006 | +0.71 | −0.005 |
 | cb569-1 | − | 0.992 | 1.001 | −0.68 | −0.002 |
 | cb569-1 | + | 0.997 | 1.026 | +0.69 | −0.016 |
-| cb569-1 | − (started still rolling, after a host stall) | 1.071 | 1.101 | −1.47 | +0.026 |
+| cb569-1 | − (restarted after a host stall, from a roll on its own side: 7° of tilt) | 1.071 | 1.101 | −1.47 | +0.026 |
 | cb569-4 | + | 1.014 | 1.078 | +0.85 | −0.026 |
 | cb569-4 | − | 0.993 | 0.999 | −0.63 | −0.002 |
-| cb569-4 | + | 1.008 | 1.087 | +1.28 | −0.029 |
+| cb569-4 | + (restarted after host stalls, from a roll on its own side: 6.5° of tilt) | 1.008 | 1.087 | +1.28 | −0.029 |
 | cb569-4 | − | 0.966 | 0.974 | −0.56 | +0.013 |
 | cb569-4 | + | 1.005 | 1.056 | +0.74 | −0.021 |
 | cb569-4 | − | 0.993 | 1.029 | −0.66 | +0.009 |
 
-The creep goes either way: a − step at 1.47 m/s ended at 1.10 too. The + steps read worse because
-they travel faster sideways (0.69–1.28 m/s against 0.56–0.68 m/s). Overshoot is judged at the
-peak, here the end of the window, so on the same gains the + side read 0.11 (cb538-st, #538),
-0.041 (cb569-1), and 0.073 (cb569-4).
+The creep goes either way: the restarted − step, at 1.47 m/s, ended at 1.10. Of the steps that
+started near level, the + steps travelled faster sideways (0.69–0.86 m/s against 0.56–0.68 m/s)
+and crept further (0.009–0.064 against 0.006–0.036), so the + steps end past the step and some −
+steps still end short of it (0.974, 0.992). Overshoot is judged at the peak, here the end of the
+window, so on the same gains the + side read 0.11 (cb538-st, #538), 0.041 (cb569-1), and 0.073
+(cb569-4; 0.066 without its restarted step).
 
 No hover gain tried keeps both sides within 0.05 without a cost elsewhere (step tests, overshoot
 per side as means):
@@ -56,6 +59,6 @@ into the drift (`heavy_quad`, a roll moment proportional to sideways speed, size
 cb569-1): I 0.5–2 raised the largest overshoot from 0.079 to 0.10–0.17, against 0.045 for rate I =
 P and 0.060 for angle P 9.
 
-**So:** the Cobra's roll angle steps measure its sideways drift as well as its angle loop past 1.0
-s, and its run-to-run overshoot (0.04–0.11) isn't a gain to tune away; a shorter angle-step window
-for the Cobra is [#781](https://github.com/wboayue/stable-flight/issues/781).
+**So:** judge the Cobra's roll angle steps on their first second, not on the drift after it: its
+run-to-run overshoot past that (0.04–0.11) isn't a gain to tune away. The shorter window is
+[#781](https://github.com/wboayue/stable-flight/issues/781).
