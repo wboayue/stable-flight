@@ -1284,7 +1284,8 @@ pub enum AutotuneAbort {
     /// Too many clipped steps in a row ([`StepTestPlan::max_invalid`]).
     Invalid,
     /// Too many steps in a row during which the host stalled
-    /// ([`StepTestPlan::max_stalled`]): it can't keep time for a measurement.
+    /// ([`StepTestPlan::max_stalled`], [`PlaneDesignPlan::max_stalled`]): it can't keep time
+    /// for a measurement.
     Stalled,
     /// The probe gave up.
     Probe(ProbeAbort),

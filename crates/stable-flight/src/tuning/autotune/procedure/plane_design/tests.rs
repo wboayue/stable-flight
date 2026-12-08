@@ -93,6 +93,43 @@ fn fits_designs_and_verifies_a_pair() {
     check!(steps.count() == 2);
 }
 
+/// Verify steps a slow host stops, or measures across a freeze, hold the candidate again,
+/// each run of them one short of the plan's `max_stalled` (the step tests' budget, 10) and
+/// started over by a measured step, so RealFlight's dips every 2–5 s, which stopped three
+/// Titan Cobra pitch steps in a row (#777), don't fail the stage; the next stop past the
+/// budget does.
+#[test]
+fn verify_steps_stopped_by_a_slow_host_run_again_up_to_the_budget() {
+    let plan = plan();
+    check!(plan.max_stalled == 10);
+    let mut design = PlaneDesign::new(plan);
+    let candidate = designed(&mut design);
+    let tau_s = candidate.time_constant_s;
+    let hold = Action::Hold { gains: candidate };
+    let stalled_step = Decide::Measured {
+        measurement: Measurement::Step(good_step(tau_s)),
+        stalled: true,
+    };
+    for _ in 1..plan.max_stalled {
+        check!(design.next(Decide::Held { settled: true }) != hold);
+        check!(design.next(Decide::Stalled) == hold);
+    }
+    // A measured step starts the count over.
+    design.next(Decide::Held { settled: true });
+    check!(design.next(stepped(good_step(tau_s))) == hold);
+    for stop in 1..plan.max_stalled {
+        design.next(Decide::Held { settled: true });
+        let on = if stop % 2 == 0 {
+            Decide::Stalled
+        } else {
+            stalled_step
+        };
+        check!(design.next(on) == hold);
+    }
+    design.next(Decide::Held { settled: true });
+    check!(design.next(Decide::Stalled) == Action::Fail(AutotuneAbort::Stalled));
+}
+
 /// A pair finishes on a rise past the design's limit but within the verify's margin of it,
 /// where a rate loop's lag puts a first order's rise in flight, and raises P past that
 /// margin (#694).
@@ -604,15 +641,20 @@ fn fails_on_unusable_fits() {
     );
 }
 
-/// A slow host's stops repeat the probe, three in a row fail the stage; a breach or an
-/// unsettled vehicle while fitting fails it.
+/// A slow host's stops repeat the fit, the plan's `max_stalled` in a row fail the stage; a
+/// breach or an unsettled vehicle while fitting fails it.
 #[test]
 fn fails_on_stalls_breaches_and_no_settle() {
-    let mut design = PlaneDesign::new(plan());
+    let budget = PlaneDesignPlan {
+        max_stalled: 4,
+        ..plan()
+    };
+    let mut design = PlaneDesign::new(budget);
     design.next(Decide::Start);
-    let refit = Action::probe(ProbeConfig::IdentifyWing(plan().identify));
-    check!(design.next(Decide::Stalled) == refit);
-    check!(design.next(Decide::Stalled) == refit);
+    let refit = Action::probe(ProbeConfig::IdentifyWing(budget.identify));
+    for _ in 1..budget.max_stalled {
+        check!(design.next(Decide::Stalled) == refit);
+    }
     check!(design.next(Decide::Stalled) == Action::Fail(AutotuneAbort::Stalled));
 
     let rows = [

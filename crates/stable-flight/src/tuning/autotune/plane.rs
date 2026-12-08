@@ -91,6 +91,13 @@ pub struct PlaneDesignPlan {
     pub verify_rise_margin: f32,
     /// Most pairs before the stage fails ([`AutotuneAbort::Unverified`]). Positive.
     pub max_verify_pairs: usize,
+    /// Probes in a row a slow host may spoil before the stage fails
+    /// ([`AutotuneAbort::Stalled`]): a fit or verify step stopped as stalled, or measured
+    /// across a freeze, runs again; a measured probe starts the count over. A stall says
+    /// nothing about the loop, so it gets the step tests' budget
+    /// ([`StepTestPlan::max_stalled`]), not their clip budget. Higher rides out longer runs of
+    /// dips; a host that can't keep time still ends the stage. At least 1.
+    pub max_stalled: usize,
     /// Design candidates stepped per update: about 4,000 multiplies each, and on a wing that
     /// rolls into its turns two or three 1 s rate steps more. Positive.
     pub candidates_per_update: usize,
@@ -104,9 +111,9 @@ impl PlaneDesignPlan {
     /// [`PLANE_MAX_OVERSHOOT`], [`PLANE_RISE_PER_TIME_CONSTANT`], and
     /// [`PLANE_MAX_SATURATED_S`] within [`PLANE_TIME_CONSTANT_RANGE_S`] and
     /// [`PLANE_MOMENT_SHARE`] of the throw, its feedforward ending a [`PLANE_RATE_STEP`] within
-    /// [`PLANE_MAX_OVERSHOOT`] of target, the step [`StepTestPlan::plane`]'s, risen within
-    /// [`PLANE_VERIFY_RISE_MARGIN`] of the design's limit, up to 8 pairs, 4 candidates per
-    /// update, from [`PLANE_STEP_SETTLE`].
+    /// [`PLANE_MAX_OVERSHOOT`] of target, the step and the stall budget
+    /// [`StepTestPlan::plane`]'s, risen within [`PLANE_VERIFY_RISE_MARGIN`] of the design's
+    /// limit, up to 8 pairs, 4 candidates per update, from [`PLANE_STEP_SETTLE`].
     ///
     /// # Examples
     ///
@@ -119,6 +126,7 @@ impl PlaneDesignPlan {
     /// let max_rate = config.max_attitude_rate_radps.y;
     /// assert_eq!(plan.identify.amplitude, PLANE_IDENTIFY_SHARE * max_rate);
     /// assert_eq!(plan.design.amplitude_rad, plan.verify.amplitude);
+    /// assert_eq!(plan.max_stalled, 10);
     /// assert!(plan.validate().is_ok());
     /// ```
     pub fn for_plane(target: PlaneLoop, config: &PlaneStabilizerConfig) -> Self {
@@ -129,7 +137,8 @@ impl PlaneDesignPlan {
             PlaneLoop::RollRate | PlaneLoop::Roll => PlaneLoop::Roll,
             PlaneLoop::PitchRate | PlaneLoop::Pitch => PlaneLoop::Pitch,
         };
-        let verify = StepTestPlan::plane(angle, config).step;
+        let steps = StepTestPlan::plane(angle, config);
+        let verify = steps.step;
         Self {
             identify: IdentifyConfig {
                 amplitude: PLANE_IDENTIFY_SHARE * max_rate_radps,
@@ -155,6 +164,7 @@ impl PlaneDesignPlan {
             verify,
             verify_rise_margin: PLANE_VERIFY_RISE_MARGIN,
             max_verify_pairs: 8,
+            max_stalled: steps.max_stalled,
             candidates_per_update: 4,
             settle: PLANE_STEP_SETTLE,
         }
@@ -174,6 +184,7 @@ impl PlaneDesignPlan {
             "at least 1",
         )?;
         check("max_verify_pairs", self.max_verify_pairs > 0, "positive")?;
+        check("max_stalled", self.max_stalled >= 1, "at least 1")?;
         check(
             "candidates_per_update",
             self.candidates_per_update > 0,

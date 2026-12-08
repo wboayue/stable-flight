@@ -172,16 +172,33 @@ fn tune(
     envelope: PlaneEnvelope,
     after_s: f32,
 ) -> Run {
-    tune_from(subject, hold_config, plan, envelope, (after_s, None))
+    tune_from(subject, hold_config, plan, envelope, (after_s, None, None))
 }
 
-/// [`tune`], the run started on `start`'s plane gains when given.
+/// A slow host replayed into a run: from the start of `from`'s stage, the host turns slow
+/// ([`PlaneAutotune::set_host_slow`]) for each stretch, as (onset, length) in s.
+#[derive(Clone, Copy, Debug)]
+struct SlowHost {
+    from: PlaneLoop,
+    stretches_s: &'static [(f32, f32)],
+}
+
+impl SlowHost {
+    /// Whether the host is slow `since_s` after the stage started.
+    fn is_slow(&self, since_s: f32) -> bool {
+        self.stretches_s
+            .iter()
+            .any(|&(onset_s, length_s)| since_s >= onset_s && since_s < onset_s + length_s)
+    }
+}
+
+/// [`tune`], the run started on `start`'s plane gains when given, on `slow`'s host when given.
 fn tune_from(
     subject: Subject,
     hold_config: PlaneTuneHoldConfig,
     plan: &[StagePlan<PlaneSide>],
     envelope: PlaneEnvelope,
-    (after_s, start): (f32, Option<PlaneStabilizerConfig>),
+    (after_s, start, slow): (f32, Option<PlaneStabilizerConfig>, Option<SlowHost>),
 ) -> Run {
     let hold = Rc::new(RefCell::new(PlaneTuneHold::new(hold_config)));
     let holding = Rc::new(RefCell::new(false));
@@ -201,7 +218,7 @@ fn tune_from(
                 &holding,
                 plan,
                 envelope,
-                (after_s, start),
+                (after_s, start, slow),
             )
         }
         Subject::Cobra | Subject::CobraRollingIn(_) | Subject::Alia | Subject::AliaWithRollI(_) => {
@@ -219,7 +236,7 @@ fn tune_from(
                 &holding,
                 plan,
                 envelope,
-                (after_s, start),
+                (after_s, start, slow),
             )
         }
         Subject::Explora | Subject::ExploraTrimmedAt(_) => {
@@ -239,7 +256,7 @@ fn tune_from(
                 &holding,
                 plan,
                 envelope,
-                (after_s, start),
+                (after_s, start, slow),
             )
         }
     }
@@ -260,7 +277,7 @@ fn run<C, V, G, S, M, T>(
     holding: &Rc<RefCell<bool>>,
     plan: &[StagePlan<PlaneSide>],
     envelope: PlaneEnvelope,
-    (after_s, start): (f32, Option<PlaneStabilizerConfig>),
+    (after_s, start, slow): (f32, Option<PlaneStabilizerConfig>, Option<SlowHost>),
 ) -> Run
 where
     C: Commander,
@@ -310,7 +327,13 @@ where
     autotune.start(flight_loop).expect("armed");
     let (mut events, mut max_sink_m, mut turned) = (Vec::new(), 0.0f32, false);
     let mut after_left_s = after_s;
+    // Seconds since `slow`'s stage started, once it has.
+    let mut slow_stage_s: Option<f32> = None;
     for _ in 0..(1500.0 / DT) as usize {
+        if let (Some(slow), Some(since_s)) = (slow, slow_stage_s.as_mut()) {
+            autotune.set_host_slow(slow.is_slow(*since_s));
+            *since_s += DT;
+        }
         {
             let mut hold = hold.borrow_mut();
             hold.allow_turn(matches!(autotune.status(), AutotuneStatus::Settling { .. }));
@@ -320,6 +343,11 @@ where
         flight_loop.step(tick);
         max_sink_m = max_sink_m.max(start_altitude_m - flight_loop.state().position_m.z);
         if let Some(event) = autotune.update(flight_loop, DT) {
+            if let (Some(slow), AutotuneEvent::StageStarted(target)) = (slow, &event)
+                && *target == slow.from
+            {
+                slow_stage_s = Some(0.0);
+            }
             if let AutotuneEvent::StageFailed { reason, .. } = event
                 && reason.is_breach()
             {
@@ -587,7 +615,7 @@ fn design_run_on(
         ..subject.hold_config()
     };
     let envelope = PlaneEnvelope::for_plane(&start);
-    tune_from(subject, hold, plan, envelope, (0.0, Some(start)))
+    tune_from(subject, hold, plan, envelope, (0.0, Some(start), None))
 }
 
 #[test]
@@ -603,6 +631,109 @@ fn the_design_tunes_the_explora_to_the_spec() {
 #[test]
 fn the_design_tunes_the_titan_cobra_to_the_spec() {
     design_converges(Subject::Cobra);
+}
+
+/// RealFlight's slow stretches through the Titan Cobra's pitch design stage on #768's d1 run,
+/// as (onset, length) in s from the stage's start: its fit ended at 7.9 s and the stage failed
+/// `Stalled` at 34.4 s, its verify steps each stopped by a dip; the rest is the same run's
+/// pacing after, on its flight home (#777).
+const D1_PITCH_SLOW_S: &[(f32, f32)] = &[
+    (1.32, 0.47),
+    (2.28, 0.51),
+    (14.03, 0.55),
+    (18.57, 0.56),
+    (20.64, 0.67),
+    (22.14, 0.62),
+    (25.74, 0.56),
+    (30.41, 0.43),
+    (34.38, 0.6),
+    (36.0, 1.08),
+    (37.94, 0.61),
+    (46.28, 0.39),
+    (51.84, 0.57),
+    (58.97, 0.55),
+    (66.03, 0.56),
+    (68.07, 0.55),
+    (70.15, 0.58),
+];
+
+/// [`D1_PITCH_SLOW_S`] on #768's d4 run: its fit ended at 8.0 s and the stage failed `Stalled`
+/// at 23.2 s (#777).
+const D4_PITCH_SLOW_S: &[(f32, f32)] = &[
+    (9.83, 1.22),
+    (12.89, 0.68),
+    (15.98, 1.13),
+    (18.51, 0.6),
+    (20.65, 0.4),
+    (23.22, 0.62),
+    (27.23, 0.95),
+    (30.33, 0.6),
+    (39.06, 0.56),
+    (40.49, 0.72),
+    (51.92, 0.97),
+    (56.38, 0.39),
+    (65.08, 0.32),
+    (70.68, 0.58),
+];
+
+/// Stalled probes in a row on the pitch stage: the longest run of `Stalled` events between
+/// measurements.
+fn most_pitch_stalls_in_a_row(run: &Run) -> usize {
+    let (mut pitch, mut in_row, mut most) = (false, 0, 0);
+    for event in &run.events {
+        match event {
+            AutotuneEvent::StageStarted(target) => pitch = *target == PlaneLoop::Pitch,
+            AutotuneEvent::Stalled { .. } if pitch => {
+                in_row += 1;
+                most = most.max(in_row);
+            }
+            AutotuneEvent::Measured { .. } => in_row = 0,
+            _ => {}
+        }
+    }
+    most
+}
+
+/// RealFlight's host-slow dips stop the Titan Cobra's pitch verify steps several in a row,
+/// each run again, and the design completes on the gains it designs on a host that keeps time.
+/// On #768's d1 and d4 the sim's stage sees 3 and 4 stalls in a row, which failed it on a
+/// budget of 3 (#777).
+#[test]
+fn the_cobra_design_completes_through_realflights_slow_stretches() {
+    let subject = Subject::Cobra;
+    let start = subject.plane_config();
+    let plan = design_plan(subject, &start);
+    let hold = PlaneTuneHoldConfig {
+        return_radius_m: 1000.0,
+        ..subject.hold_config()
+    };
+    let envelope = PlaneEnvelope::for_plane(&start);
+    let on_time = design_run_on(subject, start, &plan);
+    check!(on_time.events.last() == Some(&AutotuneEvent::Complete));
+    for (name, stretches_s) in [("d1", D1_PITCH_SLOW_S), ("d4", D4_PITCH_SLOW_S)] {
+        let slow = SlowHost {
+            from: PlaneLoop::Pitch,
+            stretches_s,
+        };
+        let run = tune_from(
+            subject,
+            hold,
+            &plan,
+            envelope,
+            (0.0, Some(start), Some(slow)),
+        );
+        check!(
+            run.events.last() == Some(&AutotuneEvent::Complete),
+            "{name}: {:?}",
+            run.events.last()
+        );
+        check!(
+            most_pitch_stalls_in_a_row(&run) >= 3,
+            "{name}: {:?}",
+            run.events
+        );
+        check!(run.config.0 == on_time.config.0, "{name}");
+    }
 }
 
 /// A held bank that needs a steady aileron overshoots and stays past the target; the design
@@ -680,7 +811,7 @@ fn the_designed_roll_gains_hold_a_rate_step_on_a_wing_that_rolls_in() {
             hold,
             &plan,
             PlaneEnvelope::for_plane(&tuned),
-            (0.0, Some(tuned)),
+            (0.0, Some(tuned), None),
         );
         let Some((_, Outcome::Measured, Some(summary))) = measured(&steps).first().copied() else {
             panic!("{subject:?}: no rate steps in {:?}", steps.events);

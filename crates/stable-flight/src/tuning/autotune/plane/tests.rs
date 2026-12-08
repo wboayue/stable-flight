@@ -513,6 +513,13 @@ fn rejects_an_invalid_design_plan() {
             },
         ),
         (
+            "max_stalled",
+            PlaneDesignPlan {
+                max_stalled: 0,
+                ..good
+            },
+        ),
+        (
             "candidates_per_update",
             PlaneDesignPlan {
                 candidates_per_update: 0,
