@@ -466,3 +466,27 @@ fn titan_cobra_pusher_commands_are_as_flown() {
         assert!((command - expected).abs() < 1e-4, "{what}: {command}");
     }
 }
+
+/// Pins the Cobra's plane rate gains and time constants, the design's medians over three
+/// RealFlight runs with no hand correction (#768), so a retune shows up in review.
+#[test]
+fn titan_cobra_plane_gains_are_the_designed_medians() {
+    let plane = titan_cobra().stabilizer.plane;
+    assert_eq!(
+        plane.rate.roll,
+        RateGains {
+            p: 0.482,
+            i: 5.01,
+            ff: 0.0570,
+        }
+    );
+    assert_eq!(
+        plane.rate.pitch,
+        RateGains {
+            p: 0.29,
+            i: 5.01,
+            ff: 0.2481,
+        }
+    );
+    assert_eq!(plane.time_constant_s, Vec2::new(0.257, 0.226));
+}
