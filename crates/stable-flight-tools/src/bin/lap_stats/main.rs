@@ -8,9 +8,9 @@
 //! - **Peak sink:** the fastest mean vertical speed (`climb_mps`) over a trailing 0.5 s window,
 //!   in m/s, down positive (compare against guidance's `PGUID_SINK_MAX`, which limits the same
 //!   speed). Altitude differenced over the recorder's wall clock reads high when the simulator's
-//!   clock stalls and catches up (X-Plane, #700). A non-finite `climb_mps` row (a blank cell)
-//!   only lowers the windows over it. TODO(#701): on X-Plane, `climb_mps` and the altitude
-//!   rate disagree by up to 0.7 m/s over seconds, so this can read under the altitude's sink.
+//!   clock stalls and catches up (X-Plane, #700), and on X-Plane throughout, whose clock runs
+//!   ahead of the wall's (`docs/findings/xplane-sim-clock-runs-fast.md`). A non-finite
+//!   `climb_mps` row (a blank cell) only lowers the windows over it.
 //! - **Handoff dip:** how far the airframe sags after the handoff into plane, in m: the handoff
 //!   altitude minus the lowest point in the next 30 s, when altitude climbs back to the
 //!   handoff's after it. None ("—") when it doesn't, as when the first plane leg descends on
