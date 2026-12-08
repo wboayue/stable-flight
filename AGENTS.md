@@ -398,6 +398,11 @@ file takes the level of its row; a new file takes its module's.
 
 ## Workflow
 
+**Bugs before features.** When choosing what to work on next, take an open `bug` issue over
+new work: a feature built on a known bug inherits it, and its flight checks read the bug as the
+feature's. A bug found while building a feature is fixed in that PR or filed (**Commits, PRs,
+and releases**), not worked around.
+
 1. Review every plan before implementing it, and include the review in the plan; a separate
    agent verifies the finished PR before it merges (**Builder and verifier**). Fixes go in the
    same PR as follow-up commits; deferred items get issues (**Commits, PRs, and releases**).
