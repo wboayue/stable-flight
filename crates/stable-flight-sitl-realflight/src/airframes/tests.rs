@@ -30,6 +30,7 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
             yaw_gains: gains(1.1532, 0.3460, 0.0),
             max_integral: 0.5,
             yaw_max_integral: 0.5,
+            yaw_trim: 0.43,
         },
         attitude: AttitudeControllerConfig {
             roll_gains: gains(3.0, 0.0, 0.1),
@@ -364,6 +365,7 @@ fn titan_cobra_hover_gains_are_the_flown_set() {
             yaw_gains: gains(1.8091, 0.5427, 0.0),
             max_integral: 0.29,
             yaw_max_integral: 0.54,
+            yaw_trim: 0.0,
         },
         attitude: AttitudeControllerConfig {
             roll_gains: gains(7.1338, 0.0, 0.1),

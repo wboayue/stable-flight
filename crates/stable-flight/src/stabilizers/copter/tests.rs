@@ -29,6 +29,7 @@ fn setup_controller() -> CopterStabilizer {
             // Full scale: no limit short of the output's clip.
             max_integral: 1.0,
             yaw_max_integral: 1.0,
+            yaw_trim: 0.0,
         },
         attitude: AttitudeControllerConfig {
             roll_gains: attitude_gains,
@@ -601,6 +602,78 @@ fn prime_clears_integrals_and_derivative_history() {
     }
 }
 
+/// The yaw trim is config, not loop state: priming (arming) zeroes the I terms and keeps it,
+/// so the first tick after arming already holds it (#712). At rest on every setpoint kind with
+/// nothing to correct, the yaw moment is the trim in flight and 0 at ground idle, with the
+/// roll and pitch moments those of an untrimmed stabilizer.
+#[test]
+fn the_yaw_trim_holds_from_arming_and_is_off_at_idle() {
+    const TRIM: f32 = 0.43;
+    let resting = VehicleState::default();
+    let attitude = |idle| {
+        Setpoint::Attitude(AttitudeSetpoint {
+            thrust: 0.5,
+            idle,
+            ..Default::default()
+        })
+    };
+    let rate = |idle| {
+        Setpoint::Rate(RateSetpoint {
+            thrust: 0.5,
+            idle,
+            ..Default::default()
+        })
+    };
+    let body_rate = |idle| {
+        Setpoint::BodyRate(BodyRateSetpoint {
+            thrust: 0.5,
+            idle,
+            ..Default::default()
+        })
+    };
+    let trimmed = |trim| {
+        let mut config = setup_controller().config;
+        config.body_rate.yaw_trim = trim;
+        CopterStabilizer::new(config)
+    };
+    // (case, setpoint, expected yaw moment)
+    let cases = [
+        ("attitude", attitude(false), TRIM),
+        ("attitude idle", attitude(true), 0.0),
+        ("rate", rate(false), TRIM),
+        ("rate idle", rate(true), 0.0),
+        ("body rate", body_rate(false), TRIM),
+        ("body rate idle", body_rate(true), 0.0),
+    ];
+    for (case, setpoint, expected) in cases {
+        let mut stabilizer = trimmed(TRIM);
+        // A flight that built I terms, then a re-arm.
+        let yawing = Setpoint::Rate(RateSetpoint {
+            yaw_rate: 0.5,
+            thrust: 0.5,
+            ..Default::default()
+        });
+        for _ in 0..100 {
+            stabilizer.stabilize(0.004, &yawing, &resting);
+        }
+        stabilizer.prime(&resting);
+        let mut untrimmed = trimmed(0.0);
+        untrimmed.prime(&resting);
+
+        let moments = stabilizer.stabilize(0.004, &setpoint, &resting).moments;
+        let without = untrimmed.stabilize(0.004, &setpoint, &resting).moments;
+        check!(
+            (moments.z - expected).abs() < 1e-6,
+            "{case}: yaw moment {}",
+            moments.z
+        );
+        check!(
+            moments.xy() == without.xy(),
+            "{case}: {moments} vs {without}"
+        );
+    }
+}
+
 /// Rate flight clears the idle attitude and heading loops, so attitude flight after it starts
 /// from fresh state, not from integrals wound up before the switch.
 #[test]
@@ -1083,6 +1156,7 @@ fn the_rate_loop_flies_gyro_filtered_rates() {
                 },
                 max_integral: 1.0,
                 yaw_max_integral: 1.0,
+                yaw_trim: 0.0,
             },
             gyro_cutoff_hz: cutoff_hz,
             gyro_notch,

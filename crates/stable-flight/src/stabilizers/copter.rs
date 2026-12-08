@@ -9,7 +9,7 @@
 //!
 //! 1. **Inner Loop: Rate Control**
 //!    - Controls angular rates (roll rate, pitch rate, yaw rate)
-//!    - A PID per axis, no feedforward; D on the measured rate after the gyro low-pass
+//!    - A PID per axis, plus a constant yaw trim; D on the measured rate after the gyro low-pass
 //!      (`STAB_GYRO_FLT`) and the optional notch
 //!    - Outputs moments to the mixer
 //!
@@ -50,6 +50,11 @@
 //! The heading loop also drops its previous error, so the idle heading target snapping onto
 //! the vehicle's heading kicks no yaw. Zero thrust alone does neither: in the air it is the
 //! altitude loop shedding a climb, and the I terms hold the trim.
+//!
+//! The rate loop's [`yaw_trim`](BodyRateControllerConfig::yaw_trim), a constant yaw moment,
+//! is left out at idle too. The integrals start from zero at arming
+//! ([`prime`](Stabilizer::prime)); the yaw trim doesn't, so the first liftoff after arming
+//! starts from it (#712).
 //!
 //! # Tuning
 //!
@@ -380,14 +385,14 @@ impl Stabilizer for CopterStabilizer {
                     saturate_unit(rates.yaw_rate),
                 );
                 let desired = fractions.component_mul(&self.config.full_scale_rates_radps);
-                self.track_rates(dt, desired, rates.thrust, estimated_state)
+                self.track_rates(dt, desired, rates.thrust, rates.idle, estimated_state)
             }
             Setpoint::BodyRate(rates) => {
                 let desired = saturate_rates(
                     Vec3::new(rates.roll_radps, rates.pitch_radps, rates.yaw_radps),
                     self.config.full_scale_rates_radps,
                 );
-                self.track_rates(dt, desired, rates.thrust, estimated_state)
+                self.track_rates(dt, desired, rates.thrust, rates.idle, estimated_state)
             }
             // A plane stabilizer's setpoints: neutral (the trait's rule for unsupported ones).
             Setpoint::Plane(_) | Setpoint::PlaneRate(_) | Setpoint::Blend(_) => {
@@ -409,7 +414,8 @@ impl Stabilizer for CopterStabilizer {
 
     /// Clears the body-rate, attitude, and yaw controller state (integrals and derivative
     /// history) and the gyro filters, so control after arming starts from zero, and ends any
-    /// tuning stage.
+    /// tuning stage. The [`yaw_trim`](BodyRateControllerConfig::yaw_trim) is config, so the
+    /// first liftoff after arming starts from it.
     fn prime(&mut self, _state: &VehicleState) {
         self.stage = None;
         self.clipped = Clipped::default();
@@ -521,7 +527,7 @@ impl CopterStabilizer {
         ];
 
         let desired_rates = Vec3::new(desired_rates.x, desired_rates.y, desired_yaw_rate);
-        let moments = self.track_body_rates(dt, desired_rates, estimated_state);
+        let moments = self.track_body_rates(dt, desired_rates, setpoint.idle, estimated_state);
 
         ControlOutput {
             thrust: self.fit_to_thrust_curve(setpoint.thrust),
@@ -540,12 +546,14 @@ impl CopterStabilizer {
         )
     }
 
-    /// Tracks body rates in rad/s with linear `thrust`, bypassing the attitude controller.
+    /// Tracks body rates in rad/s with linear `thrust`, bypassing the attitude controller;
+    /// `idle` is the setpoint's ground idle mark.
     fn track_rates(
         &mut self,
         dt: f32,
         desired_rates_radps: Vec3,
         thrust: f32,
+        idle: bool,
         estimated_state: &VehicleState,
     ) -> ControlOutput {
         // The attitude and heading loops are idle: a stage on one of them ends, and they are
@@ -556,7 +564,7 @@ impl CopterStabilizer {
         self.yaw = YawController::default();
         self.clipped.rates = [false; 3];
 
-        let moments = self.track_body_rates(dt, desired_rates_radps, estimated_state);
+        let moments = self.track_body_rates(dt, desired_rates_radps, idle, estimated_state);
         ControlOutput {
             thrust: self.fit_to_thrust_curve(thrust),
             moments,
@@ -565,11 +573,13 @@ impl CopterStabilizer {
     }
 
     /// Runs the body-rate loop toward `desired_rates_radps` on the gyro-filtered rates; a stage
-    /// on a rate loop replaces that axis's rate setpoint.
+    /// on a rate loop replaces that axis's rate setpoint. At ground `idle` the loop flies
+    /// without its [`yaw_trim`](BodyRateControllerConfig::yaw_trim).
     fn track_body_rates(
         &mut self,
         dt: f32,
         desired_rates_radps: Vec3,
+        idle: bool,
         estimated_state: &VehicleState,
     ) -> Vec3 {
         let current_rates = self.filter_rates(dt, estimated_state.angular_velocity_radps);
@@ -580,12 +590,16 @@ impl CopterStabilizer {
             &current_rates,
             &estimated_state.angular_velocity_radps,
         );
-        self.body_rate.control(
-            &self.config.body_rate,
-            dt,
-            desired_rates_radps,
-            current_rates,
-        )
+        // At idle the props make little of the drag the trim cancels in the air, so the trim
+        // would only push against the ground, as the held I terms would. ArduPilot drops its
+        // `H_YAW_TRIM` while the rotor is at idle (`AP_MotorsHeli_Single::get_yaw_offset`).
+        let config = if idle {
+            self.config.body_rate.untrimmed()
+        } else {
+            self.config.body_rate
+        };
+        self.body_rate
+            .control(&config, dt, desired_rates_radps, current_rates)
     }
 
     /// `rates_radps` (body frame, roll, pitch, yaw) through each axis's gyro filters

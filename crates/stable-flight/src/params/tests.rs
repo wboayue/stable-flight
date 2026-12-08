@@ -42,6 +42,7 @@ fn tables_cover_every_config_field() {
                 yaw_gains: Gains { p: _, i: _, d: _ },
                 max_integral: _,
                 yaw_max_integral: _,
+                yaw_trim: _,
             },
         attitude:
             AttitudeControllerConfig {
@@ -150,7 +151,7 @@ fn tables_cover_every_config_field() {
             },
     } = CopterGuidanceConfig::default();
     // one param per scalar, vector component, or gain term in the destructuring above
-    check!(names::<CopterStabilizerConfig>().len() == 35);
+    check!(names::<CopterStabilizerConfig>().len() == 36);
     check!(names::<CopterGuidanceConfig>().len() == 63);
 }
 
@@ -305,6 +306,11 @@ fn rejected_values_leave_the_config_unchanged() {
         field: "yaw_max_integral",
         requirement: "in [0, 1]",
     });
+    let body_rate_yaw_trim = ParamError::Invalid(InvalidConfig {
+        section: Some("body_rate"),
+        field: "yaw_trim",
+        requirement: "in [-1, 1]",
+    });
     let cases = [
         ("NO_SUCH_PARAM", 1.0, ParamError::Unknown),
         ("GUID_ALT_P", 1.0, ParamError::Unknown), // the guidance's, not the stabilizer's
@@ -314,6 +320,9 @@ fn rejected_values_leave_the_config_unchanged() {
         ("STAB_RATE_IMAX_Z", -1.0, body_rate_yaw_max_integral),
         // A value saved in the old unit, rad of error.
         ("STAB_RATE_IMAX_Z", 5.0, body_rate_yaw_max_integral),
+        ("STAB_RATE_TRIM_Z", 1.5, body_rate_yaw_trim),
+        ("STAB_RATE_TRIM_Z", -1.5, body_rate_yaw_trim),
+        ("STAB_RATE_TRIM_Z", f32::NAN, ParamError::NotFinite),
     ];
     for (name, value, error) in cases {
         let mut stabilizer = CopterStabilizer::new(CopterStabilizerConfig::default());

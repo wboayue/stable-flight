@@ -1,6 +1,6 @@
 //! Ground idle on the sim's copters: guidance reads the ground in altitude-hold, waypoint, and land
 //! flight, marks the setpoint idle there up to liftoff, and the stabilizer holds its integrals
-//! out of the moments meanwhile (#395, #397, #443, #717, #720).
+//! and yaw trim out of the moments meanwhile (#395, #397, #443, #712, #717, #720).
 
 mod common;
 
@@ -14,7 +14,7 @@ use stable_flight::{
 };
 use stable_flight_sim::{Wind, airframes};
 
-use common::yaw::{QUADCOPTER_X_YAW_RATE, quadcopter_x_yaw, yaw_trimmed};
+use common::yaw::{QUADCOPTER_X_YAW_RATE, QUADCOPTER_X_YAW_TRIM, quadcopter_x_yaw, yaw_trimmed};
 use common::{Plant, fly, pipeline};
 
 /// Flies `script(t)`, `t` the seconds since the start.
@@ -416,22 +416,50 @@ fn a_descent_in_a_strong_crosswind_idles_while_sliding() {
     check!(watch.landed.get() == Some(true));
 }
 
-/// Most QuadCopterX's heading may swing in the 8 s after a liftoff from ground idle, armed
-/// since its last flight, in degrees: measured 0.91° with the integrals held through ground
-/// idle, against 3.24° with them cleared at idle; 2° leaves about 2× margin. The first liftoff
-/// after arming rebuilds it whatever ground idle does (#712).
-const SECOND_LIFTOFF_SWING_DEG: f32 = 2.0;
+/// Most QuadCopterX's heading may swing in the 8 s after a liftoff, in degrees: measured 0.91°
+/// on a liftoff from ground idle, armed since its last flight, with the integrals held through
+/// the idle (#397), against 3.24° with them cleared there; 2° leaves about 2× margin. The first
+/// liftoff after arming, its I terms primed to zero, measured 0.96° on the airframe's yaw trim
+/// and 4.13° without it (#712).
+const LIFTOFF_SWING_DEG: f32 = 2.0;
 
 /// Seconds after a liftoff the heading swing is watched over.
 const SWING_WATCH_S: f32 = 8.0;
 
 /// QuadCopterX's yaw under its trim (#192), hopping twice in altitude hold without disarming:
 /// the second liftoff starts from the yaw trim the first flight built, so the heading holds
-/// within [`SECOND_LIFTOFF_SWING_DEG`] (#397).
+/// within [`LIFTOFF_SWING_DEG`] (#397).
 #[test]
 fn a_second_liftoff_keeps_the_yaw_trim() {
     let plant = yaw_trimmed(quadcopter_x_yaw(QUADCOPTER_X_YAW_RATE));
-    // Idle, a 6 s throttle-up to 0.6 of climb stick, a hold, down to idle on the ground; again.
+    let swings_deg = two_hop_swings_deg(&plant);
+    check!(swings_deg.len() == 2, "{swings_deg:?}");
+    let second_deg = swings_deg.get(1).copied().unwrap_or(f32::NAN);
+    check!(second_deg < LIFTOFF_SWING_DEG, "{swings_deg:?}");
+}
+
+/// QuadCopterX's yaw under its trim (#192), flying QuadCopterX's `yaw_trim`: the first liftoff
+/// after arming, its I terms primed to zero, starts from the trim, so the heading holds within
+/// [`LIFTOFF_SWING_DEG`] as a liftoff on a held trim does (#712). The airframe's trim (0.43)
+/// is a little past the sim's (0.40), as it misses RealFlight's from flight to flight.
+#[test]
+fn the_first_liftoff_after_arming_starts_from_the_yaw_trim() {
+    let mut airframe = quadcopter_x_yaw(QUADCOPTER_X_YAW_RATE);
+    airframe.stabilizer.body_rate.yaw_trim = QUADCOPTER_X_YAW_TRIM;
+    let swings_deg = two_hop_swings_deg(&yaw_trimmed(airframe));
+    check!(swings_deg.len() == 2, "{swings_deg:?}");
+    check!(
+        swings_deg
+            .iter()
+            .all(|swing_deg| *swing_deg < LIFTOFF_SWING_DEG),
+        "{swings_deg:?}"
+    );
+}
+
+/// The largest heading swing in the [`SWING_WATCH_S`] after each liftoff, in degrees, armed
+/// from the start and hopping twice in altitude hold without disarming: idle, a 6 s
+/// throttle-up to 0.6 of climb stick, a hold, down to idle on the ground; again.
+fn two_hop_swings_deg(plant: &Plant) -> Vec<f32> {
     let script = Script::new(|t| {
         let climb = match t {
             t if t < 10.0 => -1.0,
@@ -448,7 +476,7 @@ fn a_second_liftoff_keeps_the_yaw_trim() {
             ..Default::default()
         })
     });
-    let mut flight_loop = pipeline(&plant, script, Watch::default());
+    let mut flight_loop = pipeline(plant, script, Watch::default());
     // (liftoff time s, heading at liftoff rad, largest swing deg)
     let mut liftoffs: Vec<(f32, f32, f32)> = Vec::new();
     let mut airborne = false;
@@ -467,9 +495,7 @@ fn a_second_liftoff_keeps_the_yaw_trim() {
             *swing_deg = swing_deg.max(off_deg);
         }
     });
-    check!(liftoffs.len() == 2, "{liftoffs:?}");
-    let second_deg = liftoffs.get(1).map_or(f32::NAN, |liftoff| liftoff.2);
-    check!(second_deg < SECOND_LIFTOFF_SWING_DEG, "{liftoffs:?}");
+    liftoffs.iter().map(|liftoff| liftoff.2).collect()
 }
 
 /// Landed with the heading target well off the vehicle's (the yaw stick held through the

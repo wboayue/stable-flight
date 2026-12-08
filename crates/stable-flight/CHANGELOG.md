@@ -169,7 +169,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out of the moments, where it cleared them (#397, #443): the yaw trim a flight built carries
   to the next liftoff without disarming (QuadCopterX's yaw on the sim: a 0.9° heading swing at a
   second altitude-hold liftoff, against 3.2°), and no trim pushes into the ground. The first
-  liftoff after arming still starts the trim from zero (#712).
+  liftoff after arming starts the I terms from zero; `yaw_trim` carries a yaw trim there (#712).
 - **Breaking (behavior):** an idle setpoint's heading follows the vehicle's (#443): the
   heading loop asks no yaw moment on the ground, and the next liftoff holds the heading the
   vehicle landed at. At idle, including a piloted throttle chopped in the air, the yaw stick no longer slews the
@@ -178,6 +178,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   literals add it.
 - **Breaking:** `CopterGuidanceConfig::altitude_hold` (#441): struct literals add it (or
   `..Default::default()`).
+- **Breaking:** `BodyRateControllerConfig::yaw_trim` (param `STAB_RATE_TRIM_Z`, #712): a steady
+  yaw moment the rate loop adds in flight and leaves out at ground idle, the airframe's yaw trim,
+  0 by default. Priming zeroes the I terms and keeps it, so the first liftoff after arming
+  starts from the trim instead of building it in the I term (QuadCopterX's yaw on the sim: a
+  1.0° heading swing at the first altitude-hold liftoff, against 4.1°). Struct literals add it
+  (or `..Default::default()`).
 - **Breaking (behavior):** `WingDesign` takes the passing cell deepest along P plus deepest
   along I, where it took the one deepest in every direction at once. On the X-Plane Alia 250's
   roll that pick tied along a band of P and took its first cell, designing P 0.005 to 0.482
