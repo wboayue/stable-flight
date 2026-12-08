@@ -800,6 +800,33 @@ fn distrusts_the_heading_past_the_limit_and_trusts_it_under_half() {
     }
 }
 
+/// Exactly on a bar is not past it: the verdict holds.
+#[test]
+fn keeps_its_verdict_exactly_on_either_bar() {
+    // A limit the low-pass's wrap to ±π leaves exact, as it does half of it.
+    let limit_rad = 0.25;
+    let config = FusionNavConfig {
+        heading_innovation_limit_rad: limit_rad,
+        ..Default::default()
+    };
+    // (filtered innovation, trusted before and after)
+    for (innovation_rad, trusted) in [
+        (limit_rad, true),
+        (-limit_rad, true),
+        (limit_rad * HEADING_RECOVERY_FRACTION, false),
+        (-limit_rad * HEADING_RECOVERY_FRACTION, false),
+    ] {
+        let mut tracker = HeadingInnovation {
+            filtered_rad: innovation_rad,
+            age_s: 0.01,
+            consistent: trusted,
+        };
+        tracker.update(innovation_rad, &config);
+        check!(tracker.filtered_rad == innovation_rad);
+        check!(tracker.consistent == trusted, "{innovation_rad} rad");
+    }
+}
+
 #[test]
 fn moves_halfway_on_the_first_reading_after_a_gap() {
     let config = FusionNavConfig::default();
