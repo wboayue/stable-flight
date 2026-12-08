@@ -351,12 +351,10 @@ fn watch_rate(tick_rate: &mut TickRate, stats: &RunStats) {
     }
 }
 
-/// `period` times `scale`, or `period` when `scale` isn't positive and finite or the product
-/// doesn't fit a non-zero [`Duration`] (`FlightLoop` needs `dt > 0`).
+/// `period` times `scale`, or `period` when the product isn't a non-zero [`Duration`]: `scale`
+/// zero, negative, or not finite, or the product too small or too large (`FlightLoop` needs
+/// `dt > 0`).
 fn scaled(period: Duration, scale: f64) -> Duration {
-    if !(scale.is_finite() && scale > 0.0) {
-        return period;
-    }
     match Duration::try_from_secs_f64(period.as_secs_f64() * scale) {
         Ok(dt) if !dt.is_zero() => dt,
         _ => period,
