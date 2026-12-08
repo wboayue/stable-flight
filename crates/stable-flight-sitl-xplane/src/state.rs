@@ -20,9 +20,11 @@ mod tests;
 /// - **Position:** north and east from the OpenGL local frame (x east, z south) plus
 ///   `offset_m` (north, east), which [`LocalOrigin`](crate::LocalOrigin) keeps so position
 ///   stays continuous when X-Plane moves its local origin. Up is the elevation above mean sea
-///   level, not `local_y`: that is height above the plane tangent at the local origin, which
-///   drifts from the ground by d²/2R (2 m at 5 km from it).
-/// - **Velocity, acceleration:** the local frame's (east, up, south) as north/east/up.
+///   level, not `local_y`: that is height in the flat local frame, which parts from elevation
+///   (1% short over a 400 m climb near Oceano).
+/// - **Velocity, acceleration:** the local frame's (east, up, south) as north/east/up. Up,
+///   integrated over X-Plane's simulator time, follows `local_y`, and elevation within 1%
+///   (`docs/findings/xplane-sim-clock-runs-fast.md`).
 /// - **Airspeed:** true airspeed.
 ///
 /// # Examples
