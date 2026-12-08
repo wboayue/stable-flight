@@ -436,6 +436,20 @@ fn a_roll_axis_fits_its_roll_in() {
     }
 }
 
+/// A wing that rolls out of its turns fits no roll-in lag, however its roll-out builds: the
+/// design flies it as a wing that doesn't roll in.
+#[test]
+fn a_wing_that_rolls_out_fits_no_lag() {
+    let truth = WingModel {
+        roll_in_per_s2: -3.0,
+        roll_in_lag_s: 0.4,
+        ..ROLL
+    };
+    let model = fitted(identify(truth, false));
+    check!(model.roll_in_per_s2 < 0.0, "{model:?}");
+    check!(model.roll_in_lag_s == 0.0, "{model:?}");
+}
+
 /// Rate noise on each tick, in rad/s, uniform: a thirtieth of the square wave.
 const RATE_NOISE_RADPS: f32 = 0.01;
 
