@@ -39,35 +39,35 @@ Part of the [architecture overview](../../architecture.md).
     rate its [roll-in](../../docs/glossary.md), which grows with the bank φ. The fit is: rate
     acceleration = stiffness × α + roll-in × φ + damping × rate + control × moment, the moment
     through a fitted surface lag and delay, every second tick (9 KB); φ is the roll rate summed
-    over the window, through a fitted roll-in lag. FF is damping over control: the moment that holds a rate on a wing with no
-    roll-in. Without φ the fit lays the roll-in on the damping and control: the sim quadplane at
-    four and six times its yaw-rate roll moment read damping 7.4 and 6.9/s against 7.7 and
-    7.6/s with it, FF within 2% of the model's either way (#640). The square wave's banks are
-    short, so a roll-in on φ itself reads only what builds at once: the sim and X-Plane Alias,
-    which hold opposite aileron in a steady bank, fit −1.2 and −1.3 to −3.7/s². A wing that
-    skids in its turns (it yaws faster than its flight path turns) rolls further in as the
-    sideslip builds: the sim eXplora fitted 3.3/s² on φ itself and its model ended 8°/s rate
-    steps at 1.05 where it flew 1.105–1.147, needing 6–7.5/s², and at a steady 30° bank it holds
-    7/s² worth of opposite aileron. So a roll-in above 0 is refitted on φ through each lag of
-    a grid (0–0.6 s), and the lag kept if it lowers the simulated rate's residual 5% below φ's:
-    the eXplora fits 8.6–16.5/s² over 0.3–0.4 s (11–29% lower), and its designed gains fly the
-    steps 1.026–1.029 against the model's 1.032–1.052. On noise a lag wins by a little:
-    RealFlight's Titan Cobra's 0.1 s by 0.5%, the sim Alia's 0.6 s at roll rate I 3 by 3.8%,
-    which slowed its roll design to τ 1.5 s. Other forms the sim's steps were fitted with:
-    a roll-in on the measured yaw rate replayed the flown steps no better than φ through a lag,
-    and the design's model would need the yaw's response to fly it; a longer washout on the square wave (up to
-    2 s) raised the roll-in on φ only to 4.3/s²; a second term on φ's integral fit the
-    identify window and missed the steps (#769). α is the pitch less the climb angle through the air (climb over
-    airspeed): from the ground track, an 8 m/s crosswind halved the eXplora's ground speed
-    against its airspeed, its fit lost the stiffness, and all its wind rows failed (#534). A
-    stiff wing's α follows its rate, so stiffness and damping trade off in the fit with
-    little change in its response. A fit without α (roll) is refined to the rate itself,
-    simulated from the moments at the fitted lag and delay: X-Plane's noisy rate biased the
-    fit on its change, and the Alia's three recorded roll windows read FF 2.09–3.12, against
-    2.80–3.17 refined. Picking the lag by the simulated rate tightened them to 2.94–3.17 but
-    took the sim eXplora's damping from 22 to 52/s, a 20 ms lag on 4 ms servos. The copter
-    fit's answer to a noisy rate, both sides integrated (`fit_integrated`), read them 2.62–3.21,
-    one window's damping and control a third of the others' (#694).
+    over the window, through a fitted roll-in lag. FF is damping over control: the moment that holds
+    a rate on a wing with no roll-in. Without φ the fit lays the roll-in on the damping and control:
+    the sim quadplane at four and six times its yaw-rate roll moment read damping 7.4 and 6.9/s
+    against 7.7 and 7.6/s with it, FF within 2% of the model's either way (#640). The square wave's
+    banks are short, so a roll-in on φ itself reads only what builds at once: the sim and X-Plane
+    Alias, which hold opposite aileron in a steady bank, fit −1.2 and −1.3 to −3.7/s². A wing that
+    skids in its turns (it yaws faster than its flight path turns) rolls further in as the sideslip
+    builds: the sim eXplora fitted 3.3/s² on φ itself and its model ended 8°/s rate steps at 1.05
+    where it flew 1.105–1.147, needing 6–7.5/s², and at a steady 30° bank it holds 7/s² worth of
+    opposite aileron. So a roll-in above 0 is refitted on φ through each lag of a grid (0–0.6 s),
+    and the lag kept if the roll-in through it stays above 0 and it lowers the simulated rate's
+    residual 5% below φ's: the eXplora fits 8.6–16.5/s² over 0.3–0.4 s (11–29% lower), and its
+    designed gains fly the steps 1.026–1.029 against the model's 1.032–1.052. On noise a lag wins by
+    a little: RealFlight's Titan Cobra's 0.1 s by 0.5%, the sim Alia's 0.6 s at roll rate I 3 by
+    3.8%, which slowed its roll design to τ 1.5 s. Other forms the sim's steps were fitted with: a
+    roll-in on the measured yaw rate replayed the flown steps no better than φ through a lag, and
+    the design's model would need the yaw's response to fly it; a longer washout on the square wave
+    (up to 2 s) raised the roll-in on φ only to 4.3/s²; a second term on φ's integral fit the
+    identify window and missed the steps (#769). α is the pitch less the climb angle through the air
+    (climb over airspeed): from the ground track, an 8 m/s crosswind halved the eXplora's ground
+    speed against its airspeed, its fit lost the stiffness, and all its wind rows failed (#534). A
+    stiff wing's α follows its rate, so stiffness and damping trade off in the fit with little
+    change in its response. A fit without α (roll) is refined to the rate itself, simulated from the
+    moments at the fitted lag and delay: X-Plane's noisy rate biased the fit on its change, and the
+    Alia's three recorded roll windows read FF 2.09–3.12, against 2.80–3.17 refined. Picking the lag
+    by the simulated rate tightened them to 2.94–3.17 but took the sim eXplora's damping from 22 to
+    52/s, a 20 ms lag on 4 ms servos. The copter fit's answer to a noisy rate, both sides integrated
+    (`fit_integrated`), read them 2.62–3.21, one window's damping and control a third of the others'
+    (#694).
   * **Design** (`WingDesign`): the spec's attitude step flown on the fitted model, a candidate
     passing when it overshoots by no more than 5%, settles, rises within 2.2τ, and clips no
     longer than a step may. On a wing that rolls into its turns (roll-in above 0), FF is lowered

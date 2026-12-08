@@ -125,7 +125,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Alias, RealFlight's Titan Cobra), fit as before.
 - **Breaking:** `WingModel` gains `roll_in_per_s2` and `roll_in_lag_s` (#640, #769), and
   `WingDesignConfig` gains `rate_step_radps`, `rate_step_s`, and `rate_step_max_overshoot`
-  (#640): struct literals need them. `PlaneDesignPlan::for_plane` sets them from `PLANE_RATE_STEP` and `PLANE_MAX_OVERSHOOT`.
+  (#640): struct literals need them. `PlaneDesignPlan::for_plane` sets them from
+  `PLANE_RATE_STEP` and `PLANE_MAX_OVERSHOOT`.
 - **Breaking (behavior):** the plane design raises I by half on a pair whose steps end close
   together but either short of its target by more than three quarters of the settle band,
   ahead of a clip's time constant and a slow rise's P raise, as it does for steps that end

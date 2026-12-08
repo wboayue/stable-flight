@@ -483,6 +483,52 @@ fn a_noisy_roll_in_fits_no_lag() {
     check!(model.roll_in_lag_s == 0.0, "{model:?}");
 }
 
+/// The fit takes a roll-in lag only where the roll-in through it stays above 0 and its
+/// residual beats the bank's by the margin, `(row, roll-in through the lag in 1/s², residual,
+/// residual to beat, taken)`.
+#[test]
+fn takes_a_roll_in_lag_only_on_a_roll_in_that_beats_the_bank() {
+    let rows = [
+        ("rolls in and beats the bank", 2.0, 0.5, 1.0, true),
+        ("rolls in short of the margin", 2.0, 1.5, 1.0, false),
+        ("ties the margin", 2.0, 1.0, 1.0, false),
+        // As the noisy roll-in does without the margin (0.2 s, −0.12/s²).
+        ("rolls out through the lag", -0.12, 0.5, 1.0, false),
+        ("no roll-in through the lag", 0.0, 0.5, 1.0, false),
+    ];
+    for (row, roll_in_per_s2, residual, to_beat, taken) in rows {
+        let terms = RollTerms {
+            roll_in_per_s2,
+            ..TRUE_ROLL
+        };
+        check!(
+            takes_roll_in_lag(&terms, residual, to_beat) == taken,
+            "{row}"
+        );
+    }
+}
+
+/// A roll rate that chatters about 0, one value per window sample in turn, in rad/s: it sums
+/// to 0 every three samples, so its bank spreads 16 µrad, below the fit's floor for a varying
+/// angle, while the rate between samples still varies to fit damping on.
+const CHATTER_RADPS: [f32; 3] = [1e-3, 1e-3, -2e-3];
+
+/// A roll axis whose rate only chatters about 0 while its surface sweeps (a rate reading
+/// that doesn't follow the wing) banks too little to fit a roll-in on: it fits no lag.
+#[test]
+fn a_roll_axis_that_never_banks_fits_no_lag() {
+    let mut probe = WingIdentifyProbe::new(CONFIG);
+    let mut last_moment = 0.0f32;
+    let mut tick = 0usize;
+    while matches!(probe.status(), WingStatus::Running { .. }) {
+        let rate_radps = CHATTER_RADPS[(tick / DECIMATION) % CHATTER_RADPS.len()];
+        last_moment = probe.step(DT, rate_radps, last_moment, 0.0);
+        tick += 1;
+    }
+    let model = fitted(probe.status());
+    check!(model.roll_in_lag_s == 0.0, "{model:?}");
+}
+
 #[test]
 fn a_motionless_axis_is_unexcited() {
     let mut probe = WingIdentifyProbe::new(CONFIG);
