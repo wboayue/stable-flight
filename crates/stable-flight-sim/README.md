@@ -255,10 +255,8 @@ I trims), its tail's weathervaning in sideways flight, and its wing in hover; it
 guess from its size. Banked at its 20° cap, X-Plane's Alia holds pitch 2° under the setpoint
 for seconds where the sim's tracks it, so a turning descent sinks about 0.4 m/s faster in
 X-Plane; the X-Plane Alia flies twice the sim's pitch rate I for it
-([#547](https://github.com/wboayue/stable-flight/issues/547)). In calm air, X-Plane's Alia
-moves 1.2–1.4° in pitch peak to peak in hover and 2.4–3.9° in plane flight, where its speed
-along the path swings ±0.1 m/s² at 0.6–1 s periods that neither its controls nor its frame
-timing drive; the sim's holds within 0.1°, flown on X-Plane's frame timing too
+([#547](https://github.com/wboayue/stable-flight/issues/547)). In calm air, X-Plane's Alia moves
+in pitch from its own plant, which the sim's model leaves out
 ([xplane-alia-calm-air-pitch-motion](../../docs/findings/xplane-alia-calm-air-pitch-motion.md)).
 
 Out of scope: blade-element props, ground effect, battery sag, estimator and filter models

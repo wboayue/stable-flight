@@ -29,7 +29,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [X-Plane's simulator clock runs ahead of the wall clock](xplane-sim-clock-runs-fast.md) | 2026-12-08 | #701 |
 | [X-Plane's local frame is flat: its height parts from elevation by d²/2R](xplane-local-frame-is-flat.md) | 2026-12-08 | #701 |
 | [X-Plane steps a long frame further than it took](xplane-long-frames-step-ahead.md) | 2026-12-08 | #789 |
-| [X-Plane's Alia 250 moves in pitch and airspeed in calm air, unforced by its controls](xplane-alia-calm-air-pitch-motion.md) | 2026-12-08 | #582 |
+| [X-Plane's Alia 250 moves in pitch in calm air, unforced by its pusher, its pitch, or its frame timing](xplane-alia-calm-air-pitch-motion.md) | 2026-12-08 | #582 |
 
 ## Format
 

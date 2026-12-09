@@ -1,41 +1,55 @@
-# X-Plane's Alia 250 moves in pitch and airspeed in calm air, unforced by its controls
+# X-Plane's Alia 250 moves in pitch in calm air, unforced by its pusher, its pitch, or its frame timing
 
-**Measured:** 2026-12-08, X-Plane 12, Alia 250, Oceano (L52),
-`quadplane-auto-xplane` on the transition lap with a 40 s hover over home, weather as set and
-with wind, gusts, turbulence, and thermals at 0; six more laps on `main`; a
-`capture-state-xplane` capture beside a descent lap. **Data:** #582.
+**Measured:** 2026-12-08, X-Plane 12, Alia 250, Oceano (L52), `quadplane-auto-xplane` on the
+transition lap with a hold over home, flown twice: once in X-Plane's weather, which had no wind
+(true airspeed matched ground speed), and once with wind, gusts, turbulence, and thermals set
+to 0. Also four laps on `main`, two on #789's branch, and a `capture-state-xplane` capture
+beside a descent lap. **Data:** #582.
 
-Calm air leaves the motion unchanged (pitch peak to peak, 0.1 s smoothed):
+Pitch peak to peak, 0.1 s smoothed:
 
-| Leg | Weather as set | Calm |
+| Leg | No wind | Weather at 0 |
 |---|---|---|
-| Copter, 10 m/s at 65 m | 1.24° | 1.29° |
-| Hover over home, still | 1.31° | 1.37° |
-| Plane, level at 50 m/s | 2.44° | 2.59° |
-| Plane, 45 m/s | 3.65° | 3.88° |
+| Copter, 10 m/s at 65 m | 1.24° | 1.26° |
+| Hover over home, the steady 30 s hold | 1.09° | 1.11° |
+| Plane, level at 50 m/s | 1.33° | 1.24° |
+| Plane, 45 m/s | 1.32° | 1.46° |
 
-On the plane legs, X-Plane's speed along the flight path swings about ±0.1 m/s² at periods of
-0.6 s and about 1 s, in its own acceleration dataref and over simulator time. The pitch
-setpoint follows it through total energy control's airspeed rate (in phase, at 0.56–0.66 s in
-every lap), and the attitude loops track that setpoint within 0.16–0.30° RMS. Neither the
-controls nor X-Plane's frame timing drive this acceleration:
+With every weather source at 0 the motion stays, so X-Plane's air isn't its source. The still
+hold moves nearly as much as the 10 m/s leg, so the source isn't a moment that grows with
+forward speed.
 
-- **Pusher:** it reacts to the acceleration, at −0.5 throttle per m/s² of the filtered airspeed
-  rate. To drive ±0.1 m/s² at 0.6 s it would need about 10 m/s² per unit of throttle; it has
-  about 2. Over 100 s at 50 m/s with the pusher pinned at full, the acceleration at 0.6–1 s is
-  as large as with it active.
-- **Pitch through gravity:** 17 times too small at 0.6 s; pitch lags airspeed by 93° there.
-- **Frame timing:** averaged around X-Plane's long frames (one in twelve, about 36 ms of
-  simulator time), the acceleration moves ±0.01 m/s² against a 0.12 m/s² spread, and the hover's
-  pitch acceleration ±0.01 °/s² against 1.9.
+**Level leg, 50 m/s.** X-Plane's speed along the flight path swings about ±0.1 m/s² at
+periods of 0.6 s and about 1 s, in its own acceleration dataref and over simulator time. The
+pitch setpoint follows it through total energy control's airspeed rate (in phase, at
+0.56–0.66 s in every lap), and the attitude loops track that setpoint within 0.15–0.30° RMS.
+At 0.6 s, none of these drives the acceleration:
 
-The still hover has the copter leg's 3.5–4 s pitch motion too, so it isn't a moment that grows
-with forward speed. On `stable-flight-sim`'s Alia with X-Plane's gains, replaying the captured
-X-Plane frames as held samples (the plant stepped only at each recorded frame, by its simulator
-step; commands written on the first tick after a frame, as `XPlaneVehicle` writes them) leaves
-pitch peak to peak at 0.011° on the copter leg, 0.011° level, and 0.10° at 45 m/s, against
-0.012°, 0.012°, and 0.029° in lockstep.
+- **Pusher:** it reacts to the acceleration, at −0.5 throttle per m/s² of the filtered
+  airspeed rate. Driving ±0.1 m/s² at 0.6 s would take about 10 m/s² per unit of throttle; it
+  has about 2. On a 100 s climbing turn with the pusher pinned at full, about ⅔ of the 0.6 s
+  acceleration stays.
+- **Pitch through gravity:** 12–25 times too small.
+- **Frame timing:** averaged around X-Plane's long frames
+  ([xplane-long-frames-step-ahead](xplane-long-frames-step-ahead.md)), the acceleration moves
+  ±0.01 m/s² against a 0.12 m/s² spread, and the copter legs' pitch acceleration ±0.01 °/s²
+  against 1.9.
 
-**So:** the Alia's pitch motion in X-Plane comes from X-Plane's plant, which the sim model
-leaves out (`stable-flight-sim` README, **Limits**). A sim run that holds pitch steady doesn't
-predict X-Plane's peak to peak; compare X-Plane runs with each other.
+These measurements don't separate the elevator's effect on drag and angle of attack. A lap with
+the airspeed rate filtered harder (`PGUID_ASPD_RT_TC`) would separate it.
+
+**Slow leg, 45 m/s.** The motion sits at 2–2.5 s instead, and the 0.6 s acceleration is under
+0.01 m/s². At 2–2.5 s, airspeed moves in phase with pitch, and gravity through pitch carries
+about 40% of the airspeed motion. The pusher would need about twice its authority to drive it.
+Total energy control and the pitch loop amplify an excitation from X-Plane in a loop of their
+own. Forced along its path, the sim's Alia peaks at 2 s at 45 m/s too, and less at 50 m/s.
+
+**Frame timing in the loop.** The test flew `stable-flight-sim`'s Alia with X-Plane's gains and
+replayed the captured X-Plane frames as held samples. The plant stepped only at each recorded
+frame, by that frame's simulator step, and took commands only on the first tick after a frame,
+as `XPlaneVehicle` writes them. Pitch peak to peak stayed at 0.011° on the copter leg, 0.011°
+level, and 0.10° at 45 m/s, against 0.012°, 0.012°, and 0.029° in lockstep.
+
+**So:** in calm air, X-Plane's Alia moves in pitch from its own plant, which the sim's model
+leaves out (`stable-flight-sim` README, **Limits**). A setting judged on that motion needs an
+X-Plane flight ([flight-check, Sim model gaps](../../.claude/skills/flight-check/SKILL.md#rules)).
