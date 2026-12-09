@@ -207,6 +207,7 @@ fn embassy_config() -> embassy_stm32::Config {
     let mut config = embassy_stm32::Config::default();
     let rcc = &mut config.rcc;
     rcc.hsi = Some(HSIPrescaler::DIV1);
+    // CSI clocks the I/O compensation cell, which embassy enables only with CSI on.
     rcc.csi = true;
     rcc.hsi48 = Some(Hsi48Config {
         sync_from_usb: true,
