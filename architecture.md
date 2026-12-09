@@ -144,10 +144,9 @@ rate path's gyro filters. Details:
 ## Real-Time Loop Management
 
 `RealTimeRunner` paces ticks at a fixed rate, catches up when up to 100 ms behind, and resyncs
-after a longer stall, which slows `dt`-based clocks. On a board, RTIC 2 schedules and Embassy
-only drives the hardware. Details:
-[`flight-loop.md#real-time-loop-management`](docs/architecture/flight-loop.md#real-time-loop-management),
-[`#board-runtime`](docs/architecture/flight-loop.md#board-runtime).
+after a longer stall, which slows `dt`-based clocks. Details:
+[`flight-loop.md#real-time-loop-management`](docs/architecture/flight-loop.md#real-time-loop-management);
+on a board, [`#board-runtime`](docs/architecture/flight-loop.md#board-runtime).
 
 ## Input Policy (no panics in the tick)
 

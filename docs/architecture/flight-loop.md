@@ -344,19 +344,23 @@ README](../../crates/stable-flight-sitl/README.md#running-the-loop) and
 
 ### Board runtime
 
-On a board, scheduling and hardware access are split between two frameworks, each doing one job:
+On a board, scheduling and hardware access are split between two frameworks, each doing one job
+(the `embassy-stm32` side is planned, [#261](https://github.com/wboayue/stable-flight/issues/261)):
 
 * **RTIC 2 owns scheduling:** the tasks, their priorities, what paces the flight task (the
   SysTick monotonic today; the IMU's data-ready interrupt once sensors land,
   [#130](https://github.com/wboayue/stable-flight/issues/130)), and the channels between tasks
-  (`rtic-sync` channels, `heapless::spsc` queues). The flight task preempts everything else in
-  hardware (NVIC priorities), RTIC checks priority ceilings at compile time, and shared state
-  moves through lock-free queues, so a slow USB or log task can't delay a tick.
+  (`heapless::spsc` queues, lock-free, on the flight task's paths; `rtic-sync` channels, which
+  take short critical sections, elsewhere). The flight task preempts every other task (NVIC
+  priorities) and RTIC checks priority ceilings at compile time, so a slow USB or log task can't
+  delay a tick; only the drivers' short interrupt handlers run above it.
 * **`embassy-stm32` owns the hardware:** clocks, GPIO, SPI, I2C, UART, USB (`embassy-usb`),
   timers, and DMA. Its async drivers are awaited inside RTIC's async tasks; their interrupts are
   bound with `bind_interrupts!`, and RTIC's dispatchers take only interrupts no driver uses.
   `embassy-time` runs on its own hardware timer (`time-driver-any`) for the drivers' timeouts
-  and never paces the flight task.
+  and never paces the flight task. `embassy-stm32` enables its DMA, USB, I2C, and timer
+  interrupts at the highest NVIC priority by default, above the flight task; the port sets each
+  one's priority on purpose.
 * **`FlightLoop` stays sync:** the flight task reads the latest sample and hands commands to the
   output driver; async I/O happens in other tasks, outside `step`.
 
