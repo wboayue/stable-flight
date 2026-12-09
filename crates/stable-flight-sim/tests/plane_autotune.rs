@@ -93,8 +93,9 @@ const ENDS_PAST_C_ROLL_R_SCALE: f32 = 6.0;
 
 /// RealFlight's Titan Cobra's maximum airspeed over its trim: `ARSPD_FBW_MAX` 18 m/s over
 /// `PSTAB_ASPD_TRIM` 14 (`stable-flight-sitl-realflight`'s `airframes::titan_cobra`). At the
-/// sim quadplane's 15 m/s trim, 19.3 m/s: its 4 s 10° pitch steps peak at 18.7–19.0 on time,
-/// as RealFlight's peaked 0.1–0.5 m/s under the Cobra's 18 (#787).
+/// sim quadplane's 15 m/s trim, 19.3 m/s: on time, its step test's 4 s 10° nose-down steps
+/// each peak at 18.67–18.99 and the whole run at 19.15, as RealFlight's steps each peaked
+/// 0.1–0.5 m/s under the Cobra's 18 (#787).
 const REALFLIGHT_COBRA_MAX_PER_TRIM: f32 = 18.0 / 14.0;
 
 const SUBJECTS: [Subject; 4] = [
