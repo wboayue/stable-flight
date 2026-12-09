@@ -216,8 +216,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** a breach while a held design candidate starts, with the committed
   gains still recovering from the last candidate's, no longer ends the hold (#799): the
   committed gains fly until the vehicle is back inside the envelope, then the candidate goes in
-  again. Each held candidate went in while the wing was still past the limit, breached on its
-  first tick, and the stage burned every verify pair in as many ticks and failed `Unverified`.
+  again; still outside on them after `recovery_s`, the stage fails on the breach. Each held
+  candidate went in while the wing was still past the limit, breached on its first tick, and
+  the stage burned every verify pair in as many ticks and failed `Unverified`.
 - **Breaking (behavior):** `PlaneDesignPlan::for_plane`'s pitch verify steps are the step
   test's, held within the airspeed room (#799): 2.35 s on the Titan Cobra, 4 s on the other
   airframes. The design's model still steps the full 4 s (`WingDesignConfig::step_duration_s`),

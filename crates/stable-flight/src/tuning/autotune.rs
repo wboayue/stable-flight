@@ -1604,7 +1604,8 @@ impl<K: Side> Request<K> {
 ///   design stage holds its design instead: it goes in at once and stays only if the vehicle
 ///   settles about the loop's axis on it. A breach while the committed gains still recover
 ///   holds the design back: the committed gains fly until the vehicle is back inside, then it
-///   goes in again.
+///   goes in again; still outside on them after [`Envelope::recovery_s`], the stage fails on
+///   the breach. A breach while the design itself flies, past the window, ends its hold.
 /// - **Stalls:** [`note_stall`](Self::note_stall) (a freeze) marks the running probe's
 ///   measurement as untimely, and breaches for [`Envelope::recovery_s`] after it fail nothing:
 ///   the vehicle moved while the host saw nothing. A candidate or a held design still comes
@@ -1874,13 +1875,21 @@ impl<K: Side> Supervisor<K> {
                 gains, waited_s, ..
             } = self.phase
             {
-                // Still outside from the last candidate: the committed gains fly until the
-                // vehicle is back inside, then the held ones go in again. Ending the hold
-                // here would judge each held candidate on a breach it didn't cause, one a
-                // tick (#799).
+                // Inside the recovery window the committed gains fly until the vehicle is
+                // back inside, then the held ones go in again: ending the hold would judge
+                // each held candidate in turn on the one excursion, one a tick (#799). A
+                // candidate put back in within the window that breaches itself waits the same
+                // way, for what's left of the window.
                 if !frozen && self.recovering_s > 0.0 {
                     self.defer_hold(flight_loop, stage, gains, waited_s);
                     return None;
+                }
+                // Past the window with the committed gains still outside: the stage fails on
+                // the breach, as in any other phase.
+                let target = self.target(stage);
+                let deferred = K::gains(target, flight_loop.stabilizer().config().side()) != gains;
+                if !frozen && deferred {
+                    return Some(self.fail(flight_loop, stage, reason));
                 }
                 self.end_hold(flight_loop, stage, on);
                 return stalled;
