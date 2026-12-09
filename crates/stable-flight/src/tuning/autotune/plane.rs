@@ -85,7 +85,11 @@ pub struct PlaneDesignPlan {
     /// The design's targets and the limits its model flies under.
     pub design: WingDesignConfig,
     /// The attitude step a pair flies, each way; its amplitude should be the design's. It may
-    /// be held shorter than the design's model step, as long as it still settles.
+    /// be held shorter than the design's model step, but a window of `duration_s` judges time
+    /// constants only up to about `duration_s / 2.6`: a first-order step ends within 0.075 of
+    /// its target, as short as a judged pair may end, only after 2.6 time constants, so a
+    /// slower candidate reads as held short and gets more I rather than a slower time
+    /// constant. The Titan Cobra's 2.35 s step judges up to 0.9 s; it designs 0.226 s.
     pub verify: StepConfig,
     /// How far past the design's `rise_per_time_constant` a pair's steps may rise, as a ratio.
     /// At least 1.
@@ -121,8 +125,8 @@ impl PlaneDesignPlan {
     /// Pitched nose down, the verify speeds the wing up for as long as its step lasts, and a
     /// candidate that passes the maximum airspeed fails, costing a pair. On RealFlight's Titan
     /// Cobra (trim 14, maximum 18 m/s), 4 s nose-down verify steps peaked 0.34–0.54 m/s under
-    /// the maximum, and the step test's, cut to the room (2.35 s), settled in 0.5–0.6 s and
-    /// ended where 4 s steps did (#799).
+    /// the maximum (#799); the step test's, cut to the room (2.35 s), settled in 0.5–0.6 s and
+    /// ended where 4 s steps did (#787).
     ///
     /// # Examples
     ///
@@ -148,9 +152,10 @@ impl PlaneDesignPlan {
         };
         let steps = StepTestPlan::plane(angle, config);
         let verify = steps.step;
-        // The model steps the full window: the design searches from its slowest time constant
-        // (1.5 s), whose step settles only after about 3.5 s, so on a window cut to the
-        // airspeed room no model passes there and every design fails `NoWingDesign` (#799).
+        // The model steps the full window: the design searches from the slowest time constant
+        // in `PLANE_TIME_CONSTANT_RANGE_S`, whose step settles only after about 2.3 of them
+        // (3.5 s), so on a window cut to the airspeed room no model passes there and every
+        // design fails `NoWingDesign` (#799).
         let model_step_s = attitude_step(angle, config).duration_s;
         Self {
             identify: IdentifyConfig {

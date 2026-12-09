@@ -37,7 +37,10 @@ Part of the [architecture overview](../../architecture.md).
     the airframe's maximum). The design's verify steps are the step test's, cut the same way
     (#799); its model still steps the full 4 s, since the design searches from its slowest
     time constant (1.5 s), whose step settles only after about 3.5 s: on a window cut to the
-    room no model passes there, and every design failed `NoWingDesign`. Rejected: a design
+    room no model passes there, and every design failed `NoWingDesign`. A verify window
+    judges time constants up to about a 2.6th of it (a first-order step ends within the
+    pair's 0.075 shortfall allowance after 2.6 of them): 0.9 s on the Cobra, which designs
+    0.226 s; a slower candidate would read as held short and get more I. Rejected: a design
     whose slowest time constant fits the cut window (on the sim it passed, but designed
     other gains than the 4 s verify, and the range is the design's, not the airframe's); a
     3 s verify (sim peaks 0.39–1.32 m/s under the maximum, against the cut's 1.15–1.77).
