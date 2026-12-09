@@ -213,6 +213,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it failed `Stalled` at 3 (#777). RealFlight's 0.5 s dips every 2–5 s stopped three Titan
   Cobra pitch verify steps in a row on two of four design runs. A `PlaneDesignPlan` built
   field by field needs the new field.
+- **Breaking (behavior):** `StepTestPlan::plane`'s pitch step is held no longer than a dive at
+  its angle takes to gain, on gravity alone, the airspeed between the config's trim and its
+  maximum (#787): 2.35 s on the Titan Cobra (14 and 18 m/s), 4 s on the other airframes. Held
+  4 s, its 10° nose-down steps peaked 0.1–0.5 m/s under 18 m/s, and one started above trim,
+  after a slow host stopped six in a row, passed it and failed the stage `AirspeedHigh`. The
+  design's verify steps keep the full 4 s.
 - **Breaking (behavior):** `CopterGuidance` starts no touchdown hold while the vehicle crosses
   at `GroundConfig::max_horizontal_mps` or faster (param `GUID_GND_XY_SPD`, 1.5 m/s, PX4's
   `LNDMC_XY_VEL_MAX`) (#720). A fast leg down to a low waypoint, which the vehicle can't follow

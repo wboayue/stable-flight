@@ -27,7 +27,15 @@ Part of the [architecture overview](../../architecture.md).
     steps 30° of bank and 10° of pitch, each capped at the stabilizer's limit, since the probe
     replaces the saturated setpoint (the Alia 250's 20° bank limit). Only the surfaces at full
     throw count as a clip: an angle step's rate target at the attitude rate limit is part of
-    the loop it measures.
+    the loop it measures. The pitch step holds 4 s, or only as long as a dive at its angle
+    takes to gain the room between trim and maximum airspeed on gravity alone (the drag the
+    speed adds is the margin): RealFlight's Titan Cobra has 4 m/s of room, its 4 s nose-down
+    steps came within 0.1–0.5 m/s of the maximum, and one started high in the settle band
+    passed it (#787). Rejected: a smaller step (8° on the sim peaked 0.6–0.9 m/s under the
+    maximum, the cut 1.2–1.5, and its numbers stop comparing with 10° steps'); a tighter
+    airspeed settle (at 0.5 m/s the sim's hold never settled); a wider envelope (flies past
+    the airframe's maximum). The design's verify steps keep 4 s: its model is designed on
+    that step.
 * **Plane method** (`PlaneMethod::Design`, `StagePlan::plane_design`): each axis is fitted
   to a physical model in flight, its gains designed on the model, and the result checked on
   attitude steps. Each method in the comparison excited the aircraft itself, with no pilot
