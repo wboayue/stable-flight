@@ -985,6 +985,50 @@ fn the_cobras_design_stays_under_its_maximum_airspeed_through_slow_stretches() {
     }
 }
 
+/// A candidate whose verify step carries the wing past the maximum airspeed fails, and the
+/// committed gains bring it back before the next candidate goes in: the design flies on and
+/// completes. With its verify held 4 s, the Cobra at its airspeed room passes the maximum on
+/// d1's stretches from 0.3× and 3× its gains; when each held candidate went in while the wing
+/// was still too fast, every one breached on its first tick, and the stage burned its eight
+/// pairs in 8 ticks and failed `Unverified` (#799).
+#[test]
+fn the_design_flies_on_after_a_candidate_passes_the_maximum_airspeed() {
+    let subject = Subject::CobraAtRealFlightAirspeeds;
+    let hold = PlaneTuneHoldConfig {
+        return_radius_m: 1000.0,
+        ..subject.hold_config()
+    };
+    let slow = SlowHost {
+        from: PlaneLoop::Pitch,
+        stretches_s: D1_PITCH_SLOW_S,
+    };
+    for (start_name, factor) in [("x0.3", 0.3), ("x3", 3.0)] {
+        let start = scaled(subject.plane_config(), factor);
+        let mut plan = design_plan(subject, &start);
+        let PlaneMethod::Design(pitch) = &mut plan[1].method else {
+            unreachable!("a design's plan");
+        };
+        pitch.verify.duration_s = PLANE_PITCH_STEP.duration_s;
+        let run = tune_from(
+            subject,
+            hold,
+            &plan,
+            PlaneEnvelope::for_plane(&start),
+            (0.0, Some(start), Some(slow)),
+        );
+        check!(
+            run.max_airspeed_mps > start.max_airspeed_mps,
+            "{start_name}: no breach, {} m/s",
+            run.max_airspeed_mps
+        );
+        check!(
+            run.events.last() == Some(&AutotuneEvent::Complete),
+            "{start_name}: {:?}",
+            run.events.last()
+        );
+    }
+}
+
 /// A held bank that needs a steady aileron overshoots and stays past the target; the design
 /// raises I rather than slowing the time constant, which only widens the offset (#635).
 #[test]

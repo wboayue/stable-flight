@@ -213,6 +213,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it failed `Stalled` at 3 (#777). RealFlight's 0.5 s dips every 2–5 s stopped three Titan
   Cobra pitch verify steps in a row on two of four design runs. A `PlaneDesignPlan` built
   field by field needs the new field.
+- **Breaking (behavior):** a breach while a held design candidate starts, with the committed
+  gains still recovering from the last candidate's, no longer ends the hold (#799): the
+  committed gains fly until the vehicle is back inside the envelope, then the candidate goes in
+  again. Each held candidate went in while the wing was still past the limit, breached on its
+  first tick, and the stage burned every verify pair in as many ticks and failed `Unverified`.
 - **Breaking (behavior):** `PlaneDesignPlan::for_plane`'s pitch verify steps are the step
   test's, held within the airspeed room (#799): 2.35 s on the Titan Cobra, 4 s on the other
   airframes. The design's model still steps the full 4 s (`WingDesignConfig::step_duration_s`),
@@ -225,9 +230,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   maximum (#787): 2.35 s on the Titan Cobra (14 and 18 m/s), 4 s on the other airframes. Held
   4 s, its 10° nose-down steps peaked 0.1–0.5 m/s under 18 m/s, and one started above trim,
   after a slow host stopped six in a row, passed it and failed the stage `AirspeedHigh`.
-  `PlaneEnvelope::validate` rejects a
-  `max_airspeed_mps` at or below `settle_airspeed.trim_mps`, and `Supervisor::new` checks the
-  envelope before the plan, so a config without airspeed room fails on its maximum airspeed.
+  `PlaneEnvelope::validate` rejects a `max_airspeed_mps` at or below
+  `settle_airspeed.trim_mps`, and `Supervisor::new` checks the envelope before the plan, so a
+  config without airspeed room fails on its maximum airspeed.
 - **Breaking (behavior):** `CopterGuidance` starts no touchdown hold while the vehicle crosses
   at `GroundConfig::max_horizontal_mps` or faster (param `GUID_GND_XY_SPD`, 1.5 m/s, PX4's
   `LNDMC_XY_VEL_MAX`) (#720). A fast leg down to a low waypoint, which the vehicle can't follow
