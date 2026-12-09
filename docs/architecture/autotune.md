@@ -142,9 +142,10 @@ feedback and a search from the start gains were rejected (see the [design search
   * An envelope breach while a candidate flies fails that candidate, not the run: the committed
     gains go back in and get `Envelope::recovery_s` to recover. A design's next candidate held
     meanwhile waits on them while the vehicle is still outside, then goes in: ending its hold
-    on a breach it didn't cause judged each candidate in turn, one a tick, and a single
-    excursion past the Cobra's maximum airspeed burned all eight verify pairs on the sim
-    (#799).
+    on the same excursion judged each candidate in turn, one a tick, and a single excursion
+    past the Cobra's maximum airspeed burned all eight verify pairs on the sim (#799). Still
+    outside on the committed gains after `recovery_s`, the stage fails on the breach, as in
+    every other phase, so the host's breach recovery runs.
 * **Sequence:** innermost first, so each stage flies on the gains the earlier ones found. A stage
   tunes only its own terms; the rest keep their gains. No stage searches the rate loops' I,
   which holds trim rather than shaping the response: it follows P, at `RATE_I_PER_P` (0.2/s;

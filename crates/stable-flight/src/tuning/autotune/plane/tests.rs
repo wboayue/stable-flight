@@ -486,34 +486,33 @@ fn a_held_candidate_waits_while_the_committed_gains_recover() {
     check!(flown_pitch(&flight_loop) != committed);
 }
 
-/// A wing that stays outside past each recovery ends one held candidate per `recovery_s`
-/// (2 s): its eight pairs last about 15 s before the stage fails `Unverified`, where ending
-/// every hold on a breach failed it within a few ticks, and holding through every breach
-/// waited out the 20 s settle timeout.
+/// A wing still outside on the committed gains when their recovery runs out fails the stage on
+/// the breach, as any other phase does, so the host's breach recovery runs: holding each next
+/// candidate back for another recovery instead kept it outside about 15 s, until the stage
+/// failed `Unverified`, which isn't a breach. Under the 2 s recovery, nothing fails.
 #[test]
-fn a_wing_that_stays_outside_ends_one_candidate_per_recovery() {
+fn a_wing_still_outside_after_its_recovery_fails_on_the_breach() {
     let (mut flight_loop, controls, mut autotune, mut events, _) = holding_a_candidate();
     controls.airspeed_mps.set(Some(30.0));
     let mut failed_after_s = None;
-    for n in 0..(18.0 / DT) as usize {
+    for n in 1..=(4.0 / DT) as usize {
         tick(&mut flight_loop, &mut autotune, &mut events);
         if failed(&events) {
             failed_after_s = Some(n as f32 * DT);
             break;
         }
     }
+    let reason = events.iter().find_map(|event| match event {
+        AutotuneEvent::StageFailed { reason, .. } => Some(*reason),
+        _ => None,
+    });
+    check!(reason == Some(AutotuneAbort::AirspeedHigh), "{events:?}");
+    check!(reason.is_some_and(|r| r.is_breach()));
     check!(
-        events.last()
-            == Some(&AutotuneEvent::StageFailed {
-                target: PlaneLoop::Pitch,
-                reason: AutotuneAbort::Unverified,
-            }),
-        "{events:?}"
-    );
-    check!(
-        failed_after_s.is_some_and(|s| (12.0..17.0).contains(&s)),
+        failed_after_s.is_some_and(|s| (1.9..2.5).contains(&s)),
         "{failed_after_s:?}"
     );
+    check!(*flight_loop.stabilizer().config() == config());
 }
 
 /// A breach after a freeze still ends a held candidate as a stall, recovering or not: the
