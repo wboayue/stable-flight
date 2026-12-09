@@ -3,6 +3,7 @@
 //! Commanders that need an OS, files, or input devices (joysticks, CSV scripts) live in
 //! `stable-flight-sitl`; they build on the ones here.
 
+pub mod arming;
 pub mod autotune_hold;
 pub mod estimator_failsafe;
 pub mod failsafe;
@@ -11,6 +12,8 @@ pub mod touchdown;
 pub mod tune_hold;
 pub mod waypoint;
 
+#[doc(inline)]
+pub use arming::{ArmBlocker, ArmBlockers};
 #[doc(inline)]
 pub use autotune_hold::{AutotuneHold, AutotuneHoldConfig, DEFAULT_OVERRIDE_STICK};
 #[doc(inline)]
