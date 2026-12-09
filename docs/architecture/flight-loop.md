@@ -341,3 +341,28 @@ stabilizer with an airframe's gains, the airframe's mixer, `LinkPublisher` via `
 between ticks. Runnable code: the [`stable-flight-sitl`
 README](../../crates/stable-flight-sitl/README.md#running-the-loop) and
 `crates/stable-flight-sitl-realflight/examples/`.
+
+### Board runtime
+
+On a board, scheduling and hardware access are split between two frameworks, each doing one job:
+
+* **RTIC 2 owns scheduling:** the tasks, their priorities, what paces the flight task (the
+  SysTick monotonic today; the IMU's data-ready interrupt once sensors land,
+  [#130](https://github.com/wboayue/stable-flight/issues/130)), and the channels between tasks
+  (`rtic-sync` channels, `heapless::spsc` queues). The flight task preempts everything else in
+  hardware (NVIC priorities), RTIC checks priority ceilings at compile time, and shared state
+  moves through lock-free queues, so a slow USB or log task can't delay a tick.
+* **`embassy-stm32` owns the hardware:** clocks, GPIO, SPI, I2C, UART, USB (`embassy-usb`),
+  timers, and DMA. Its async drivers are awaited inside RTIC's async tasks; their interrupts are
+  bound with `bind_interrupts!`, and RTIC's dispatchers take only interrupts no driver uses.
+  `embassy-time` runs on its own hardware timer (`time-driver-any`) for the drivers' timeouts
+  and never paces the flight task.
+* **`FlightLoop` stays sync:** the flight task reads the latest sample and hands commands to the
+  output driver; async I/O happens in other tasks, outside `step`.
+
+Rejected: the Embassy executor (pure Embassy). One executor is cooperative, so any task that
+doesn't yield delays the flight task; keeping it preemptive takes an `InterruptExecutor` per
+priority level, which rebuilds RTIC's priority model by hand without its compile-time checks.
+Rejected too: `stm32h7xx-hal`, which carries the drivers but has had no release since March 2024
+and has no async USB or timer DMA. The ARK FPV stub still runs it until the port
+([#261](https://github.com/wboayue/stable-flight/issues/261)).
