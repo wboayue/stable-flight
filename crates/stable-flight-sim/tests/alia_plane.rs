@@ -222,7 +222,7 @@ fn entry_loss_m(airframe: QuadPlaneAirframe) -> f32 {
 }
 
 /// Latest the forward transition from near a hover reaches its airspeed gate, in s: 5 s inside
-/// the Alia's 45 s timeout. Measured 36.1 s; with the pitch side's airspeed rate held to half
+/// the Alia's 45 s timeout. Measured 36.8 s; with the pitch side's airspeed rate held to half
 /// the climb's energy rate, the pitch rode up against the rotors' and pusher's acceleration
 /// and reached it at 41.7 s (#505).
 const GATE_BY_S: f32 = 40.0;
@@ -382,7 +382,7 @@ fn alia250_catches_up_a_faster_descent_within_its_sink_limit() {
 }
 
 /// Most altitude lost or gained entering a loiter's 20° bank from the line, in m. Measured
-/// 0.34 m low and 0.12 m high; 1 m leaves about 3× margin. The starting pitch-loop gains
+/// 0.22 m at worst; 1 m leaves about 4× margin. The starting pitch-loop gains
 /// dipped 1.6 m (X-Plane, 2.6–4 m; #392).
 const TURN_ALTITUDE_M: f32 = 1.0;
 

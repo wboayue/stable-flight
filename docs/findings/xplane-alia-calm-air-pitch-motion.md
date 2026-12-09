@@ -3,8 +3,9 @@
 **Measured:** 2026-12-08, X-Plane 12, Alia 250, Oceano (L52), `quadplane-auto-xplane` on the
 transition lap with a hold over home, flown twice: once in X-Plane's weather, which had no wind
 (true airspeed matched ground speed), and once with wind, gusts, turbulence, and thermals set
-to 0. Also four laps on `main`, two on #789's branch, and a `capture-state-xplane` capture
-beside a descent lap. **Data:** #582.
+to 0. Also four laps on `main`, two on #789's branch, a `capture-state-xplane` capture beside
+a descent lap, and six laps on `main` with `--param`: two at the defaults, one each at
+`PGUID_ASPD_RT_TC` 1, `PGUID_SPDWEIGHT` 0.8 twice, and both. **Data:** #582.
 
 Pitch peak to peak, 0.1 s smoothed:
 
@@ -36,7 +37,8 @@ At 0.6 s, none of these drives the acceleration:
   against 1.9.
 - **Elevator:** with the airspeed rate filtered harder (`PGUID_ASPD_RT_TC` 1, alone and with
   the speed weight below), the setpoint's motion at 0.5–0.75 s fell about 40%, and the
-  acceleration's there stayed within 20% of the two laps on the default.
+  acceleration's there stayed within 17% of the mean of the two laps at the defaults, which
+  differ from each other by 15%.
 
 **Slow leg, 45 m/s.** The motion sits at 2–2.5 s instead, and the 0.6 s acceleration is under
 0.01 m/s². At 2–2.5 s, airspeed moves in phase with pitch, and gravity through pitch carries
@@ -44,7 +46,8 @@ about 40% of the airspeed motion. The pusher would need about twice its authorit
 Total energy control and the pitch loop amplify an excitation from X-Plane in a loop of their
 own. Forced along its path, the sim's Alia peaks at 2 s at 45 m/s too, and less at 50 m/s.
 With pitch weighting airspeed 0.8 instead of 1 (`PGUID_SPDWEIGHT`), two X-Plane laps moved
-0.97–1.05° on this leg against 1.13–1.31°.
+0.97–1.05° on this leg, below three laps on 1 (1.06–1.31°) but within their spread; their
+pitch tracking error RMS over the lap fell clear of it, to 0.46–0.49° from 0.55–0.56°.
 
 **Frame timing in the loop.** The test flew `stable-flight-sim`'s Alia with X-Plane's gains and
 replayed the captured X-Plane frames as held samples. The plant stepped only at each recorded
