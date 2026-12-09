@@ -376,6 +376,9 @@ file takes the level of its row; a new file takes its module's.
   - `docs/tuning/`: how to tune an airframe type (order, knobs and params, symptoms, a worked
     example); the airframe code holds the values and the flights behind them;
   - `docs/findings/`: measured simulator and flight facts, one per file, with their data;
+  - `docs/hardware/`: one spec sheet per board or peripheral (pinouts, buses, addresses,
+    clocks, settings, bench quirks), each fact citing its source. Whoever learns how to
+    configure a part writes it there in the same PR;
   - `.claude/skills/`: procedures run on demand (flight checks, airframe autotune, building an
     issue, verifying, merging, releasing);
   - core rustdoc: the frame contract (`VehicleState`) and timing contract (`Vehicle`).

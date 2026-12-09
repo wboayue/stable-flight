@@ -1,7 +1,8 @@
 # ark-fpv
 
 Stable Flight firmware for the [ARK FPV](https://arkelectron.com/product/ark-fpv/) flight
-controller (STM32H743, Cortex-M7), on [RTIC 2](https://rtic.rs/2/book/en/). Board setup (clocks,
+controller (STM32H743, Cortex-M7), on [RTIC 2](https://rtic.rs/2/book/en/). Pins, buses, clocks,
+and bench quirks: the [ARK FPV spec sheet](../../docs/hardware/ark-fpv.md). Board setup (clocks,
 LEDs, memory map, flash flow) comes from
 [ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery).
 
@@ -65,5 +66,4 @@ Press **NRST** afterwards to boot cleanly, or unplug and replug USB.
 | Red (green toggling) | Last second: the loop rate was off or a tick overran |
 | Red alone, green stopped | Panic: interrupts off, firmware halted |
 
-A dim red that stays lit whenever the board has power isn't one of these: it is lit even while
-the firmware holds PE3 (status red) off. The status red shows as a brighter red.
+A dim red lit whenever the board has power isn't one of these ([spec sheet](../../docs/hardware/ark-fpv.md#observed)).
