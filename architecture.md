@@ -202,7 +202,9 @@ flight: [`flight-regimes.md`](docs/architecture/flight-regimes.md).
 
 `stable-flight-link` carries the core types in postcard, in COBS frames with a version byte and
 a CRC, fixed-size and transport-agnostic. On the companion, the bridge translates to MAVLink and
-never decides. Details: [`link.md`](docs/architecture/link.md).
+never decides. A companion asks for a health report, the crash report, or a reboot; core
+computes the sensor rows and arm blockers, the link's report adds what the host owns (task,
+bus, and link counters). Details: [`link.md`](docs/architecture/link.md).
 
 ## Link Failsafe
 
