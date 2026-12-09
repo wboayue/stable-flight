@@ -1722,9 +1722,8 @@ impl<K: Side> Supervisor<K> {
     ///
     /// # Errors
     ///
-    /// When the plan is empty or too long (`plan`), a stage's method is invalid
-    /// (`plan.<method>`, e.g. `plan.search`; [`Method::validate`]), or the envelope is
-    /// (`envelope`).
+    /// When the plan is empty or too long (`plan`), the envelope is invalid (`envelope`), or
+    /// a stage's method is (`plan.<method>`, e.g. `plan.search`; [`Method::validate`]).
     pub fn new(plan: &[StagePlan<K>], envelope: K::Envelope) -> Result<Self, InvalidConfig> {
         check(
             "stages",
@@ -1735,10 +1734,11 @@ impl<K: Side> Supervisor<K> {
         let Some(first) = plan.first() else {
             unreachable!("the plan was checked non-empty above");
         };
+        // The envelope first: its limits say why a plan built from them can't fly.
+        K::validate_envelope(&envelope).map_err(|e| e.in_section("envelope"))?;
         for stage in plan {
             K::validate_method(&stage.method)?;
         }
-        K::validate_envelope(&envelope).map_err(|e| e.in_section("envelope"))?;
         for settle in plan
             .iter()
             .filter_map(|stage| K::method_settle(&stage.method))

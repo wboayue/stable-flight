@@ -250,7 +250,8 @@ impl StepTestPlan {
     /// alone, the airspeed between `config`'s trim and its maximum: pitched nose down, the wing
     /// speeds up for as long as the step lasts, and past the maximum the envelope ends the stage
     /// ([`PlaneEnvelope::max_airspeed_mps`]). A maximum at or below trim leaves no room: the
-    /// step's duration isn't positive and the plan fails validation.
+    /// step's duration isn't positive, and [`PlaneEnvelope::for_plane`]'s envelope fails
+    /// validation on `max_airspeed_mps`.
     ///
     /// # Examples
     ///
@@ -307,9 +308,9 @@ fn attitude_step(target: PlaneLoop, config: &PlaneStabilizerConfig) -> StepConfi
 /// maximum in a dive at the step's angle. Pitched nose down by the step, the wing gains at
 /// most g·sin(amplitude) of airspeed a second at its trim thrust, less the drag the speed
 /// adds. On RealFlight's Titan Cobra (trim 14, maximum 18 m/s), 10° nose-down steps gained
-/// 3.1–3.6 m/s over 4 s, and one started 0.7 m/s over trim passed 18 m/s and ended the stage.
-/// The airspeed peaked within 0.05 s of the nose coming back up, and over their first 2.5 s
-/// (past this cut's 2.35 s and that lag) they gained 2.5–2.7 m/s: under the maximum even
+/// 3.3–3.6 m/s over 4 s, and one started 0.7 m/s over trim passed 18 m/s and ended the stage.
+/// The airspeed peaked 0.10–0.13 s after the nose started back up, and over their first
+/// 2.5 s (this cut's 2.35 s and that lag) they gained 2.4–2.6 m/s: under the maximum even
 /// from the top of the 1 m/s settle band (#787).
 fn within_airspeed_room(step: StepConfig, config: &PlaneStabilizerConfig) -> StepConfig {
     let room_mps = config.max_airspeed_mps - config.trim_airspeed_mps;
@@ -461,8 +462,8 @@ impl PlaneEnvelope {
         }
     }
 
-    /// Checks that every limit and time is positive and finite, the airspeed band in order,
-    /// and settling ([`check_settle`](Self::check_settle)) tighter than aborting.
+    /// Checks that every limit and time is positive and finite, the airspeed band in order
+    /// with the settle's trim inside it, and settling ([`check_settle`](Self::check_settle)) tighter than aborting.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_positive("max_bank_rad", self.max_bank_rad)?;
         check_positive("max_pitch_rad", self.max_pitch_rad)?;
@@ -481,6 +482,11 @@ impl PlaneEnvelope {
         check_positive("settle_airspeed.trim_mps", airspeed.trim_mps)?;
         check_positive("settle_airspeed.band_mps", airspeed.band_mps)?;
         check_positive("settle_airspeed.max_change_mps2", airspeed.max_change_mps2)?;
+        check(
+            "max_airspeed_mps",
+            self.max_airspeed_mps > airspeed.trim_mps,
+            "above settle_airspeed.trim_mps: a pitch step needs room to speed up",
+        )?;
         self.check_settle(&self.settle)
     }
 

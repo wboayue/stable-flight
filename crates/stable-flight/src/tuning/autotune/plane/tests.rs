@@ -278,11 +278,18 @@ fn the_settle_reads_the_held_attitude() {
 #[test]
 fn rejects_an_invalid_envelope() {
     let good = PlaneEnvelope::for_plane(&config());
-    let rows: [(&str, PlaneEnvelope); 6] = [
+    let rows: [(&str, PlaneEnvelope); 7] = [
         (
             "max_airspeed_mps",
             PlaneEnvelope {
                 max_airspeed_mps: good.min_airspeed_mps,
+                ..good
+            },
+        ),
+        (
+            "max_airspeed_mps",
+            PlaneEnvelope {
+                max_airspeed_mps: good.settle_airspeed.trim_mps,
                 ..good
             },
         ),
@@ -620,7 +627,8 @@ fn the_pitch_step_is_held_within_the_airspeed_room() {
     }
 }
 
-/// A maximum airspeed at or below trim leaves a pitch step no time: the plan fails validation.
+/// A maximum airspeed at or below trim leaves a pitch step no time: the plan fails validation,
+/// and the autotune names the maximum airspeed.
 #[test]
 fn a_pitch_step_without_airspeed_room_is_invalid() {
     for max_mps in [14.0, 13.0] {
@@ -631,6 +639,12 @@ fn a_pitch_step_without_airspeed_room_is_invalid() {
         };
         let plan = StepTestPlan::plane(PlaneLoop::Pitch, &config);
         check!(plan.validate().is_err(), "maximum {max_mps}");
+        let stages = [StagePlan::plane_step_test(PlaneLoop::Pitch, &config)];
+        let error = PlaneAutotune::new(&stages, PlaneEnvelope::for_plane(&config)).err();
+        check!(
+            error.map(|e| e.field) == Some("max_airspeed_mps"),
+            "maximum {max_mps}"
+        );
     }
 }
 
