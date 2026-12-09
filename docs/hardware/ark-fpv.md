@@ -1,7 +1,8 @@
 # ARK FPV
 
 Flight controller: [ARK FPV](https://arkelectron.com/product/ark-fpv/). Firmware:
-[`firmware/ark-fpv`](../../firmware/ark-fpv/README.md).
+[`firmware/ark-fpv`](../../firmware/ark-fpv/README.md). Board bring-up:
+[ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery).
 
 ## Identity
 
@@ -16,30 +17,38 @@ Flight controller: [ARK FPV](https://arkelectron.com/product/ark-fpv/). Firmware
 | Function | Part | Bus / pin | Source |
 |---|---|---|---|
 | Status LEDs | red, green, blue | PE3, PE4, PE5; active low | ark-fpv-discovery; bench 2026-12-08 |
-| IMU | IIM-42653 | SPI1, data-ready interrupt | ark-fpv-discovery (#130) |
-| Barometer | BMP3xx | I2C2 | ark-fpv-discovery (#131) |
-| Magnetometer | LIS2MDL | I2C4 | ark-fpv-discovery (#132) |
-| GPS port | 6-pin JST-GH (Pixhawk standard): 5V, RX, TX, SCL, SDA, GND | UART and I2C: unknown | [ARK SAM GPS docs](https://docs.arkelectron.com/products/gps/ark-sam-gps/hardware) (#129) |
-| USB | USB OTG, DFU bootloader `0483:df11` | | bench |
+| IMU | IIM-42653 | SPI1 (SCK PA5, MISO PG9, MOSI PB5), CS PI9, data-ready PF2 (EXTI); SPI clock 2–16 MHz | board map (#130) |
+| Barometer | BMP388 or BMP390 (register-compatible; ArduPilot names both) | I2C2 (SCL PF1, SDA PF0), address 0x76 | board map (#131) |
+| Magnetometer | IIS2MDC (ArduPilot) or LIS2MDL (Betaflight): same ST family | I2C4 (SCL PF14, SDA PF15), address 0x1E | board map (#132) |
+| GPS port | 6-pin JST-GH | GNSS UART USART1 (FC TX PB6, FC RX PB7); external compass I2C1 (SCL PB8, SDA PB9) | board map (#129) |
+| RC input | | USART6 (TX PC6, RX PC7) | board map (#134) |
+| Motors | M1–M4 (bidirectional-capable) | PI0, PH12, PH11, PH10: TIM5 CH4, CH3, CH2, CH1 | board map (#135) |
+| Motors | M5–M8 | PI5, PI6, PI7, PI2: TIM8 CH1, CH2, CH3, CH4 | board map (#135) |
+| USB | OTG, PA11 (DM), PA12 (DP); DFU bootloader `0483:df11` | | ark-fpv-discovery; bench 2026-12-08 |
+
+Board map: ark-fpv-discovery `docs/ark-fpv-board.md` (ArduPilot `hwdef/ARK_FPV/hwdef.dat`, Betaflight `configs/ARK_FPV/config.h`). ArduPilot and Betaflight agree on these pins unless a row says otherwise.
 
 ## Configuration
 
 | Item | Setting | Source |
 |---|---|---|
-| System clock | HSI 64 MHz / 4 × 50 = 800 MHz VCO, P / 2 = 400 MHz, VOS1; AHB 200 MHz, APB 100 MHz | `firmware/ark-fpv/src/main.rs` (`embassy_config`); bench 2026-12-08 (#261) |
+| System clock | HSI 64 MHz / 4 × 50 = 800 MHz VCO, P / 2 = 400 MHz, VOS1; AHB 200 MHz, APB 100 MHz | `firmware/ark-fpv/src/main.rs` (`embassy_config`) |
 | SPI1 kernel clock | PLL1_Q, VCO / 8 = 100 MHz | `embassy_config` |
 | USB clock | HSI48, CRS-trimmed from USB start-of-frame | `embassy_config` |
 | CSI | on: the I/O compensation cell needs it | embassy-stm32 `rcc/h.rs` |
-| Flashing | hold BOOT0, tap NRST, release BOOT0; `dfu-util` to `0x08000000`; then NRST or a USB replug | ark-fpv-discovery; bench |
+| Flashing | hold BOOT0, tap NRST, release BOOT0; `dfu-util` to `0x08000000`; then NRST or a USB replug | ark-fpv-discovery README; bench 2026-12-08 |
 
 ## Observed
 
 - A dim red LED stays lit whenever the board has power, apart from the status red: it stays on
   while the firmware holds PE3 off, and the status red shows as a brighter red (bench
   2026-12-08, a scratch firmware cycling PE3/PE4/PE5).
-- dfu-util's `:leave` doesn't reliably start the firmware; boot with NRST or a USB replug (bench).
+- dfu-util's `:leave` doesn't reliably start the firmware; boot with NRST or a USB replug
+  (ark-fpv-discovery README; bench 2026-12-08).
 
 ## Open
 
-- GPS port UART and I2C bus: PX4 `boards/ark/fpv` (#129).
-- RC receiver UART and pins (#134); ESC outputs and their timers (#135).
+- GPS port pin order: assumed Pixhawk standard (pin 2 FC TX → GPS RX, pin 3 FC RX ← GPS TX);
+  ARK's FPV pinout page (#129).
+- IMU and magnetometer mounting rotation: ArduPilot uses `ROTATION_YAW_270`, Betaflight
+  `CW90_DEG_FLIP` (mag `CW180_DEG`); measure on the bench for our axes (#130, #132).

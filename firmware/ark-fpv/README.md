@@ -2,13 +2,10 @@
 
 Stable Flight firmware for the [ARK FPV](https://arkelectron.com/product/ark-fpv/) flight
 controller (STM32H743, Cortex-M7), on [RTIC 2](https://rtic.rs/2/book/en/). Pins, buses, clocks,
-and bench quirks: the [ARK FPV spec sheet](../../docs/hardware/ark-fpv.md). Board setup (clocks,
-LEDs, memory map, flash flow) comes from
-[ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery).
+memory map, flashing, and bench quirks: the [ARK FPV spec sheet](../../docs/hardware/ark-fpv.md).
 
 RTIC owns scheduling and `embassy-stm32` the hardware, without the Embassy executor
-([board runtime](../../docs/architecture/flight-loop.md#board-runtime)). Clocks: 400 MHz from
-HSI through PLL1, PLL1_Q at 100 MHz for SPI1 (the IMU), HSI48 for USB. Embassy's interrupts (DMA,
+([board runtime](../../docs/architecture/flight-loop.md#board-runtime)). Embassy's interrupts (DMA,
 `embassy-time` on TIM12) run one NVIC level above the flight task.
 
 **Status: stub.** It runs the core `FlightLoop` (`CopterGuidance` → `CopterStabilizer` →
