@@ -13,8 +13,7 @@ README owns its usage.
 - `firmware/<board>` is excluded from the workspace: each board is its own nested workspace
   (own target, profiles, committed `Cargo.lock`). Run cargo from the board directory or use the
   `fw-*` recipes; root `fmt`/`clippy` don't reach it. In firmware, RTIC 2 schedules and
-  `embassy-stm32` drives the hardware (planned, [#261](https://github.com/wboayue/stable-flight/issues/261)),
-  never the Embassy executor ([board runtime](docs/architecture/flight-loop.md#board-runtime)).
+  `embassy-stm32` drives the hardware, never the Embassy executor ([board runtime](docs/architecture/flight-loop.md#board-runtime)).
 - Run every command from the repo root: examples and binaries resolve across the workspace, and
   `flights/*.csv` paths are root-relative.
 - `docs/tuning/` holds the tuning guides, one per airframe type. A tuning change to an
