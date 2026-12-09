@@ -26,7 +26,9 @@ Flight controller: [ARK FPV](https://arkelectron.com/product/ark-fpv/). Firmware
 | Motors | M5–M8 | PI5, PI6, PI7, PI2: TIM8 CH1, CH2, CH3, CH4 | board map (#135) |
 | USB | OTG, PA11 (DM), PA12 (DP); DFU bootloader `0483:df11` | | ark-fpv-discovery; bench 2026-12-08 |
 
-Board map: ark-fpv-discovery `docs/ark-fpv-board.md` (ArduPilot `hwdef/ARK_FPV/hwdef.dat`, Betaflight `configs/ARK_FPV/config.h`). ArduPilot and Betaflight agree on these pins unless a row says otherwise.
+Board map: ark-fpv-discovery `docs/ark-fpv-board.md`, compiled from ArduPilot
+`hwdef/ARK_FPV/hwdef.dat` and Betaflight `configs/ARK_FPV/config.h`; where the two disagree, the
+row says so.
 
 ## Configuration
 
