@@ -54,7 +54,7 @@ fw-flash features="": (fw-bin features)
         echo; echo ">>> FLASH FAILED (dfu-util never reported a completed download)."; exit 1
     fi
     echo
-    echo ">>> Flash done. PRESS NRST to boot cleanly (:leave auto-run is unreliable)."
+    echo ">>> Flash done. PRESS NRST, or unplug and replug USB, to boot cleanly (:leave auto-run is unreliable)."
     echo ">>> 'get_status' / 'Invalid DFU suffix' warnings above are benign."
 
 # Lists TODO(#n) markers in Rust sources whose issue is closed (needs gh); fails if any
