@@ -54,7 +54,7 @@ The stub has no USB, so enter the ROM bootloader by hand: hold **BOOT0**, tap **
 just fw-flash   # objcopy → dfu-util to 0x08000000 (needs dfu-util); fails unless the download completes
 ```
 
-Press **NRST** afterwards to boot cleanly.
+Press **NRST** afterwards to boot cleanly, or unplug and replug USB.
 
 ## LEDs
 
@@ -64,3 +64,6 @@ Press **NRST** afterwards to boot cleanly.
 | Blue | Last second: the loop ran 250 ± 1 ticks, none overran its 4 ms slot |
 | Red (green toggling) | Last second: the loop rate was off or a tick overran |
 | Red alone, green stopped | Panic: interrupts off, firmware halted |
+
+A dim red that stays lit whenever the board has power isn't one of these: it is lit even while
+the firmware holds PE3 (status red) off. The status red shows as a brighter red.
