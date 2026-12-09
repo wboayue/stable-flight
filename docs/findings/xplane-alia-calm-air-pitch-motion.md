@@ -34,15 +34,17 @@ At 0.6 s, none of these drives the acceleration:
   ([xplane-long-frames-step-ahead](xplane-long-frames-step-ahead.md)), the acceleration moves
   ±0.01 m/s² against a 0.12 m/s² spread, and the copter legs' pitch acceleration ±0.01 °/s²
   against 1.9.
-
-These measurements don't separate the elevator's effect on drag and angle of attack. A lap with
-the airspeed rate filtered harder (`PGUID_ASPD_RT_TC`) would separate it.
+- **Elevator:** with the airspeed rate filtered harder (`PGUID_ASPD_RT_TC` 1, alone and with
+  the speed weight below), the setpoint's motion at 0.5–0.75 s fell about 40%, and the
+  acceleration's there stayed within 20% of the two laps on the default.
 
 **Slow leg, 45 m/s.** The motion sits at 2–2.5 s instead, and the 0.6 s acceleration is under
 0.01 m/s². At 2–2.5 s, airspeed moves in phase with pitch, and gravity through pitch carries
 about 40% of the airspeed motion. The pusher would need about twice its authority to drive it.
 Total energy control and the pitch loop amplify an excitation from X-Plane in a loop of their
 own. Forced along its path, the sim's Alia peaks at 2 s at 45 m/s too, and less at 50 m/s.
+With pitch weighting airspeed 0.8 instead of 1 (`PGUID_SPDWEIGHT`), two X-Plane laps moved
+0.97–1.05° on this leg against 1.13–1.31°.
 
 **Frame timing in the loop.** The test flew `stable-flight-sim`'s Alia with X-Plane's gains and
 replayed the captured X-Plane frames as held samples. The plant stepped only at each recorded

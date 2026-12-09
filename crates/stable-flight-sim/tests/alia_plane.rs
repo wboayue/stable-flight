@@ -195,7 +195,7 @@ fn alia250_climbs_at_the_pitch_limit() {
 
 /// Most altitude lost from entering plane flight, in m, out of a forward transition from near
 /// a hover: PX4's transition altitude loss (`VT_QC_T_ALT_LOSS`, 20 m,
-/// `vtol_att_control_params.yaml`). Measured 12 m, handing over at 43.7 m/s. Handed over below
+/// `vtol_att_control_params.yaml`). Measured 8.7 m. Handed over below
 /// the wing's speed (37.5 m/s) it lost 37 m, and 296 m once the pitch loop tracked; its energy
 /// control carried into plane flight from the transition lost 108 m (X-Plane: 90 m).
 const ENTRY_LOSS_M: f32 = 20.0;
@@ -581,4 +581,95 @@ fn alia250_holds_x_planes_aileron_in_a_turn() {
     let against = -aileron_sum / ticks * (roll_sum / ticks).signum();
     let (low, high) = XPLANE_TURN_AILERON;
     check!((low..=high).contains(&against), "{against}");
+}
+
+/// The airframe's mixer with `force` added to the pusher's thrust: an along-path push the
+/// loops don't command, as X-Plane's airspeed moves on its own (#582).
+struct PusherForcing {
+    inner: TableMixer<8>,
+    force: Rc<Cell<f32>>,
+}
+
+impl Mixer for PusherForcing {
+    fn mix(&mut self, controls: &ControlOutput) -> ActuatorCommand {
+        let mut controls = *controls;
+        if let Some(cruise) = controls.cruise.as_mut() {
+            cruise.thrust += self.force.get();
+        }
+        self.inner.mix(&controls)
+    }
+
+    fn saturation(&self) -> Saturation {
+        self.inner.saturation()
+    }
+}
+
+/// Pusher thrust forcing's amplitude: about 0.1 m/s² along the path, X-Plane's on the level
+/// leg (#582).
+const FORCING_THRUST: f32 = 0.05;
+
+/// The Alia's pitch swing, in degrees of amplitude, at `airspeed_mps` under pusher forcing at
+/// `period_s` from 30 s: the lock-in amplitude at that period over 40–90 s.
+fn forced_pitch_amplitude_deg(
+    airframe: QuadPlaneAirframe,
+    airspeed_mps: f32,
+    period_s: f32,
+) -> f32 {
+    const FROM_S: f32 = 30.0;
+    const READ_FROM_S: f32 = 40.0;
+    const UNTIL_S: f32 = 90.0;
+    let force = Rc::new(Cell::new(0.0));
+    let mixer = PusherForcing {
+        inner: airframe.mixer,
+        force: force.clone(),
+    };
+    let omega = core::f32::consts::TAU / period_s;
+    let (mut sum_sin, mut sum_cos, mut sum, mut n) = (0.0f64, 0.0f64, 0.0f64, 0u32);
+    let mut pitches = Vec::new();
+    flown_mixed(
+        airframe,
+        Start::level(300.0, airspeed_mps, 0.0),
+        north_line(300.0, airspeed_mps),
+        mixer,
+        (),
+        UNTIL_S,
+        |state, t| {
+            force.set(if t >= FROM_S {
+                FORCING_THRUST * libm::sinf(omega * t)
+            } else {
+                0.0
+            });
+            if t >= READ_FROM_S {
+                pitches.push((t, state.pitch_rad.to_degrees()));
+            }
+        },
+    );
+    for (_, pitch) in &pitches {
+        sum += f64::from(*pitch);
+        n += 1;
+    }
+    let mean = sum / f64::from(n.max(1));
+    for (t, pitch) in &pitches {
+        let d = f64::from(*pitch) - mean;
+        sum_sin += d * f64::from(libm::sinf(omega * t));
+        sum_cos += d * f64::from(libm::cosf(omega * t));
+    }
+    (2.0 * libm::sqrt(sum_sin * sum_sin + sum_cos * sum_cos) / f64::from(n.max(1))) as f32
+}
+
+/// The Alia's pitch swing at 45 m/s under [`FORCING_THRUST`] at 2.5 s, its total energy and
+/// pitch loops' peak there (X-Plane's slow leg moves at 2–2.5 s), in degrees of amplitude.
+/// Measured 0.191° on its speed weight 0.8 and 0.247° on ArduPilot's 1; the bound sits about
+/// 0.03° from each (#582).
+const SLOW_LEG_FORCED_PITCH_DEG: f32 = 0.22;
+
+/// Airspeed pushed back and forth at the slow leg's period swings the Alia's pitch less than on
+/// ArduPilot's speed weight: pitch chases airspeed less, so the loop that rings there is damped.
+#[test]
+fn alia250_rides_out_airspeed_motion_at_its_slow_legs_period() {
+    let amplitude_deg = forced_pitch_amplitude_deg(airframes::alia250(), 45.0, 2.5);
+    check!(
+        amplitude_deg <= SLOW_LEG_FORCED_PITCH_DEG,
+        "{amplitude_deg}°"
+    );
 }

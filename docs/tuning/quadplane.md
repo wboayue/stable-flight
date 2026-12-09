@@ -259,7 +259,7 @@ pitch for its balance. Its knobs are ArduPilot's `TECS_*`, under `PGUID_`:
 | `PGUID_TCONST` | `plane.tecs.time_constant_s` | 5 s; the Alia 3 s, for descents in turns |
 | `PGUID_PTCH_DAMP`, `PGUID_THR_DAMP`, `PGUID_INTEG` | … | ArduPilot's 0.3, 0.5, 0.3 |
 | `PGUID_PTCH_INTEG` | `plane.tecs.pitch_integrator_gain` | 0.2: the middle of the 0.1–0.3 that passes the sim suite on every airframe ([#505](https://github.com/wboayue/stable-flight/issues/505)) |
-| `PGUID_SPDWEIGHT` | `plane.tecs.speed_weight` | 1; toward 0 to hold height before speed, 2 the reverse |
+| `PGUID_SPDWEIGHT` | `plane.tecs.speed_weight` | 1; toward 0 to hold height before speed, 2 the reverse; the Alia 0.8, against pitch hunting on airspeed |
 | `PGUID_RLL2THR` | `plane.tecs.roll_compensation` | 10; more if turns lose airspeed |
 | `PGUID_HDEM_TC` | `plane.tecs.height_demand_time_constant_s` | ArduPilot's `TECS_HDEM_TCONST`, 3 s; higher for gentler pitch where climbs start and end |
 | `PGUID_KE_HPF_TC` | `plane.tecs.kinetic_rate_high_pass_s` | 1 s; 0.5–2 s passes the sim suite, 3 s or more misses regained altitude in rolls ([#505](https://github.com/wboayue/stable-flight/issues/505)) |
@@ -284,6 +284,15 @@ thrust and one at least, or read them off a fitted model (the Alia's
   forward transition's handoff, which sinks faster: 3.2 m/s against 2.1
   ([#547](https://github.com/wboayue/stable-flight/issues/547)). The autotuned pitch I 10
   peaks at 4.64 m/s ([#694](https://github.com/wboayue/stable-flight/issues/694)).
+- **Pitch hunts every 2–2.5 s at a steady speed:** total energy control and the pitch loop
+  ring on the simulator's own airspeed motion, with pitch following the airspeed's rate. Lower
+  `PGUID_SPDWEIGHT`, so pitch chases airspeed less and thrust takes more of it; it costs a
+  turning descent some sink, so check `PGUID_SINK_MAX` there. The X-Plane Alia's 45 m/s leg
+  moved 0.97–1.05° peak to peak on 0.8 against 1.13–1.31° on 1, its pitch RMS over the lap
+  0.46–0.49° against 0.55–0.56°, and the descent lap sank 4.74 m/s against 4.62. On 0.7 the
+  sim Alia's turning descent sinks past the limit. A harder airspeed-rate filter
+  (`PGUID_ASPD_RT_TC` 1) changed nothing in X-Plane
+  ([#582](https://github.com/wboayue/stable-flight/issues/582)).
 - **Forward transition times out short of `TRAN_ASPD_MIN`:** the plane guidance already
   pitches for airspeed at the transition's limits (3°, 8° on the ramp), so what's left is
   thrust and time: raise `TRAN_PSH_SLEW`, or `TRAN_TIMEOUT`. The sim Alia reaches its
