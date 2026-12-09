@@ -156,6 +156,97 @@ fn arms_only_on_what_arming_requires() {
 }
 
 #[test]
+fn reports_each_part_arming_requires_that_is_untrusted_as_a_blocker() {
+    use ArmBlocker::{EstimatorHeading, EstimatorHorizontal, EstimatorTilt, EstimatorVertical};
+    let all_required = EstimatorFailsafeConfig {
+        arm_requires: TRUSTED,
+        ..EstimatorFailsafeConfig::default()
+    };
+    let default = EstimatorFailsafeConfig::default();
+    // (what, config, health, blockers)
+    let rows: [(
+        &str,
+        EstimatorFailsafeConfig,
+        EstimatorHealth,
+        &[ArmBlocker],
+    ); 9] = [
+        ("ready", default, TRUSTED, &[]),
+        (
+            "ready without a position",
+            default,
+            losing(|h| h.horizontal = false),
+            &[],
+        ),
+        (
+            "no tilt",
+            default,
+            losing(|h| h.tilt = false),
+            &[EstimatorTilt],
+        ),
+        (
+            "no heading",
+            default,
+            losing(|h| h.heading = false),
+            &[EstimatorHeading],
+        ),
+        (
+            "no height",
+            default,
+            losing(|h| h.vertical = false),
+            &[EstimatorVertical],
+        ),
+        (
+            "nothing trusted",
+            default,
+            EstimatorHealth::default(),
+            &[EstimatorTilt, EstimatorHeading, EstimatorVertical],
+        ),
+        (
+            "no position, required",
+            all_required,
+            losing(|h| h.horizontal = false),
+            &[EstimatorHorizontal],
+        ),
+        (
+            "nothing trusted, all required",
+            all_required,
+            EstimatorHealth::default(),
+            &[
+                EstimatorTilt,
+                EstimatorHeading,
+                EstimatorVertical,
+                EstimatorHorizontal,
+            ],
+        ),
+        (
+            "nothing required",
+            EstimatorFailsafeConfig {
+                arm_requires: EstimatorHealth::default(),
+                ..default
+            },
+            EstimatorHealth::default(),
+            &[],
+        ),
+    ];
+    for (what, config, health, expected) in rows {
+        let script = Rc::new(Script {
+            arm: Cell::new(true),
+            input: Cell::new(hover()),
+            flying: Cell::new(None),
+            ticks: Cell::new(0),
+        });
+        let mut failsafe =
+            EstimatorFailsafe::new(Scripted(Rc::clone(&script)), config).expect("valid config");
+        failsafe.set_health(health);
+        let blockers: Vec<_> = failsafe.arm_blockers().iter().collect();
+        check!(blockers == expected, "{what}");
+        // What blocks is what refuses.
+        let arms = failsafe.next_command(DT, &hovering()).arm;
+        check!(arms == expected.is_empty(), "{what}");
+    }
+}
+
+#[test]
 fn an_arm_request_before_the_estimate_is_trusted_is_refused_until_asked_again() {
     let (mut failsafe, script) = failsafe_over(waypoint());
     check!(!run(&mut failsafe, EstimatorHealth::default(), &hovering(), 20).arm);

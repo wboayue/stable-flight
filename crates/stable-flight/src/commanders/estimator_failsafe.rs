@@ -6,7 +6,8 @@
 //! and losing the height descends it on its climb rate, as PX4's `Descend` does.
 
 use crate::commanders::{
-    DescendTouchdown, DescendTouchdownConfig, TouchdownConfig, TouchdownDetector,
+    ArmBlocker, ArmBlockers, DescendTouchdown, DescendTouchdownConfig, TouchdownConfig,
+    TouchdownDetector,
 };
 use crate::controllers::{InvalidConfig, check_limit};
 use crate::estimation::EstimatorHealth;
@@ -267,13 +268,45 @@ impl<C: Commander> EstimatorFailsafe<C> {
         self.reaction == Some(Reaction::Descend)
     }
 
-    /// Whether the health holds every part `required` names.
-    fn trusts(&self, required: &EstimatorHealth) -> bool {
+    /// The parts of [`arm_requires`](EstimatorFailsafeConfig::arm_requires) the health set by
+    /// [`set_health`](Self::set_health) doesn't trust: what refuses an arm request now. Empty
+    /// when the vehicle may arm.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use stable_flight::commanders::{ArmBlocker, EstimatorFailsafe, EstimatorFailsafeConfig};
+    /// use stable_flight::estimation::EstimatorHealth;
+    /// use stable_flight::testing::ConstantCommander;
+    ///
+    /// let mut commander =
+    ///     EstimatorFailsafe::new(ConstantCommander::default(), EstimatorFailsafeConfig::default())?;
+    /// commander.set_health(EstimatorHealth { tilt: true, vertical: true, ..Default::default() });
+    /// let blockers: Vec<_> = commander.arm_blockers().iter().collect();
+    /// assert_eq!(blockers, [ArmBlocker::EstimatorHeading]);
+    /// # Ok::<(), stable_flight::controllers::InvalidConfig>(())
+    /// ```
+    pub fn arm_blockers(&self) -> ArmBlockers {
+        let required = &self.config.arm_requires;
         let health = &self.health;
-        (!required.tilt || health.tilt)
-            && (!required.heading || health.heading)
-            && (!required.vertical || health.vertical)
-            && (!required.horizontal || health.horizontal)
+        [
+            (required.tilt && !health.tilt, ArmBlocker::EstimatorTilt),
+            (
+                required.heading && !health.heading,
+                ArmBlocker::EstimatorHeading,
+            ),
+            (
+                required.vertical && !health.vertical,
+                ArmBlocker::EstimatorVertical,
+            ),
+            (
+                required.horizontal && !health.horizontal,
+                ArmBlocker::EstimatorHorizontal,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(blocks, blocker)| blocks.then_some(blocker))
+        .collect()
     }
 
     /// Whether flying `input` needs a part of the estimate that isn't trusted.
@@ -296,7 +329,7 @@ impl<C: Commander> EstimatorFailsafe<C> {
             self.lost_s = 0.0;
             return command;
         }
-        if !self.last.arm && !self.trusts(&self.config.arm_requires) {
+        if !self.last.arm && !self.arm_blockers().is_empty() {
             // Refused, and not acted on once the estimate is trusted.
             self.held_disarmed = true;
         }
