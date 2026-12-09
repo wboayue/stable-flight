@@ -344,8 +344,7 @@ README](../../crates/stable-flight-sitl/README.md#running-the-loop) and
 
 ### Board runtime
 
-On a board, scheduling and hardware access are split between two frameworks, each doing one job
-(the `embassy-stm32` side is planned, [#261](https://github.com/wboayue/stable-flight/issues/261)):
+On a board, scheduling and hardware access are split between two frameworks, each doing one job:
 
 * **RTIC 2 owns scheduling:** the tasks, their priorities, what paces the flight task (the
   SysTick monotonic today; the IMU's data-ready interrupt once sensors land,
@@ -357,10 +356,13 @@ On a board, scheduling and hardware access are split between two frameworks, eac
 * **`embassy-stm32` owns the hardware:** clocks, GPIO, SPI, I2C, UART, USB (`embassy-usb`),
   timers, and DMA. Its async drivers are awaited inside RTIC's async tasks; their interrupts are
   bound with `bind_interrupts!`, and RTIC's dispatchers take only interrupts no driver uses.
-  `embassy-time` runs on its own hardware timer (`time-driver-any`) for the drivers' timeouts
-  and never paces the flight task. `embassy-stm32` enables its DMA, USB, I2C, and timer
-  interrupts at the highest NVIC priority by default, above the flight task; the port sets each
-  one's priority on purpose.
+  `embassy-time` runs on its own hardware timer (TIM12, named rather than `time-driver-any` so
+  a release can't move it onto a motor timer) for the drivers' timeouts and never paces the
+  flight task. Its timers wait in a generic queue: the default queue lives in the Embassy
+  executor's tasks and doesn't link without it. `embassy-stm32` enables its interrupts at the highest NVIC priority by default;
+  the firmware sets each one to a level just above the flight task instead. Their handlers are
+  short, and the levels above stay free for hard timing such as DShot
+  ([#135](https://github.com/wboayue/stable-flight/issues/135)).
 * **`FlightLoop` stays sync:** the flight task reads the latest sample and hands commands to the
   output driver; async I/O happens in other tasks, outside `step`.
 
@@ -368,5 +370,4 @@ Rejected: the Embassy executor (pure Embassy). One executor is cooperative, so a
 doesn't yield delays the flight task; keeping it preemptive takes an `InterruptExecutor` per
 priority level, which rebuilds RTIC's priority model by hand without its compile-time checks.
 Rejected too: `stm32h7xx-hal`, which carries the drivers but has had no release since March 2024
-and has no async USB or timer DMA. The ARK FPV stub still runs it until the port
-([#261](https://github.com/wboayue/stable-flight/issues/261)).
+and has no async USB or timer DMA.

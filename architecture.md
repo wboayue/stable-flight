@@ -113,8 +113,7 @@ Solid arrows are dependencies, dashed ones dev-dependencies (examples and tests)
 * **`stable-flight-tools`**: unpublished developer binaries, so library consumers never compile
   their dependencies.
 * **`firmware/`**: excluded from the workspace; each board is its own nested workspace. RTIC 2
-  schedules, `embassy-stm32` drives the hardware (planned,
-  [#261](https://github.com/wboayue/stable-flight/issues/261)): [board
+  schedules, `embassy-stm32` drives the hardware: [board
   runtime](docs/architecture/flight-loop.md#board-runtime).
 
 ## Flight Loop and Runners

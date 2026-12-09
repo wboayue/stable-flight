@@ -28,13 +28,27 @@ bench-armed = []
 # `fusion-nav`: the board estimator (#133 feeds it the board's sensors).
 stable-flight = { path = "../../crates/stable-flight", features = ["fusion-nav"] }
 
-cortex-m = "0.7"
-cortex-m-rt = "0.7"
+# `critical-section-single-core`: the critical section embassy-stm32 and embassy-time take.
+cortex-m = { version = "0.7.10", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7.7"
 
-rtic = { version = "2.2", features = ["thumbv7-backend"] }
-rtic-monotonics = { version = "3.0", features = ["cortex-m-systick"] }
+rtic = { version = "2.4", features = ["thumbv7-backend"] }
+rtic-monotonics = { version = "3.1", features = ["cortex-m-systick"] }
 
-stm32h7xx-hal = { version = "0.16", features = ["stm32h743v", "rt"] }
+# RTIC schedules, embassy-stm32 drives the hardware, without the Embassy executor
+# (docs/architecture/flight-loop.md#board-runtime). `unstable-pac`: RTIC's `device` and the
+# panic handler use its `pac` re-export. `time-driver-tim12`: embassy-time's timer for driver
+# timeouts, named so a release can't move it onto a motor timer (#135).
+embassy-stm32 = { version = "0.6", default-features = false, features = [
+    "stm32h743vi",
+    "rt",
+    "unstable-pac",
+    "time-driver-tim12",
+] }
+# The drivers' timeouts await embassy-time timers. Its default timer queue lives in the Embassy
+# executor's tasks and fails to link without it; `generic-queue-8` holds up to 8 pending timers
+# for RTIC tasks.
+embassy-time = { version = "0.5", features = ["generic-queue-8"] }
 
 # Size-tuned: see #87 for the flash measurements behind these settings.
 [profile.release]

@@ -5,9 +5,10 @@ controller (STM32H743, Cortex-M7), on [RTIC 2](https://rtic.rs/2/book/en/). Boar
 LEDs, memory map, flash flow) comes from
 [ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery).
 
-RTIC owns scheduling; hardware access moves from `stm32h7xx-hal` to `embassy-stm32`
-([#261](https://github.com/wboayue/stable-flight/issues/261)), without the Embassy executor
-([board runtime](../../docs/architecture/flight-loop.md#board-runtime)).
+RTIC owns scheduling and `embassy-stm32` the hardware, without the Embassy executor
+([board runtime](../../docs/architecture/flight-loop.md#board-runtime)). Clocks: 400 MHz from
+HSI through PLL1, PLL1_Q at 100 MHz for SPI1 (the IMU), HSI48 for USB. Embassy's interrupts (DMA,
+`embassy-time` on TIM12) run one NVIC level above the flight task.
 
 **Status: stub.** It runs the core `FlightLoop` (`CopterGuidance` → `CopterStabilizer` →
 `TableMixer::quad_x`) at 250 Hz on the SysTick monotonic (I-cache on), with placeholder components

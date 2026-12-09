@@ -1,13 +1,19 @@
 //! Stable Flight firmware for the ARK FPV (STM32H743) — stub.
 //!
 //! Runs the core `FlightLoop` at [`LOOP_RATE_HZ`] on the SysTick monotonic with placeholder
-//! components (see [`stub`]): no sensors, no motors. Board setup (clocks, LEDs, memory map)
-//! comes from [ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery).
+//! components (see [`stub`]): no sensors, no motors. RTIC schedules the tasks; `embassy-stm32`
+//! drives the hardware, without the Embassy executor
+//! ([board runtime](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/flight-loop.md#board-runtime)).
+//! Board setup (clocks, LEDs, memory map) comes from
+//! [ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery).
 //!
 //! | Task          | Trigger                  | Prio | Role                                        |
 //! |---------------|--------------------------|------|---------------------------------------------|
 //! | `flight_step` | every [`LOOP_PERIOD_MS`] | 2    | one `FlightLoop` tick                       |
 //! | `heartbeat`   | every 1 s                | 1    | toggle green; blue = on rate, red = off     |
+//!
+//! Driver interrupts (DMA, embassy-time's TIM12) run at [`DRIVER_IRQ_PRIORITY`], above both
+//! tasks: their handlers are short and only wake whoever awaits them.
 //!
 //! A panic disables interrupts and lights red alone. The IMU data-ready interrupt will pace
 //! `flight_step` once the sensors land: TODO(#130).
@@ -21,11 +27,9 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 
-use stm32h7xx_hal::{
-    gpio::{ErasedPin, Output, PinState, PushPull},
-    pac,
-    prelude::*,
-};
+use embassy_stm32::gpio::{Level, Output, Speed};
+use embassy_stm32::interrupt::{InterruptExt, Priority};
+use embassy_stm32::pac;
 
 use rtic_monotonics::systick::prelude::*;
 
@@ -44,6 +48,11 @@ systick_monotonic!(Mono, 1_000);
 
 /// Core clock; SysTick runs from it.
 const SYS_CLOCK_HZ: u32 = 400_000_000;
+/// NVIC priority of embassy-stm32's interrupts: one level above `flight_step` (RTIC priority
+/// `p` is NVIC level `16 - p` on the H743's 4 priority bits, so `flight_step` runs at P14).
+/// Embassy's default is P0, the highest; keeping P0 to P12 free leaves room above the drivers
+/// for hard timing such as DShot (#135).
+const DRIVER_IRQ_PRIORITY: Priority = Priority::P13;
 /// Flight loop rate. The 1 kHz monotonic schedules whole milliseconds, so it must divide 1000.
 const LOOP_RATE_HZ: u32 = 250;
 const LOOP_PERIOD_MS: u32 = 1_000 / LOOP_RATE_HZ;
@@ -65,7 +74,7 @@ type Flight = FlightLoop<
     (),
 >;
 
-#[rtic::app(device = stm32h7xx_hal::pac, peripherals = true, dispatchers = [FDCAN1_IT0, FDCAN2_IT0])]
+#[rtic::app(device = embassy_stm32::pac, peripherals = false, dispatchers = [FDCAN1_IT0, FDCAN2_IT0])]
 mod app {
     use super::*;
 
@@ -80,42 +89,28 @@ mod app {
     #[local]
     struct Local {
         flight: Flight,
-        leds: [ErasedPin<Output<PushPull>>; 3],
+        leds: [Output<'static>; 3],
     }
 
     #[init]
     fn init(cx: init::Context) -> (Shared, Local) {
         let mut core = cx.core;
-        let dp: pac::Peripherals = cx.device;
         // Code runs from flash with wait states; the I-cache hides them. The D-cache stays
         // off until DMA buffers get a coherency plan.
         core.SCB.enable_icache();
         Mono::start(core.SYST, SYS_CLOCK_HZ);
 
-        let pwr = dp.PWR.constrain();
-        let vos = pwr.freeze();
-        let ccdr = dp
-            .RCC
-            .constrain()
-            .sys_ck(SYS_CLOCK_HZ.Hz())
-            .freeze(vos, &dp.SYSCFG);
+        let p = embassy_stm32::init(embassy_config());
+        // embassy-time's timer enables its interrupt at P0 and takes no priority setting.
+        // RTIC's `init` runs with interrupts off, so nothing fires before this.
+        pac::Interrupt::TIM8_BRK_TIM12.set_priority(DRIVER_IRQ_PRIORITY);
 
         // Active-low (LOW = lit): start all three HIGH (off). Red must stay on PE3: the panic
         // handler drives it directly.
-        let gpioe = dp.GPIOE.split(ccdr.peripheral.GPIOE);
         let leds = [
-            gpioe
-                .pe3
-                .into_push_pull_output_in_state(PinState::High)
-                .erase(),
-            gpioe
-                .pe4
-                .into_push_pull_output_in_state(PinState::High)
-                .erase(),
-            gpioe
-                .pe5
-                .into_push_pull_output_in_state(PinState::High)
-                .erase(),
+            Output::new(p.PE3, Level::High, Speed::Low),
+            Output::new(p.PE4, Level::High, Speed::Low),
+            Output::new(p.PE5, Level::High, Speed::Low),
         ];
 
         let mut flight = FlightLoop::new(
@@ -188,12 +183,57 @@ mod app {
             last_overruns = overruns;
 
             green_on = !green_on;
-            // PinState::Low lights an LED.
-            leds[LED_GREEN].set_state(PinState::from(!green_on));
-            leds[LED_BLUE].set_state(PinState::from(!on_rate));
-            leds[LED_RED].set_state(PinState::from(on_rate));
+            // Level::Low lights an LED.
+            leds[LED_GREEN].set_level(Level::from(!green_on));
+            leds[LED_BLUE].set_level(Level::from(!on_rate));
+            leds[LED_RED].set_level(Level::from(on_rate));
         }
     }
+}
+
+/// Clocks and driver interrupt priorities for `embassy_stm32::init`.
+///
+/// - SYSCLK: HSI 64 MHz / 4 = 16 MHz × 50 = 800 MHz VCO, P / 2 = 400 MHz ([`SYS_CLOCK_HZ`]),
+///   on VOS1; AHB and APB1-4 at / 2 = 200 MHz and 100 MHz, the H743's limits.
+/// - PLL1_Q: VCO / 8 = 100 MHz, SPI1's kernel clock (embassy's default SPI1-3 mux) for the IMU
+///   (#130).
+/// - HSI48 trimmed from USB start-of-frame (CRS), the USB kernel clock (#155).
+fn embassy_config() -> embassy_stm32::Config {
+    use embassy_stm32::rcc::{
+        AHBPrescaler, APBPrescaler, HSIPrescaler, Hsi48Config, Pll, PllDiv, PllMul, PllPreDiv,
+        PllSource, Sysclk, VoltageScale, mux,
+    };
+
+    let mut config = embassy_stm32::Config::default();
+    let rcc = &mut config.rcc;
+    rcc.hsi = Some(HSIPrescaler::DIV1);
+    rcc.csi = true;
+    rcc.hsi48 = Some(Hsi48Config {
+        sync_from_usb: true,
+    });
+    rcc.pll1 = Some(Pll {
+        source: PllSource::HSI,
+        prediv: PllPreDiv::DIV4,
+        mul: PllMul::MUL50,
+        divp: Some(PllDiv::DIV2),
+        divq: Some(PllDiv::DIV8),
+        divr: None,
+        fracn: None,
+    });
+    rcc.sys = Sysclk::PLL1_P;
+    rcc.ahb_pre = AHBPrescaler::DIV2;
+    rcc.apb1_pre = APBPrescaler::DIV2;
+    rcc.apb2_pre = APBPrescaler::DIV2;
+    rcc.apb3_pre = APBPrescaler::DIV2;
+    rcc.apb4_pre = APBPrescaler::DIV2;
+    rcc.voltage_scale = VoltageScale::Scale1;
+    rcc.mux.spi123sel = mux::Saisel::PLL1_Q;
+    rcc.mux.usbsel = mux::Usbsel::HSI48;
+
+    config.bdma_interrupt_priority = DRIVER_IRQ_PRIORITY;
+    config.dma_interrupt_priority = DRIVER_IRQ_PRIORITY;
+    config.mdma_interrupt_priority = DRIVER_IRQ_PRIORITY;
+    config
 }
 
 /// Stops everything and lights red alone (PE3 low, green/blue high), so a panic can't leave a
@@ -203,10 +243,11 @@ fn panic(_info: &PanicInfo) -> ! {
     cortex_m::interrupt::disable();
     // SAFETY: interrupts are off and this never returns, so nothing else touches GPIOE; BSRR
     // writes are atomic set/reset of the named pins only.
-    let gpioe = unsafe { &*pac::GPIOE::ptr() };
-    gpioe
-        .bsrr
-        .write(|w| w.br3().set_bit().bs4().set_bit().bs5().set_bit());
+    pac::GPIOE.bsrr().write(|w| {
+        w.set_br(3, true);
+        w.set_bs(4, true);
+        w.set_bs(5, true);
+    });
     loop {
         cortex_m::asm::wfi();
     }
