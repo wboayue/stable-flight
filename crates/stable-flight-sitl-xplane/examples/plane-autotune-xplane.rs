@@ -157,8 +157,8 @@ struct Args {
     #[arg(long)]
     step_test: bool,
 
-    /// Writes every tick (`QuadPlaneColumns`, then `sim_time_s`) to this CSV, to diagnose a run. The autotune's
-    /// results go beside it as data (`<stem>.autotune.jsonl`).
+    /// Writes every tick (`QuadPlaneColumns`, then `sim_time_s`) to this CSV, to diagnose a
+    /// run. The autotune's results go beside it as data (`<stem>.autotune.jsonl`).
     #[arg(long)]
     record: Option<String>,
 
