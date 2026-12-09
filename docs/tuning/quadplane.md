@@ -235,7 +235,9 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
     [#787](https://github.com/wboayue/stable-flight/issues/787)). So the `--step-test` pitch
     step holds only as long as a dive takes to gain the 4 m/s between `PSTAB_ASPD_TRIM` and
     `PSTAB_ASPD_MAX` on gravity alone: 2.35 s, its peak 0.8–1.1 m/s lower. The table's pitch
-    angle row is from 4 s steps. The design's verify steps still hold 4 s.
+    angle row is from 4 s steps. The design's pitch verify steps are cut the same way:
+    held 4 s, its nose-down steps peaked 17.46–17.66 m/s, 0.34–0.54 under the maximum
+    ([#799](https://github.com/wboayue/stable-flight/issues/799)).
   - **Accepted costs:** pitch rate steps overshoot 0.07 (0.03 on the #536 set, whose pitch FF
     was 0.18 against the design's 0.25), and 10° pitch steps rise 46 ms slower.
   - **Laps:** on `flights/cobra_transition_lap.csv`, roll tracking RMS falls from 8.7° to 7.2°

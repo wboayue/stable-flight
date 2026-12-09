@@ -16,8 +16,8 @@ use stable_flight::stabilizers::plane::{PlaneLoop, PlaneStabilizerConfig};
 use stable_flight::tuning::StepConfig;
 use stable_flight::tuning::StepSummary;
 use stable_flight::tuning::autotune::{
-    AutotuneAbort, AutotuneEvent, AutotuneStatus, Outcome, PLANE_RATE_STEP, PlaneAutotune,
-    PlaneEnvelope, PlaneMethod, PlaneSide, SideConfig, SideTunable, StagePlan,
+    AutotuneAbort, AutotuneEvent, AutotuneStatus, Outcome, PLANE_PITCH_STEP, PLANE_RATE_STEP,
+    PlaneAutotune, PlaneEnvelope, PlaneMethod, PlaneSide, SideConfig, SideTunable, StagePlan,
 };
 use stable_flight::tuning::{Measurement, WingDesign, WingModel};
 use stable_flight::{
@@ -918,6 +918,70 @@ fn the_cobras_pitch_step_test_stays_under_its_maximum_airspeed_through_slow_stre
             stretches_s.is_none() || stalls > 0,
             "{name}: no step stopped"
         );
+    }
+}
+
+/// How far under the maximum airspeed the Cobra's design stays over the whole run, in m/s. With
+/// its verify steps cut to the airspeed room, the runs from its own gains and from 0.3× and 3×
+/// them peak 1.15–1.77 m/s under on time and on d1's and d4's stretches. Held 4 s, the same runs
+/// peak 0.06–0.76 under, and on d1 from 0.3× and 3× pass it. 0.95 sits clear of both (#799).
+const DESIGN_AIRSPEED_MARGIN_MPS: f32 = 0.95;
+
+/// On the Titan Cobra's airspeed room the design completes under the maximum airspeed with a
+/// margin, from its own gains and from 0.3× and 3× them, on time and through #768's d1 and d4
+/// slow stretches, on the gains it designs with its verify steps held the full 4 s. Held 4 s,
+/// every row peaks within the margin, and on d1 the runs from 0.3× and 3× pass the maximum, so
+/// a candidate breaches and the stage fails `Unverified` (#799).
+#[test]
+fn the_cobras_design_stays_under_its_maximum_airspeed_through_slow_stretches() {
+    let subject = Subject::CobraAtRealFlightAirspeeds;
+    let hold = PlaneTuneHoldConfig {
+        return_radius_m: 1000.0,
+        ..subject.hold_config()
+    };
+    for (start_name, factor) in [("own", 1.0), ("x0.3", 0.3), ("x3", 3.0)] {
+        let start = scaled(subject.plane_config(), factor);
+        let envelope = PlaneEnvelope::for_plane(&start);
+        let plan = design_plan(subject, &start);
+        // Today's gains: the verify held the full 4 s, on time, where it stays under the
+        // maximum.
+        let mut full_plan = plan;
+        let PlaneMethod::Design(pitch) = &mut full_plan[1].method else {
+            unreachable!("a design's plan");
+        };
+        pitch.verify.duration_s = PLANE_PITCH_STEP.duration_s;
+        let full = design_run_on(subject, start, &full_plan);
+        check!(
+            full.events.last() == Some(&AutotuneEvent::Complete),
+            "{start_name}"
+        );
+        for (slow_name, stretches_s) in [
+            ("on time", None),
+            ("d1", Some(D1_PITCH_SLOW_S)),
+            ("d4", Some(D4_PITCH_SLOW_S)),
+        ] {
+            let name = format!("{start_name} {slow_name}");
+            let slow = stretches_s.map(|stretches_s| SlowHost {
+                from: PlaneLoop::Pitch,
+                stretches_s,
+            });
+            let run = tune_from(subject, hold, &plan, envelope, (0.0, Some(start), slow));
+            check!(
+                run.events.last() == Some(&AutotuneEvent::Complete),
+                "{name}: {:?}",
+                run.events.last()
+            );
+            check!(
+                run.max_airspeed_mps < start.max_airspeed_mps - DESIGN_AIRSPEED_MARGIN_MPS,
+                "{name}: {} m/s",
+                run.max_airspeed_mps
+            );
+            check!(run.config.0 == full.config.0, "{name}");
+            check!(
+                stretches_s.is_none() || most_pitch_stalls_in_a_row(&run) > 0,
+                "{name}: no step stopped"
+            );
+        }
     }
 }
 

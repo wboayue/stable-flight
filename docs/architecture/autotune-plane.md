@@ -34,8 +34,13 @@ Part of the [architecture overview](../../architecture.md).
     passed it (#787). Rejected: a smaller step (8° on the sim peaked 0.6–0.9 m/s under the
     maximum, the cut 1.2–1.5, and its numbers stop comparing with 10° steps'); a tighter
     airspeed settle (at 0.5 m/s the sim's hold never settled); a wider envelope (flies past
-    the airframe's maximum). The design's verify steps keep 4 s: its model is designed on
-    that step.
+    the airframe's maximum). The design's verify steps are the step test's, cut the same way
+    (#799); its model still steps the full 4 s, since the design searches from its slowest
+    time constant (1.5 s), whose step settles only after about 3.5 s: on a window cut to the
+    room no model passes there, and every design failed `NoWingDesign`. Rejected: a design
+    whose slowest time constant fits the cut window (on the sim it passed, but designed
+    other gains than the 4 s verify, and the range is the design's, not the airframe's); a
+    3 s verify (sim peaks 0.39–1.32 m/s under the maximum, against the cut's 1.15–1.77).
 * **Plane method** (`PlaneMethod::Design`, `StagePlan::plane_design`): each axis is fitted
   to a physical model in flight, its gains designed on the model, and the result checked on
   attitude steps. Each method in the comparison excited the aircraft itself, with no pilot
