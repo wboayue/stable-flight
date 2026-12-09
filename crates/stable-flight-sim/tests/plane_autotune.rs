@@ -847,10 +847,16 @@ const STEP_TEST_RUN_3_PITCH_SLOW_S: &[(f32, f32)] = &[
     (128.93, 0.1),
 ];
 
+/// How far under the maximum airspeed the Cobra's step test stays over the whole run, in m/s.
+/// With its pitch steps cut to the airspeed room the run peaks 1.26–1.59 m/s under on time and
+/// on runs 1–3; held 4 s, 0.14–0.30 under on time and on runs 1 and 3, and run 2's pass it.
+/// 0.75 sits clear of both (#787).
+const PITCH_STEP_TEST_AIRSPEED_MARGIN_MPS: f32 = 0.75;
+
 /// On the Titan Cobra's airspeed room the pitch step test measures its six steps under the
-/// maximum airspeed, on time and through each of RealFlight's slow stretches, whose dips stop
-/// steps that then run again. Held the full 4 s, run 2's stretches end the stage
-/// `AirspeedHigh` as they did in RealFlight (#787).
+/// maximum airspeed with a margin, on time and through each of RealFlight's slow stretches,
+/// whose dips stop steps that then run again. Held the full 4 s, every row peaks within the
+/// margin, and run 2's stretches end the stage `AirspeedHigh` as they did in RealFlight (#787).
 #[test]
 fn the_cobras_pitch_step_test_stays_under_its_maximum_airspeed_through_slow_stretches() {
     let subject = Subject::CobraAtRealFlightAirspeeds;
@@ -890,7 +896,7 @@ fn the_cobras_pitch_step_test_stays_under_its_maximum_airspeed_through_slow_stre
             "{name}"
         );
         check!(
-            run.max_airspeed_mps < config.max_airspeed_mps,
+            run.max_airspeed_mps < config.max_airspeed_mps - PITCH_STEP_TEST_AIRSPEED_MARGIN_MPS,
             "{name}: {} m/s",
             run.max_airspeed_mps
         );
