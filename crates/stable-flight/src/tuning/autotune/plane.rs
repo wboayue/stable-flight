@@ -9,7 +9,7 @@ use crate::math::DEG;
 use crate::stabilizers::plane::{PlaneAxisGains, PlaneLoop, PlaneStabilizerConfig};
 use crate::stabilizers::vtol::{QuadPlaneStabilizerConfig, TailsitterStabilizerConfig};
 use crate::tuning::{IdentifyConfig, ProbeConfig, StepConfig, WingDesignConfig};
-use crate::{Setpoint, Vec2, Vec3};
+use crate::{GRAVITY, Setpoint, Vec2, Vec3};
 
 /// The plane autotune: a [`Supervisor`] of a plane's roll and pitch loops ([`PlaneSide`]), on
 /// a [`PlaneStabilizer`](crate::stabilizers::plane::PlaneStabilizer) or a VTOL's plane side.
@@ -111,8 +111,9 @@ impl PlaneDesignPlan {
     /// [`PLANE_MAX_OVERSHOOT`], [`PLANE_RISE_PER_TIME_CONSTANT`], and
     /// [`PLANE_MAX_SATURATED_S`] within [`PLANE_TIME_CONSTANT_RANGE_S`] and
     /// [`PLANE_MOMENT_SHARE`] of the throw, its feedforward ending a [`PLANE_RATE_STEP`] within
-    /// [`PLANE_MAX_OVERSHOOT`] of target, the step and the stall budget
-    /// [`StepTestPlan::plane`]'s, risen within [`PLANE_VERIFY_RISE_MARGIN`] of the design's
+    /// [`PLANE_MAX_OVERSHOOT`] of target, the stall budget and the attitude step
+    /// [`StepTestPlan::plane`]'s (its pitch step held the full 4 s, not cut to the airspeed
+    /// room), risen within [`PLANE_VERIFY_RISE_MARGIN`] of the design's
     /// limit, up to 8 pairs, 4 candidates per update, from [`PLANE_STEP_SETTLE`].
     ///
     /// # Examples
@@ -138,7 +139,7 @@ impl PlaneDesignPlan {
             PlaneLoop::PitchRate | PlaneLoop::Pitch => PlaneLoop::Pitch,
         };
         let steps = StepTestPlan::plane(angle, config);
-        let verify = steps.step;
+        let verify = attitude_step(angle, config);
         Self {
             identify: IdentifyConfig {
                 amplitude: PLANE_IDENTIFY_SHARE * max_rate_radps,
@@ -211,7 +212,8 @@ pub const PLANE_ROLL_STEP: StepConfig = StepConfig {
     filter_hz: 0.0,
 };
 
-/// A plane pitch step: 10°, a climb or dive the airspeed survives at cruise thrust, held 4 s.
+/// A plane pitch step: 10°, a climb or dive the airspeed survives at cruise thrust, held 4 s
+/// where the airframe's airspeed room allows ([`StepTestPlan::plane`]).
 pub const PLANE_PITCH_STEP: StepConfig = StepConfig {
     amplitude: 10.0 * DEG,
     ..PLANE_ROLL_STEP
@@ -244,6 +246,12 @@ impl StepTestPlan {
     /// bank limit holds its roll steps to 20°, and at 30° its roll stage sank past the
     /// envelope's 40 m.
     ///
+    /// The pitch step is held no longer than a dive at its angle takes to gain, on gravity
+    /// alone, the airspeed between `config`'s trim and its maximum: pitched nose down, the wing
+    /// speeds up for as long as the step lasts, and past the maximum the envelope ends the stage
+    /// ([`PlaneEnvelope::max_airspeed_mps`]). A maximum at or below trim leaves no room: the
+    /// step's duration isn't positive and the plan fails validation.
+    ///
     /// # Examples
     ///
     /// ```
@@ -253,16 +261,23 @@ impl StepTestPlan {
     /// let config = PlaneStabilizerConfig { max_bank_rad: 0.2, ..Default::default() };
     /// assert_eq!(StepTestPlan::plane(PlaneLoop::Pitch, &config).step, PLANE_PITCH_STEP);
     /// assert_eq!(StepTestPlan::plane(PlaneLoop::Roll, &config).step.amplitude, 0.2);
+    ///
+    /// // 4 m/s over trim: a 10° dive gains that in 2.35 s on gravity alone.
+    /// let cobra = PlaneStabilizerConfig {
+    ///     trim_airspeed_mps: 14.0,
+    ///     max_airspeed_mps: 18.0,
+    ///     ..Default::default()
+    /// };
+    /// let held_s = StepTestPlan::plane(PlaneLoop::Pitch, &cobra).step.duration_s;
+    /// assert!((held_s - 2.35).abs() < 0.01);
     /// ```
     pub fn plane(target: PlaneLoop, config: &PlaneStabilizerConfig) -> Self {
-        let capped = |step: StepConfig, limit_rad: f32| StepConfig {
-            amplitude: step.amplitude.min(limit_rad),
-            ..step
-        };
         let step = match target {
             PlaneLoop::RollRate | PlaneLoop::PitchRate => PLANE_RATE_STEP,
-            PlaneLoop::Roll => capped(PLANE_ROLL_STEP, config.max_bank_rad),
-            PlaneLoop::Pitch => capped(PLANE_PITCH_STEP, config.max_pitch_rad),
+            PlaneLoop::Roll => attitude_step(PlaneLoop::Roll, config),
+            PlaneLoop::Pitch => {
+                within_airspeed_room(attitude_step(PlaneLoop::Pitch, config), config)
+            }
         };
         Self {
             step,
@@ -272,6 +287,36 @@ impl StepTestPlan {
             max_invalid: 3,
             max_stalled: 10,
         }
+    }
+}
+
+/// `target`'s attitude step ([`PLANE_ROLL_STEP`] for roll, [`PLANE_PITCH_STEP`] for pitch), no
+/// larger than `config`'s bank or pitch limit.
+fn attitude_step(target: PlaneLoop, config: &PlaneStabilizerConfig) -> StepConfig {
+    let (step, limit_rad) = match target {
+        PlaneLoop::RollRate | PlaneLoop::Roll => (PLANE_ROLL_STEP, config.max_bank_rad),
+        PlaneLoop::PitchRate | PlaneLoop::Pitch => (PLANE_PITCH_STEP, config.max_pitch_rad),
+    };
+    StepConfig {
+        amplitude: step.amplitude.min(limit_rad),
+        ..step
+    }
+}
+
+/// `step` held no longer than gravity takes to carry the airspeed from `config`'s trim to its
+/// maximum in a dive at the step's angle. Pitched nose down by the step, the wing gains at
+/// most g·sin(amplitude) of airspeed a second at its trim thrust, less the drag the speed
+/// adds. On RealFlight's Titan Cobra (trim 14, maximum 18 m/s), 10° nose-down steps gained
+/// 3.1–3.6 m/s over 4 s, and one started 0.7 m/s over trim passed 18 m/s and ended the stage.
+/// The airspeed peaked within 0.05 s of the nose coming back up, and over their first 2.5 s
+/// (past this cut's 2.35 s and that lag) they gained 2.5–2.7 m/s: under the maximum even
+/// from the top of the 1 m/s settle band (#787).
+fn within_airspeed_room(step: StepConfig, config: &PlaneStabilizerConfig) -> StepConfig {
+    let room_mps = config.max_airspeed_mps - config.trim_airspeed_mps;
+    let dive_gain_mps2 = GRAVITY * libm::sinf(step.amplitude);
+    StepConfig {
+        duration_s: step.duration_s.min(room_mps / dive_gain_mps2),
+        ..step
     }
 }
 

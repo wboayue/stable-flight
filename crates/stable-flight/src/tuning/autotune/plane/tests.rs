@@ -554,3 +554,96 @@ fn a_design_plan_reads_the_airframe() {
     check!(plan.verify == StepTestPlan::plane(PlaneLoop::Pitch, &airframe).step);
     check!(PlaneDesignPlan::for_plane(PlaneLoop::PitchRate, &airframe) == plan);
 }
+
+/// The step test's pitch step is held 4 s unless a dive at its angle would gain, on gravity
+/// alone, more airspeed than lies between trim and the maximum; the roll step keeps its 4 s.
+#[test]
+fn the_pitch_step_is_held_within_the_airspeed_room() {
+    let dive_mps2 = |amplitude_rad: f32| GRAVITY * amplitude_rad.sin();
+    // (name, trim, maximum, pitch limit, loop, held for)
+    let rows = [
+        (
+            "room for 4 s",
+            15.0,
+            25.0,
+            PLANE_PITCH_STEP.amplitude,
+            PlaneLoop::Pitch,
+            4.0,
+        ),
+        (
+            "4 m/s of room",
+            14.0,
+            18.0,
+            PLANE_PITCH_STEP.amplitude,
+            PlaneLoop::Pitch,
+            4.0 / dive_mps2(10.0 * DEG),
+        ),
+        (
+            "a 5° pitch limit's gentler dive",
+            14.0,
+            18.0,
+            5.0 * DEG,
+            PlaneLoop::Pitch,
+            4.0,
+        ),
+        (
+            "1 m/s of room",
+            14.0,
+            15.0,
+            PLANE_PITCH_STEP.amplitude,
+            PlaneLoop::Pitch,
+            1.0 / dive_mps2(10.0 * DEG),
+        ),
+        (
+            "roll",
+            14.0,
+            15.0,
+            PLANE_PITCH_STEP.amplitude,
+            PlaneLoop::Roll,
+            4.0,
+        ),
+    ];
+    for (name, trim_mps, max_mps, max_pitch_rad, target, held_s) in rows {
+        let config = PlaneStabilizerConfig {
+            trim_airspeed_mps: trim_mps,
+            max_airspeed_mps: max_mps,
+            max_pitch_rad,
+            ..config()
+        };
+        let plan = StepTestPlan::plane(target, &config);
+        check!(
+            (plan.step.duration_s - held_s).abs() < 1e-4,
+            "{name}: {}",
+            plan.step.duration_s
+        );
+        check!(plan.validate().is_ok(), "{name}");
+    }
+}
+
+/// A maximum airspeed at or below trim leaves a pitch step no time: the plan fails validation.
+#[test]
+fn a_pitch_step_without_airspeed_room_is_invalid() {
+    for max_mps in [14.0, 13.0] {
+        let config = PlaneStabilizerConfig {
+            trim_airspeed_mps: 14.0,
+            max_airspeed_mps: max_mps,
+            ..config()
+        };
+        let plan = StepTestPlan::plane(PlaneLoop::Pitch, &config);
+        check!(plan.validate().is_err(), "maximum {max_mps}");
+    }
+}
+
+/// The design verifies on the full 4 s pitch step, whatever the airspeed room: its model
+/// designs on that step.
+#[test]
+fn a_design_verifies_on_the_full_pitch_step() {
+    let config = PlaneStabilizerConfig {
+        trim_airspeed_mps: 14.0,
+        max_airspeed_mps: 18.0,
+        ..config()
+    };
+    let plan = PlaneDesignPlan::for_plane(PlaneLoop::Pitch, &config);
+    check!(plan.verify == PLANE_PITCH_STEP);
+    check!(plan.design.step_duration_s == PLANE_PITCH_STEP.duration_s);
+}

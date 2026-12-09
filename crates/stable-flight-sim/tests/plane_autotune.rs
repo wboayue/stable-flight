@@ -72,6 +72,9 @@ enum Subject {
     /// rolls further in, so holding the bank takes a steady aileron the fit from level flight
     /// doesn't see, as RealFlight's Titan Cobra does (#635).
     CobraRollingIn(f32),
+    /// The quadplane with RealFlight's Titan Cobra's airspeed room: its maximum airspeed at
+    /// [`REALFLIGHT_COBRA_MAX_PER_TRIM`] times its trim.
+    CobraAtRealFlightAirspeeds,
     Alia,
     /// The Alia 250 with this plane roll rate I.
     AliaWithRollI(f32),
@@ -88,6 +91,12 @@ const HOLDS_PAST_C_ROLL_R_SCALE: f32 = 4.0;
 /// 14 m/s (0.04–0.07 over, ending 1.02–1.04) (#635).
 const ENDS_PAST_C_ROLL_R_SCALE: f32 = 6.0;
 
+/// RealFlight's Titan Cobra's maximum airspeed over its trim: `ARSPD_FBW_MAX` 18 m/s over
+/// `PSTAB_ASPD_TRIM` 14 (`stable-flight-sitl-realflight`'s `airframes::titan_cobra`). At the
+/// sim quadplane's 15 m/s trim, 19.3 m/s: its 4 s 10° pitch steps peak at 18.7–19.0 on time,
+/// as RealFlight's peaked 0.1–0.5 m/s under the Cobra's 18 (#787).
+const REALFLIGHT_COBRA_MAX_PER_TRIM: f32 = 18.0 / 14.0;
+
 const SUBJECTS: [Subject; 4] = [
     Subject::Plane,
     Subject::Explora,
@@ -100,7 +109,9 @@ impl Subject {
         match self {
             Subject::Plane => airframes::plane().stabilizer,
             Subject::Explora | Subject::ExploraTrimmedAt(_) => self.explora().stabilizer.plane,
-            Subject::Cobra | Subject::CobraRollingIn(_) => airframes::quadplane().stabilizer.plane,
+            Subject::Cobra | Subject::CobraRollingIn(_) | Subject::CobraAtRealFlightAirspeeds => {
+                in_flight_quadplane(self).stabilizer.plane
+            }
             Subject::Alia | Subject::AliaWithRollI(_) => self.alia().stabilizer.plane,
         }
     }
@@ -115,7 +126,7 @@ impl Subject {
                 airframes::explora().guidance.plane.cruise_thrust,
                 FlightRegime::Copter,
             ),
-            Subject::Cobra | Subject::CobraRollingIn(_) => (
+            Subject::Cobra | Subject::CobraRollingIn(_) | Subject::CobraAtRealFlightAirspeeds => (
                 airframes::quadplane().guidance.plane.cruise_thrust,
                 FlightRegime::Copter,
             ),
@@ -160,6 +171,8 @@ struct Run {
     turned: bool,
     /// The plane config at the end, and at the start.
     config: (PlaneStabilizerConfig, PlaneStabilizerConfig),
+    /// The fastest airspeed, in m/s.
+    max_airspeed_mps: f32,
 }
 
 /// Flies `subject` into plane flight on its lead, hands it to the hold, then runs `plan`
@@ -221,7 +234,11 @@ fn tune_from(
                 (after_s, start, slow),
             )
         }
-        Subject::Cobra | Subject::CobraRollingIn(_) | Subject::Alia | Subject::AliaWithRollI(_) => {
+        Subject::Cobra
+        | Subject::CobraRollingIn(_)
+        | Subject::CobraAtRealFlightAirspeeds
+        | Subject::Alia
+        | Subject::AliaWithRollI(_) => {
             let airframe = in_flight_quadplane(subject);
             let plant = QuadPlanePlant::clean(airframe);
             let lead: Box<dyn Commander> = Box::new(north_line(
@@ -326,6 +343,7 @@ where
     let mut autotune = PlaneAutotune::new(plan, envelope).expect("valid plan");
     autotune.start(flight_loop).expect("armed");
     let (mut events, mut max_sink_m, mut turned) = (Vec::new(), 0.0f32, false);
+    let mut max_airspeed_mps = 0.0f32;
     let mut after_left_s = after_s;
     // Seconds since `slow`'s stage started, once it has.
     let mut slow_stage_s: Option<f32> = None;
@@ -342,6 +360,9 @@ where
         }
         flight_loop.step(tick);
         max_sink_m = max_sink_m.max(start_altitude_m - flight_loop.state().position_m.z);
+        if let Some(airspeed_mps) = flight_loop.state().airspeed_mps {
+            max_airspeed_mps = max_airspeed_mps.max(airspeed_mps);
+        }
         if let Some(event) = autotune.update(flight_loop, DT) {
             if let (Some(slow), AutotuneEvent::StageStarted(target)) = (slow, &event)
                 && *target == slow.from
@@ -368,6 +389,7 @@ where
         max_sink_m,
         turned,
         config: (side(flight_loop), start),
+        max_airspeed_mps,
     }
 }
 
@@ -553,7 +575,11 @@ fn spec_misses(subject: Subject, config: PlaneStabilizerConfig) -> Vec<String> {
             airframe.stabilizer.plane = config;
             misses_on(&TailsitterPlant::clean(airframe), steps, max_overshoot)
         }
-        Subject::Cobra | Subject::CobraRollingIn(_) | Subject::Alia | Subject::AliaWithRollI(_) => {
+        Subject::Cobra
+        | Subject::CobraRollingIn(_)
+        | Subject::CobraAtRealFlightAirspeeds
+        | Subject::Alia
+        | Subject::AliaWithRollI(_) => {
             let mut airframe = in_flight_quadplane(subject);
             airframe.stabilizer.plane = config;
             misses_on(&QuadPlanePlant::clean(airframe), steps, max_overshoot)
@@ -570,6 +596,10 @@ fn in_flight_quadplane(subject: Subject) -> airframes::QuadPlaneAirframe {
     };
     if let Subject::CobraRollingIn(scale) = subject {
         airframe.model.wing.aero.c_roll_r *= scale;
+    }
+    if let Subject::CobraAtRealFlightAirspeeds = subject {
+        let plane = &mut airframe.stabilizer.plane;
+        plane.max_airspeed_mps = REALFLIGHT_COBRA_MAX_PER_TRIM * plane.trim_airspeed_mps;
     }
     airframe.guidance.transition.min_height_m = 0.0;
     airframe.guidance.transition.plane_min_height_m = 0.0;
@@ -733,6 +763,154 @@ fn the_cobra_design_completes_through_realflights_slow_stretches() {
             run.events
         );
         check!(run.config.0 == on_time.config.0, "{name}");
+    }
+}
+
+/// RealFlight's slow stretches through the Titan Cobra's pitch step test on PR #784's three
+/// runs, as (onset, length) in s from the stage's start. On run 2 its nose-down step stopped 6
+/// times in a row and the step after passed the Cobra's 18 m/s at 109 s, failing the stage
+/// `AirspeedHigh`; the rest is each run's pacing after (#787).
+const STEP_TEST_RUN_1_PITCH_SLOW_S: &[(f32, f32)] = &[
+    (7.56, 0.5),
+    (13.13, 0.65),
+    (18.24, 0.42),
+    (21.42, 0.41),
+    (23.83, 0.56),
+    (26.37, 0.41),
+    (32.61, 0.54),
+    (33.98, 0.64),
+    (38.14, 0.61),
+    (44.33, 0.56),
+    (51.58, 0.51),
+    (55.66, 0.5),
+    (57.1, 0.5),
+    (68.71, 0.52),
+    (71.53, 0.73),
+    (78.02, 0.47),
+    (81.1, 1.12),
+    (86.63, 0.89),
+    (89.77, 0.51),
+    (93.96, 0.55),
+    (97.0, 0.92),
+    (99.49, 0.52),
+    (107.08, 0.59),
+    (114.47, 1.59),
+    (116.91, 0.42),
+    (120.38, 0.47),
+];
+
+/// [`STEP_TEST_RUN_1_PITCH_SLOW_S`] on run 2.
+const STEP_TEST_RUN_2_PITCH_SLOW_S: &[(f32, f32)] = &[
+    (0.8, 0.38),
+    (10.92, 0.47),
+    (12.03, 0.39),
+    (13.33, 0.38),
+    (14.03, 0.84),
+    (20.01, 0.19),
+    (23.77, 0.43),
+    (37.13, 0.49),
+    (51.35, 0.41),
+    (66.63, 0.47),
+    (69.79, 0.39),
+    (76.05, 0.23),
+    (78.88, 0.39),
+    (79.96, 0.92),
+    (87.58, 0.58),
+    (91.09, 0.46),
+    (97.29, 0.42),
+    (101.32, 0.42),
+    (103.95, 0.37),
+    (121.29, 0.3),
+    (123.83, 0.42),
+    (128.09, 0.12),
+];
+
+/// [`STEP_TEST_RUN_1_PITCH_SLOW_S`] on run 3.
+const STEP_TEST_RUN_3_PITCH_SLOW_S: &[(f32, f32)] = &[
+    (20.85, 0.26),
+    (21.75, 0.52),
+    (27.33, 0.5),
+    (28.45, 0.44),
+    (29.38, 0.45),
+    (31.44, 1.0),
+    (41.09, 0.66),
+    (43.31, 0.23),
+    (46.18, 0.47),
+    (49.81, 0.57),
+    (68.11, 0.75),
+    (72.62, 1.59),
+    (78.48, 0.44),
+    (93.29, 0.52),
+    (104.53, 0.24),
+    (109.1, 0.15),
+    (127.87, 0.26),
+    (128.93, 0.1),
+];
+
+/// On the Titan Cobra's airspeed room the pitch step test measures its six steps under the
+/// maximum airspeed, on time and through each of RealFlight's slow stretches, whose dips stop
+/// steps that then run again. Held the full 4 s, run 2's stretches end the stage
+/// `AirspeedHigh` as they did in RealFlight (#787).
+#[test]
+fn the_cobras_pitch_step_test_stays_under_its_maximum_airspeed_through_slow_stretches() {
+    let subject = Subject::CobraAtRealFlightAirspeeds;
+    let config = subject.plane_config();
+    let hold = PlaneTuneHoldConfig {
+        return_radius_m: 1000.0,
+        ..subject.hold_config()
+    };
+    let envelope = PlaneEnvelope::for_plane(&config);
+    for (name, stretches_s) in [
+        ("on time", None),
+        ("run 1", Some(STEP_TEST_RUN_1_PITCH_SLOW_S)),
+        ("run 2", Some(STEP_TEST_RUN_2_PITCH_SLOW_S)),
+        ("run 3", Some(STEP_TEST_RUN_3_PITCH_SLOW_S)),
+    ] {
+        let slow = stretches_s.map(|stretches_s| SlowHost {
+            from: PlaneLoop::Pitch,
+            stretches_s,
+        });
+        let run = tune_from(
+            subject,
+            hold,
+            &step_test_plan(subject),
+            envelope,
+            (0.0, None, slow),
+        );
+        check!(
+            run.events.last() == Some(&AutotuneEvent::Complete),
+            "{name}: {:?}",
+            run.events.last()
+        );
+        let pitch = measured(&run)
+            .into_iter()
+            .find(|(target, ..)| *target == PlaneLoop::Pitch);
+        check!(
+            pitch.and_then(|(_, _, steps)| steps).map(|s| s.count()) == Some(6),
+            "{name}"
+        );
+        check!(
+            run.max_airspeed_mps < config.max_airspeed_mps,
+            "{name}: {} m/s",
+            run.max_airspeed_mps
+        );
+        let stalls = run
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    AutotuneEvent::Stalled {
+                        target: PlaneLoop::Pitch,
+                        ..
+                    }
+                )
+            })
+            .count();
+        check!(
+            stretches_s.is_none() || stalls > 0,
+            "{name}: no step stopped"
+        );
     }
 }
 

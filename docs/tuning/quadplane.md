@@ -227,10 +227,15 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
     ([#777](https://github.com/wboayue/stable-flight/issues/777)). A run without a
     `complete` line gives no gains.
   - **Pitch:** stiff (53.5–55.2/s²), lightly damped (3.1–4.4/s); I 5.01 every run,
-    P 0.29–0.482 (median 0.29). The hand tune's pitch steps reached half the step. One
-    `--step-test` run's 10° nose-down step passed the Cobra's 18 m/s (`PSTAB_ASPD_MAX`) and
-    ended the run on `AirspeedHigh`, recovering to a hover; the next two held under it
-    ([#536](https://github.com/wboayue/stable-flight/issues/536)).
+    P 0.29–0.482 (median 0.29). The hand tune's pitch steps reached half the step. Held
+    4 s, 10° nose-down steps gained 3.1–3.6 m/s and peaked 0.1–0.5 m/s under the Cobra's
+    18 m/s (`PSTAB_ASPD_MAX`); a step started above trim, after a slow host stopped six in a
+    row, passed it and ended the run on `AirspeedHigh`
+    ([#536](https://github.com/wboayue/stable-flight/issues/536),
+    [#787](https://github.com/wboayue/stable-flight/issues/787)). So the `--step-test` pitch
+    step holds only as long as a dive takes to gain the 4 m/s between `PSTAB_ASPD_TRIM` and
+    `PSTAB_ASPD_MAX` on gravity alone: 2.35 s, its peak 0.6–1.0 m/s lower. The table's pitch
+    angle row is from 4 s steps. The design's verify steps still hold 4 s.
   - **Accepted costs:** pitch rate steps overshoot 0.07 (0.03 on the #536 set, whose pitch FF
     was 0.18 against the design's 0.25), and 10° pitch steps rise 46 ms slower.
   - **Laps:** on `flights/cobra_transition_lap.csv`, roll tracking RMS falls from 8.7° to 7.2°
