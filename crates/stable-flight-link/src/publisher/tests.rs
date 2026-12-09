@@ -391,6 +391,53 @@ fn sends_every_queued_autotune_report() {
     check!(autotune(received(&mut companion)) == []);
 }
 
+/// Every queued diagnostics reply goes out on the next tick, in order.
+#[test]
+fn sends_every_queued_diagnostics_reply() {
+    use crate::diagnostics::{DiagnosticsReply, RebootReply};
+
+    let loopback = Loopback::<64>::new();
+    let (fc, mut companion) = loopback.split();
+    let mut replies = Queue::<DiagnosticsReply, 4>::new();
+    let (mut host, replies) = replies.split();
+    let mut publisher =
+        LinkPublisher::new(fc, LinkPublisherConfig::default()).with_diagnostics_replies(replies);
+    let queued = [
+        DiagnosticsReply::CrashReport(None),
+        DiagnosticsReply::Reboot(RebootReply::Unsupported),
+    ];
+    for reply in queued.clone() {
+        host.enqueue(reply).unwrap();
+    }
+
+    let diagnostics = |msgs: Vec<Downlink>| -> Vec<_> {
+        msgs.into_iter()
+            .filter_map(|msg| match msg {
+                Downlink::Diagnostics(reply) => Some(reply),
+                _ => None,
+            })
+            .collect()
+    };
+    publisher.publish(&tick(MS(4), false).telemetry());
+    check!(diagnostics(received(&mut companion)) == queued);
+    publisher.publish(&tick(MS(4), false).telemetry());
+    check!(diagnostics(received(&mut companion)) == []);
+}
+
+#[test]
+fn counts_the_frames_it_sends() {
+    let loopback = Loopback::<64>::new();
+    let (fc, mut companion) = loopback.split();
+    let mut publisher = LinkPublisher::new(fc, LinkPublisherConfig::default());
+
+    publisher.publish(&tick(MS(4), false).telemetry()); // heartbeat + state + output
+    publisher.publish(&tick(MS(4), false).telemetry()); // nothing due
+
+    check!(publisher.frames_sent() == 3);
+    check!(publisher.send_errors() == 0);
+    check!(received(&mut companion).len() == 3);
+}
+
 #[test]
 fn failed_sends_are_counted_not_returned() {
     let mut publisher = LinkPublisher::new(FailingLink, LinkPublisherConfig::default());
@@ -399,6 +446,7 @@ fn failed_sends_are_counted_not_returned() {
     publisher.publish(&tick(MS(4), false).telemetry()); // nothing due
 
     check!(publisher.send_errors() == 3);
+    check!(publisher.frames_sent() == 0);
 }
 
 #[test]

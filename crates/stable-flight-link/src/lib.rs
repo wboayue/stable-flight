@@ -31,6 +31,7 @@ extern crate std;
 
 pub mod autotune;
 pub mod commander;
+pub mod diagnostics;
 pub mod fc;
 pub mod flight_log;
 mod frame;
@@ -53,7 +54,7 @@ pub use message::{
     StatusText, Uplink,
 };
 
-/// The `heapless` version [`ParamName`] and [`StatusText`] use.
+/// The `heapless` version [`ParamName`], [`StatusText`], and the diagnostics use.
 pub use heapless;
 /// The core crate whose types the messages carry.
 pub use stable_flight;

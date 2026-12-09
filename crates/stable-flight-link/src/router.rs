@@ -3,12 +3,14 @@
 use heapless::spsc::Producer;
 
 use crate::autotune::AutotuneRequest;
+use crate::diagnostics::DiagnosticsRequest;
 use crate::{Control, LinkError, LinkRx, MAX_FRAME_LEN, ParamRequest, RecvMessage, Uplink};
 
 #[cfg(test)]
 mod tests;
 
-/// What one [`UplinkRouter::poll`] did.
+/// What one [`UplinkRouter::poll`] did, or several summed
+/// ([`FcPoller::received`](crate::fc::FcPoller::received)).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RouteStats {
     /// Frames received, decoded or not.
@@ -19,9 +21,20 @@ pub struct RouteStats {
     pub dropped: usize,
 }
 
+impl RouteStats {
+    /// Both polls' counts, summed, each saturating.
+    pub fn saturating_add(self, other: RouteStats) -> RouteStats {
+        RouteStats {
+            frames: self.frames.saturating_add(other.frames),
+            decode_errors: self.decode_errors.saturating_add(other.decode_errors),
+            dropped: self.dropped.saturating_add(other.dropped),
+        }
+    }
+}
+
 /// Drains a [`LinkRx`] and routes each [`Uplink`] to its consumer's queue: params to the
 /// [`ParamServer`](crate::params::ParamServer), [`Control`] to a link-fed commander, autotune
-/// requests to the host driving the autotune.
+/// requests to the host driving the autotune, diagnostics requests to the host answering them.
 ///
 /// Reading the link is separate from any commander so params work whichever commander flies.
 /// Call [`poll`](Self::poll) between ticks, or from a receive task: the queues decouple it
@@ -55,6 +68,7 @@ pub struct UplinkRouter<'a, R> {
     params: Option<Producer<'a, ParamRequest>>,
     control: Option<Producer<'a, Control>>,
     autotune: Option<Producer<'a, AutotuneRequest>>,
+    diagnostics: Option<Producer<'a, DiagnosticsRequest>>,
     max_frames_per_poll: usize,
 }
 
@@ -62,7 +76,8 @@ impl<'a, R: LinkRx> UplinkRouter<'a, R> {
     /// A router reading `rx`, decoding at most `max_frames_per_poll` frames per
     /// [`poll`](Self::poll). Each kind of message is dropped (and counted) until a builder
     /// gives it a queue: [`with_params`](Self::with_params),
-    /// [`with_control`](Self::with_control), [`with_autotune`](Self::with_autotune).
+    /// [`with_control`](Self::with_control), [`with_autotune`](Self::with_autotune),
+    /// [`with_diagnostics`](Self::with_diagnostics).
     ///
     /// # Panics
     ///
@@ -75,6 +90,7 @@ impl<'a, R: LinkRx> UplinkRouter<'a, R> {
             params: None,
             control: None,
             autotune: None,
+            diagnostics: None,
             max_frames_per_poll,
         }
     }
@@ -95,6 +111,12 @@ impl<'a, R: LinkRx> UplinkRouter<'a, R> {
     /// Routes [`Uplink::Autotune`] requests to `autotune`, for the host driving an autotune.
     pub fn with_autotune(mut self, autotune: Producer<'a, AutotuneRequest>) -> Self {
         self.autotune = Some(autotune);
+        self
+    }
+
+    /// Routes [`Uplink::Diagnostics`] requests to `diagnostics`, for the host answering them.
+    pub fn with_diagnostics(mut self, diagnostics: Producer<'a, DiagnosticsRequest>) -> Self {
+        self.diagnostics = Some(diagnostics);
         self
     }
 
@@ -131,6 +153,7 @@ impl<'a, R: LinkRx> UplinkRouter<'a, R> {
             Uplink::Param(request) => offer(&mut self.params, request),
             Uplink::Control(control) => offer(&mut self.control, control),
             Uplink::Autotune(request) => offer(&mut self.autotune, request),
+            Uplink::Diagnostics(request) => offer(&mut self.diagnostics, request),
         }
     }
 }

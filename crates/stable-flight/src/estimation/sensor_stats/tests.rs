@@ -375,12 +375,13 @@ fn report_holds_each_sensor_in_its_row() {
 
 #[test]
 fn rejects_a_staleness_limit_that_is_not_a_positive_finite_time() {
-    let with = |set: fn(&mut SensorStatsConfig, f32), value| {
+    type Setter = fn(&mut SensorStatsConfig, f32);
+    let with = |set: Setter, value| {
         let mut config = SensorStatsConfig::default();
         set(&mut config, value);
         config
     };
-    let sections: [(&str, fn(&mut SensorStatsConfig, f32)); SENSOR_KINDS] = [
+    let sections: [(&str, Setter); SENSOR_KINDS] = [
         ("imu", |c, v| c.imu.stale_after_s = v),
         ("baro", |c, v| c.baro.stale_after_s = v),
         ("mag", |c, v| c.mag.stale_after_s = v),

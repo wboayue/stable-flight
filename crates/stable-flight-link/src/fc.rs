@@ -1,4 +1,5 @@
-//! The flight controller's side of the link, wired in one call: the param and autotune queues,
+//! The flight controller's side of the link, wired in one call: the param, autotune, and
+//! diagnostics queues,
 //! [`UplinkRouter`], [`ParamServer`], and [`LinkPublisher`]. A flight controller (a SITL example,
 //! a board) or a test gets the whole stack from [`FcLink::wire`]: the publisher is the flight
 //! loop's telemetry, and the [`FcPoller`] runs between ticks.
@@ -33,6 +34,7 @@ use stable_flight::params::Params;
 
 use crate::autotune::{AutotuneReport, AutotuneRequest};
 use crate::commander::LinkCommander;
+use crate::diagnostics::{DiagnosticsReply, DiagnosticsRequest};
 use crate::params::ParamServer;
 use crate::publisher::{LinkPublisher, LinkPublisherConfig};
 use crate::router::{RouteStats, UplinkRouter};
@@ -65,18 +67,26 @@ impl Default for FcLinkConfig {
 /// most one step per update, and the publisher drains the reports every tick.
 const AUTOTUNE_QUEUE: usize = 8;
 
+/// Size of each diagnostics queue, requests and replies (holding one fewer): a companion asks
+/// one at a time, and the publisher drains the replies every tick.
+const DIAGNOSTICS_QUEUE: usize = 4;
+
 /// Storage for the flight controller's link queues, sized `REQUESTS` (param requests), `REPLIES`
 /// (param replies), and `CONTROLS` (control messages for a [`LinkCommander`],
 /// [`wire_linked`](Self::wire_linked) only). Each is a `heapless` SPSC queue, which holds one
 /// fewer than its size: an `FcLink<32, 16>` holds 31 requests, 15 replies, and 7 control
 /// messages. It also holds the autotune requests and reports ([`FcPoller::autotune_request`],
-/// [`FcPoller::report_autotune`]). [`wire`](Self::wire) borrows it to build the stack.
+/// [`FcPoller::report_autotune`]) and the diagnostics requests and replies
+/// ([`FcPoller::diagnostics_request`], [`FcPoller::reply_diagnostics`]). [`wire`](Self::wire)
+/// borrows it to build the stack.
 pub struct FcLink<const REQUESTS: usize, const REPLIES: usize, const CONTROLS: usize = 8> {
     requests: Queue<ParamRequest, REQUESTS>,
     replies: Queue<ParamValue, REPLIES>,
     controls: Queue<Control, CONTROLS>,
     autotune_requests: Queue<AutotuneRequest, AUTOTUNE_QUEUE>,
     autotune_reports: Queue<AutotuneReport, AUTOTUNE_QUEUE>,
+    diagnostics_requests: Queue<DiagnosticsRequest, DIAGNOSTICS_QUEUE>,
+    diagnostics_replies: Queue<DiagnosticsReply, DIAGNOSTICS_QUEUE>,
 }
 
 impl<const REQUESTS: usize, const REPLIES: usize, const CONTROLS: usize>
@@ -90,6 +100,8 @@ impl<const REQUESTS: usize, const REPLIES: usize, const CONTROLS: usize>
             controls: Queue::new(),
             autotune_requests: Queue::new(),
             autotune_reports: Queue::new(),
+            diagnostics_requests: Queue::new(),
+            diagnostics_replies: Queue::new(),
         }
     }
 
@@ -144,6 +156,8 @@ impl<const REQUESTS: usize, const REPLIES: usize, const CONTROLS: usize>
             replies: &mut self.replies,
             autotune_requests: &mut self.autotune_requests,
             autotune_reports: &mut self.autotune_reports,
+            diagnostics_requests: &mut self.diagnostics_requests,
+            diagnostics_replies: &mut self.diagnostics_replies,
         };
         stack(queues, None, rx, tx, config)
     }
@@ -187,6 +201,8 @@ impl<const REQUESTS: usize, const REPLIES: usize, const CONTROLS: usize>
             replies: &mut self.replies,
             autotune_requests: &mut self.autotune_requests,
             autotune_reports: &mut self.autotune_reports,
+            diagnostics_requests: &mut self.diagnostics_requests,
+            diagnostics_replies: &mut self.diagnostics_replies,
         };
         let (poller, publisher) = stack(queues, Some(to_commander), rx, tx, config);
         (poller, publisher, LinkCommander::new(from_router))
@@ -199,6 +215,8 @@ struct Queues<'a, const REQUESTS: usize, const REPLIES: usize> {
     replies: &'a mut Queue<ParamValue, REPLIES>,
     autotune_requests: &'a mut Queue<AutotuneRequest, AUTOTUNE_QUEUE>,
     autotune_reports: &'a mut Queue<AutotuneReport, AUTOTUNE_QUEUE>,
+    diagnostics_requests: &'a mut Queue<DiagnosticsRequest, DIAGNOSTICS_QUEUE>,
+    diagnostics_replies: &'a mut Queue<DiagnosticsReply, DIAGNOSTICS_QUEUE>,
 }
 
 /// The poller and publisher over `queues`, routing control messages to `control` when given.
@@ -213,9 +231,12 @@ fn stack<'a, R: LinkRx, T: LinkTx, const REQUESTS: usize, const REPLIES: usize>(
     let (to_publisher, from_server) = queues.replies.split();
     let (to_host, from_link) = queues.autotune_requests.split();
     let (report, to_send) = queues.autotune_reports.split();
+    let (diagnostics_to_host, diagnostics_from_link) = queues.diagnostics_requests.split();
+    let (reply, reply_to_send) = queues.diagnostics_replies.split();
     let mut router = UplinkRouter::new(rx, config.max_frames_per_poll)
         .with_params(to_server)
-        .with_autotune(to_host);
+        .with_autotune(to_host)
+        .with_diagnostics(diagnostics_to_host);
     if let Some(control) = control {
         router = router.with_control(control);
     }
@@ -224,10 +245,14 @@ fn stack<'a, R: LinkRx, T: LinkTx, const REQUESTS: usize, const REPLIES: usize>(
         server: ParamServer::new(from_router, to_publisher, config.max_writes_per_poll),
         autotune_requests: from_link,
         autotune_reports: report,
+        diagnostics_requests: diagnostics_from_link,
+        diagnostics_replies: reply,
+        received: RouteStats::default(),
     };
     let publisher = LinkPublisher::new(tx, config.publisher)
         .with_param_replies(from_server)
-        .with_autotune_reports(to_send);
+        .with_autotune_reports(to_send)
+        .with_diagnostics_replies(reply_to_send);
     (poller, publisher)
 }
 
@@ -240,13 +265,18 @@ impl<const REQUESTS: usize, const REPLIES: usize, const CONTROLS: usize> Default
 }
 
 /// The between-ticks half of an [`FcLink`]: reads the link (queuing control messages for the
-/// [`LinkCommander`], if wired), then serves params. It also carries autotune requests to the
-/// host and its reports back to the publisher.
+/// [`LinkCommander`], if wired), then serves params. It also carries autotune and diagnostics
+/// requests to the host and its answers back to the publisher, and counts what it received
+/// ([`received`](Self::received)).
 pub struct FcPoller<'a, R> {
     router: UplinkRouter<'a, R>,
     server: ParamServer<'a>,
     autotune_requests: Consumer<'a, AutotuneRequest>,
     autotune_reports: Producer<'a, AutotuneReport>,
+    diagnostics_requests: Consumer<'a, DiagnosticsRequest>,
+    diagnostics_replies: Producer<'a, DiagnosticsReply>,
+    /// What every poll received, summed.
+    received: RouteStats,
 }
 
 impl<R: LinkRx> FcPoller<'_, R> {
@@ -258,8 +288,18 @@ impl<R: LinkRx> FcPoller<'_, R> {
     /// The link failed to receive; param requests already queued are still served.
     pub fn poll(&mut self, params: &mut impl Params) -> Result<RouteStats, R::Error> {
         let routed = self.router.poll();
+        if let Ok(stats) = &routed {
+            self.received = self.received.saturating_add(*stats);
+        }
         self.server.poll(params);
         routed
+    }
+
+    /// What every [`poll`](Self::poll) received since wiring, summed (saturating): the link's
+    /// side of a [`LinkHealth`](crate::diagnostics::LinkHealth). A poll the transport failed
+    /// mid-way counts nothing.
+    pub fn received(&self) -> RouteStats {
+        self.received
     }
 
     /// The oldest autotune request [`poll`](Self::poll) received, for the host to act on
@@ -302,5 +342,48 @@ impl<R: LinkRx> FcPoller<'_, R> {
     /// publisher hasn't run for several reports), dropping it.
     pub fn report_autotune(&mut self, report: AutotuneReport) -> bool {
         self.autotune_reports.enqueue(report).is_ok()
+    }
+
+    /// The oldest diagnostics request [`poll`](Self::poll) received, for the host to answer
+    /// with [`reply_diagnostics`](Self::reply_diagnostics) (see [`crate::diagnostics`]). A host
+    /// that never takes them drops new ones once the queue fills, and the companion's request
+    /// goes unanswered.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use stable_flight_link::diagnostics::{DiagnosticsReply, DiagnosticsRequest, RebootReply};
+    /// use stable_flight_link::fc::FcLink;
+    /// use stable_flight_link::loopback::Loopback;
+    /// use stable_flight_link::stable_flight::stabilizers::copter::{
+    ///     CopterStabilizer, CopterStabilizerConfig,
+    /// };
+    /// use stable_flight_link::{MAX_FRAME_LEN, SendMessage, Uplink};
+    ///
+    /// let loopback = Loopback::<16>::new();
+    /// let (mut companion, fc_end) = loopback.split();
+    /// let (rx, tx) = fc_end.into_halves();
+    /// let mut link = FcLink::<16, 8>::new();
+    /// let (mut poller, _publisher) = link.wire(rx, tx);
+    /// let mut stabilizer = CopterStabilizer::new(CopterStabilizerConfig::default());
+    ///
+    /// let reboot = Uplink::Diagnostics(DiagnosticsRequest::Reboot { to_bootloader: false });
+    /// companion.send_message(&reboot, &mut [0u8; MAX_FRAME_LEN]).unwrap();
+    /// poller.poll(&mut stabilizer).unwrap();
+    /// let request = poller.diagnostics_request();
+    /// assert_eq!(request, Some(DiagnosticsRequest::Reboot { to_bootloader: false }));
+    ///
+    /// // A simulator can't reboot.
+    /// assert!(poller.reply_diagnostics(DiagnosticsReply::Reboot(RebootReply::Unsupported)));
+    /// assert_eq!(poller.received().frames, 1);
+    /// ```
+    pub fn diagnostics_request(&mut self) -> Option<DiagnosticsRequest> {
+        self.diagnostics_requests.dequeue()
+    }
+
+    /// Queues `reply` for the publisher's next tick; `false` if the queue is full (the
+    /// publisher hasn't run for several replies), dropping it.
+    pub fn reply_diagnostics(&mut self, reply: DiagnosticsReply) -> bool {
+        self.diagnostics_replies.enqueue(reply).is_ok()
     }
 }

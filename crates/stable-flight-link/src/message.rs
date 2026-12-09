@@ -10,6 +10,7 @@ use stable_flight::{
 };
 
 use crate::autotune::{AutotuneReport, AutotuneRequest};
+use crate::diagnostics::{DiagnosticsReply, DiagnosticsRequest};
 use crate::frame::{Message, sealed::Sealed};
 
 #[cfg(test)]
@@ -100,6 +101,9 @@ pub enum Uplink {
     Param(ParamRequest),
     /// Start or stop an autotune; answered with [`Downlink::Autotune`] reports.
     Autotune(AutotuneRequest),
+    /// Ask for a health or crash report, or a reboot; answered with one
+    /// [`Downlink::Diagnostics`]. See [`crate::diagnostics`].
+    Diagnostics(DiagnosticsRequest),
 }
 
 /// Flight controller → companion/host.
@@ -124,10 +128,6 @@ pub enum Uplink {
 /// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "no heap to box a Record in no_std; a message lives on the stack for one encode"
-)]
 pub enum Downlink {
     /// Flight controller status.
     Heartbeat {
@@ -163,6 +163,8 @@ pub enum Downlink {
     /// An autotune's progress: one report per step of the run, and the answers to an
     /// [`Uplink::Autotune`].
     Autotune(AutotuneReport),
+    /// The answer to an [`Uplink::Diagnostics`].
+    Diagnostics(DiagnosticsReply),
 }
 
 impl Sealed for Uplink {}
