@@ -12,7 +12,11 @@ README owns its usage.
   `.workspace = true`.
 - `firmware/<board>` is excluded from the workspace: each board is its own nested workspace
   (own target, profiles, committed `Cargo.lock`). Run cargo from the board directory or use the
-  `fw-*` recipes; root `fmt`/`clippy` don't reach it.
+  `fw-*` recipes; root `fmt`/`clippy` don't reach it. In firmware RTIC 2 owns scheduling (tasks,
+  priorities, what paces them, channels between tasks) and `embassy-stm32` owns the
+  hardware (drivers, awaited inside RTIC tasks); never the Embassy executor
+  ([board runtime](docs/architecture/flight-loop.md#board-runtime); the port is
+  [#261](https://github.com/wboayue/stable-flight/issues/261)).
 - Run every command from the repo root: examples and binaries resolve across the workspace, and
   `flights/*.csv` paths are root-relative.
 - `docs/tuning/` holds the tuning guides, one per airframe type. A tuning change to an
