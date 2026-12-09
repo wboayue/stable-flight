@@ -216,11 +216,13 @@ fn reports_each_sensor_from_its_readings() {
 #[test]
 fn a_sensor_goes_stale_past_its_limit() {
     // (sensor, frame reading it, ticks of 10 ms after the reading, healthy): each limit's
-    // rows sit a tick either side of it, clear of its f32 rounding.
+    // rows sit a tick either side of it, clear of its f32 rounding; the barometer's 0.5 s is
+    // exact in f32, so a row on it pins the limit as included.
     let rows = [
         (SensorKind::Imu, every_sensor(), 9, true),
         (SensorKind::Imu, every_sensor(), 11, false),
         (SensorKind::Baro, baro(1.0), 49, true),
+        (SensorKind::Baro, baro(1.0), 50, true),
         (SensorKind::Baro, baro(1.0), 51, false),
         (SensorKind::Mag, every_sensor(), 49, true),
         (SensorKind::Mag, every_sensor(), 51, false),
@@ -298,7 +300,7 @@ fn rate_counts_the_readings_in_the_last_second() {
 }
 
 #[test]
-fn a_stalled_loop_reads_a_low_rate() {
+fn a_stall_stretches_the_window_it_closes_and_reads_low_in_the_next() {
     let mut stats = SensorStats::default();
     stats.update(ms(0), &baro(1.0));
     for _ in 1..100 {

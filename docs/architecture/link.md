@@ -30,9 +30,7 @@ translates to MAVLink in `std` code.
 On the flight controller, reading the link is separate from commanding: `UplinkRouter` drains
 `LinkRx` between ticks and routes each uplink to a bounded queue (params to the `ParamServer`,
 `Control` to a link-fed commander, autotune and diagnostics requests to the host), so params
-work whichever
-commander flies. `LinkPublisher` is
-the `TelemetryPublisher` that owns `LinkTx`.
+work whichever commander flies. `LinkPublisher` is the `TelemetryPublisher` that owns `LinkTx`.
 
 On the companion, `stable-flight-bridge` presents the flight controller as MAVLink system 1,
 component 1, so MAVLink never runs on the board. It is a pure state machine (messages in,
