@@ -64,6 +64,8 @@ Cobra), #537 (X-Plane Alia), #540 (Alia hover).
 6. **Laps:** the airframe's waypoint laps (`flights/<airframe>_*lap*.csv`) on the branch and
    on `main` (build `main` in a throwaway worktree with its own `CARGO_TARGET_DIR`).
    `lap_stats` on their CSVs prints the lap table (`--format json`: the same as data). Compare
+   laps only on the same `clock`: an X-Plane recording made before its examples wrote
+   `sim_time_s` is timed by `wall_s`, about 1.1× apart in plane time. Compare
    peak sink in plane against `PGUID_SINK_MAX` + 0.25 (it reads `climb_mps`; on X-Plane,
    altitude over `wall_s` sinks faster, as X-Plane's clock runs ahead,
    [finding](../../../docs/findings/xplane-sim-clock-runs-fast.md), and `climb_mps` carries
