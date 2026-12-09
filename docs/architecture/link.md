@@ -29,7 +29,8 @@ translates to MAVLink in `std` code.
 
 On the flight controller, reading the link is separate from commanding: `UplinkRouter` drains
 `LinkRx` between ticks and routes each uplink to a bounded queue (params to the `ParamServer`,
-`Control` to a link-fed commander, autotune requests to the host), so params work whichever
+`Control` to a link-fed commander, autotune and diagnostics requests to the host), so params
+work whichever
 commander flies. `LinkPublisher` is
 the `TelemetryPublisher` that owns `LinkTx`.
 
@@ -102,6 +103,36 @@ and a disarm reverts.
   answered `IN_PROGRESS` was rejected: QGC's generic plugin keeps such a command pending and
   fails the next send. Imitating ArduPilot's AUTOTUNE flight mode was rejected too: it needs
   the heartbeat to claim to be ArduPilot. QGC sends the commands from a MAVLink Actions file.
+
+### Diagnostics over the link
+
+A companion, or an agent judging a bench check or a flight, asks the flight controller how it
+is doing (`DiagnosticsRequest::Health`), why it last reset (`CrashReport`), or for a reboot
+(`Reboot { to_bootloader }`), and gets one `Downlink::Diagnostics` back. The host takes the
+requests from `FcPoller::diagnostics_request` between ticks and answers with
+`FcPoller::reply_diagnostics`; the publisher sends the answer on its next tick, as autotune
+reports go.
+
+* **On request only.** No periodic report: a companion restarting mid-flight asks again, and
+  the downlink's bandwidth stays with the state stream.
+* **The report is split between core and the link.** Core computes what it owns: each
+  sensor's `SensorStatus` (present, enabled, healthy, as MAVLink's `SYS_STATUS` bitmaps; rate,
+  age, unusable readings) from `SensorStats`, which `Fused` and `Sensed` feed from every
+  `SensorFrame` so a board and SITL both get it; `EstimatorHealth`; and the `ArmBlockers`,
+  the parts of the estimate `EstimatorFailsafe` won't arm without. The link's `HealthReport`
+  carries those beside what core doesn't own: task timing (runs, target and measured rate,
+  longest run, overruns, slips, as ArduPilot's `AP_Scheduler` keeps per task), bus and link
+  counters, versions, and uptime, which the host fills. As `TelemetryRecord` in core and
+  `Record` on the link, one source serves the simulator, SITL, and the board, without board
+  concepts in core. Rejected: all in core, which would gain task names, link counters, and
+  capacities it doesn't own; all in the link, which would compute the arm blockers apart from
+  the arm gate, and leave sim tests unable to read them without the link.
+* **Fixed size, one frame.** Tasks and buses are bounded lists (6 and 3 rows), the version and
+  a panic's file bounded strings; the largest report is 376 of `MAX_FRAME_LEN`'s 384 bytes (a
+  test checks it). A row more needs the frame bigger, or the report split.
+* **Reboots are refused while armed,** with no override (ArduPilot's
+  `GCS_MAVLINK::handle_preflight_reboot` reboots armed on a force value), and a host that
+  can't reboot (a simulator) answers `Unsupported`.
 
 ## Link Failsafe
 
