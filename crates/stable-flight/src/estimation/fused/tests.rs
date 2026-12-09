@@ -58,6 +58,32 @@ fn each_frame_reaches_the_estimator_on_the_tick_it_was_sampled() {
 }
 
 #[test]
+fn counts_each_frame_before_the_estimator_fuses_it() {
+    use crate::estimation::{SensorConfig, SensorKind, SensorStatsConfig};
+    let mut source = Fused::new(CountingSensors::default(), PassThrough::default());
+    check!(!source.sensor_stats().status(SensorKind::Baro).present);
+
+    source.state(Duration::ZERO);
+    source.state(Duration::from_millis(4));
+    let baro = source.sensor_stats().status(SensorKind::Baro);
+    check!(baro.samples == 2);
+    check!(baro.healthy);
+    check!(!source.sensor_stats().status(SensorKind::Imu).present);
+
+    let config = SensorStatsConfig {
+        baro: SensorConfig {
+            enabled: false,
+            stale_after_s: 0.5,
+        },
+        ..SensorStatsConfig::default()
+    };
+    let stats = SensorStats::new(config).expect("valid config");
+    let source =
+        Fused::new(CountingSensors::default(), PassThrough::default()).with_sensor_stats(stats);
+    check!(!source.sensor_stats().status(SensorKind::Baro).enabled);
+}
+
+#[test]
 fn a_flight_loop_passes_the_priming_zero_and_every_tick_to_both_halves() {
     let tick = Duration::from_millis(4);
     let vehicle = ComposedVehicle::new(
