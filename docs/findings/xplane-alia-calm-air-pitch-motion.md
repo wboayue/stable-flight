@@ -1,4 +1,4 @@
-# X-Plane's Alia 250 moves in pitch in calm air, unforced by its pusher, its pitch, or its frame timing
+# X-Plane's Alia 250 moves in pitch in calm air; level at 50 m/s, its pusher, pitch, and frame timing don't drive it
 
 **Measured:** 2026-12-08, X-Plane 12, Alia 250, Oceano (L52), `quadplane-auto-xplane` on the
 transition lap with a hold over home, flown twice: once in X-Plane's weather, which had no wind
