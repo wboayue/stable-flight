@@ -87,7 +87,9 @@ fn times_plane_flight() {
     let mut ticks = vec![copter; 10];
     ticks.extend(plane_profile(20.0, |_| 100.0));
     ticks.extend([copter; 10]);
-    assert_relative_eq!(stats(&ticks).plane_s, 20.0, epsilon = 1e-3);
+    let stats = stats(&ticks);
+    check!(stats.clock == Clock::Wall);
+    assert_relative_eq!(stats.plane_s, 20.0, epsilon = 1e-3);
 }
 
 /// Peak sink is the fastest mean vertical speed over a 0.5 s window, down positive; climbing
@@ -283,6 +285,7 @@ fn rejects_laps_without_plane_flight() {
 #[test]
 fn formats_a_table_row() {
     let stats = LapStats {
+        clock: Clock::Sim,
         plane_s: 426.2,
         peak_sink_mps: 3.524,
         handoff_dip_m: Some(4.04),
@@ -293,7 +296,7 @@ fn formats_a_table_row() {
     };
     check!(
         table_row(&run_name(Path::new("runs/537-tB.csv")), &stats)
-            == "| 537-tB | 426 s | 3.52 m/s | 4.0 m | 1.70° / 0.59° | 22.2° | 0.16 m |"
+            == "| 537-tB | sim | 426 s | 3.52 m/s | 4.0 m | 1.70° / 0.59° | 22.2° | 0.16 m |"
     );
     let descent = LapStats {
         handoff_dip_m: None,
@@ -310,6 +313,7 @@ fn formats_a_table_row() {
 #[test]
 fn machine_formats_carry_the_table_numbers() {
     let laid = LapStats {
+        clock: Clock::Sim,
         plane_s: 426.2,
         peak_sink_mps: 3.524,
         handoff_dip_m: Some(4.04),
@@ -322,12 +326,17 @@ fn machine_formats_carry_the_table_numbers() {
         handoff_dip_m: None,
         ..laid
     };
-    for stats in [laid, descent] {
+    let on_the_wall = LapStats {
+        clock: Clock::Wall,
+        ..laid
+    };
+    for stats in [laid, descent, on_the_wall] {
         let markdown = table_row("537-tB", &stats);
         let mut output = Output::new(Format::Json, TABLE_HEADER);
         let line = output.row("537-tB", &markdown, &stats.fields());
         let values: serde_json::Value = serde_json::from_str(&line).expect("JSON");
         check!(values["run"] == "537-tB");
+        check!(values["clock"] == stats.clock.name());
         check!(values["handoff_dip_m"].is_null() == stats.handoff_dip_m.is_none());
         check!(
             table_row("537-tB", &from_json(&values)) == markdown,
@@ -340,7 +349,13 @@ fn machine_formats_carry_the_table_numbers() {
 fn from_json(values: &serde_json::Value) -> LapStats {
     let number = |name: &str| values[name].as_f64().map(|value| value as f32);
     let required = |name: &str| number(name).expect(name);
+    let clock = match values["clock"].as_str() {
+        Some("sim") => Clock::Sim,
+        Some("wall") => Clock::Wall,
+        other => panic!("clock {other:?}"),
+    };
     LapStats {
+        clock,
         plane_s: required("plane_s"),
         peak_sink_mps: required("peak_sink_mps"),
         handoff_dip_m: number("handoff_dip_m"),
@@ -414,8 +429,39 @@ fn times_a_recording_by_its_simulator_clock() {
 
     let recording = Recording::parse(&recorded::csv(x_plane, &ticks)).expect("a recording");
     let stats = LapStats::from_recording(&recording).expect("lap stats");
+    check!(stats.clock == Clock::Sim);
     assert_relative_eq!(stats.plane_s, 1.1, epsilon = 1e-3);
     assert_relative_eq!(stats.peak_sink_mps, 5.0, epsilon = 1e-3);
+}
+
+/// A non-finite simulator time in any row, the first plane row's or a later one's, fails the
+/// lap rather than reading a NaN plane time or no sink, or mixing in `wall_s`.
+#[test]
+fn rejects_a_non_finite_simulator_time() {
+    use stable_flight::{FlightMode, Vec3};
+    use stable_flight_sitl::recorder::{QuadPlaneColumns, SimTimeColumns};
+
+    let ticks = vec![recorded::tick(FlightMode::Plane, Vec3::new(0.0, 0.0, 50.0)); 4];
+    // (row whose time is bad, its time)
+    let rows = [(0, f32::NAN), (2, f32::NAN), (3, f32::INFINITY)];
+    for (bad_row, bad_time_s) in rows {
+        let mut row = 0;
+        let x_plane = SimTimeColumns::new(QuadPlaneColumns, move || {
+            let time_s = if row == bad_row {
+                bad_time_s
+            } else {
+                100.0 + TICK_S * row as f32
+            };
+            row += 1;
+            time_s
+        });
+        let recording = Recording::parse(&recorded::csv(x_plane, &ticks)).expect("a recording");
+        let result = LapStats::from_recording(&recording);
+        check!(
+            matches!(result, Err(LapError::NonFiniteSimTime(n)) if n == bad_row + 1),
+            "row {bad_row}: {result:?}"
+        );
+    }
 }
 
 /// A recording with its run metadata beside it (`<stem>.meta.json`) reads as one without.

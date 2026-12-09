@@ -5,6 +5,9 @@
 //! Per CSV, over the rows in plane mode (`mode` 1), timed by the simulator's clock
 //! (`sim_time_s`) where the recording has it (X-Plane's examples), by `wall_s` otherwise:
 //!
+//! - **Clock:** which one timed the lap, `sim` or `wall`. On X-Plane the two run about 1.1×
+//!   apart (`docs/findings/xplane-sim-clock-runs-fast.md`), so compare laps on the same clock.
+//!   A non-finite `sim_time_s` cell is an error, not a fallback to `wall_s`.
 //! - **Plane time:** first plane row to last, in s.
 //! - **Peak sink:** the fastest mean vertical speed (`climb_mps`) over a trailing 0.5 s window,
 //!   in m/s, down positive (compare against guidance's `PGUID_SINK_MAX`, which limits the same
@@ -24,7 +27,8 @@
 //! - **Peak bank:** the largest |roll|, in degrees.
 //! - **Touchdown:** horizontal distance from the first row to the last armed row, in m.
 //!
-//! CSV and JSON (`stable_flight_tools::report`) name them `run` (the file stem), `plane_s`,
+//! CSV and JSON (`stable_flight_tools::report`) name them `run` (the file stem), `clock`,
+//! `plane_s`,
 //! `peak_sink_mps`, `handoff_dip_m` (empty or `null` for none), `roll_rms_deg`,
 //! `pitch_rms_deg`, `peak_bank_deg`, and `touchdown_m`. A non-finite figure (markdown's `NaN`)
 //! is also empty or `null`.
@@ -77,11 +81,33 @@ enum LapError {
     NoPlaneFlight,
     #[error("never armed")]
     NeverArmed,
+    #[error("non-finite sim_time_s in data row {0}")]
+    NonFiniteSimTime(usize),
+}
+
+/// The clock a lap was timed by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Clock {
+    /// The simulator's, `sim_time_s`.
+    Sim,
+    /// The host's, `wall_s`.
+    Wall,
+}
+
+impl Clock {
+    /// The name the table, CSV, and JSON give it.
+    fn name(self) -> &'static str {
+        match self {
+            Clock::Sim => "sim",
+            Clock::Wall => "wall",
+        }
+    }
 }
 
 /// One lap's metrics; see the module docs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct LapStats {
+    clock: Clock,
     plane_s: f32,
     peak_sink_mps: f32,
     handoff_dip_m: Option<f32>,
@@ -125,8 +151,8 @@ fn read(path: &Path) -> Result<LapStats, LapError> {
 
 /// The markdown table's header and separator, one column per [`table_row`] cell.
 const TABLE_HEADER: &str =
-    "| Lap | Plane | Peak sink in plane | Handoff dip | Roll / pitch RMS | Peak bank | Touchdown |
-|---|---|---|---|---|---|---|";
+    "| Lap | Clock | Plane | Peak sink in plane | Handoff dip | Roll / pitch RMS | Peak bank | Touchdown |
+|---|---|---|---|---|---|---|---|";
 
 /// One markdown table row, in [`TABLE_HEADER`]'s order.
 fn table_row(name: &str, stats: &LapStats) -> String {
@@ -134,7 +160,8 @@ fn table_row(name: &str, stats: &LapStats) -> String {
         .handoff_dip_m
         .map_or_else(|| "—".to_owned(), |dip_m| format!("{dip_m:.1} m"));
     format!(
-        "| {name} | {:.0} s | {:.2} m/s | {dip} | {:.2}° / {:.2}° | {:.1}° | {:.2} m |",
+        "| {name} | {} | {:.0} s | {:.2} m/s | {dip} | {:.2}° / {:.2}° | {:.1}° | {:.2} m |",
+        stats.clock.name(),
         stats.plane_s,
         stats.peak_sink_mps,
         stats.roll_rms_deg,
@@ -149,6 +176,7 @@ impl LapStats {
     fn fields(&self) -> Fields {
         let field = |name: &str, value: f32| (name.to_owned(), json_number(value));
         vec![
+            ("clock".to_owned(), self.clock.name().into()),
             field("plane_s", self.plane_s),
             field("peak_sink_mps", self.peak_sink_mps),
             (
@@ -184,7 +212,7 @@ struct Sample {
 
 impl LapStats {
     fn from_recording(recording: &Recording) -> Result<Self, LapError> {
-        let samples = samples(recording)?;
+        let (clock, samples) = samples(recording)?;
         let plane: Vec<Sample> = samples.iter().copied().filter(|s| s.plane).collect();
         let (Some(handoff), Some(last_plane)) = (plane.first(), plane.last()) else {
             return Err(LapError::NoPlaneFlight);
@@ -200,6 +228,7 @@ impl LapStats {
             .filter(|s| s.sp_roll_rad.is_finite() && s.sp_pitch_rad.is_finite())
             .collect();
         Ok(Self {
+            clock,
             plane_s: last_plane.time_s - handoff.time_s,
             peak_sink_mps: peak_sink_mps(&plane),
             handoff_dip_m: handoff_dip_m(&plane),
@@ -215,10 +244,10 @@ impl LapStats {
     }
 }
 
-/// Each row's metric columns, in time order, timed by the simulator's clock where recorded.
-fn samples(recording: &Recording) -> Result<Vec<Sample>, LapError> {
+/// Each row's metric columns, in time order, and the clock that timed them ([`row_times_s`]).
+fn samples(recording: &Recording) -> Result<(Clock, Vec<Sample>), LapError> {
     let column = |name| recording.require(name);
-    let sim_times_s = recording.sim_time_s();
+    let (clock, times_s) = row_times_s(recording)?;
     let armed = column("armed")?;
     let mode = column("mode")?;
     let altitude = column("altitude")?;
@@ -226,12 +255,12 @@ fn samples(recording: &Recording) -> Result<Vec<Sample>, LapError> {
     let (roll, pitch) = (column("roll")?, column("pitch")?);
     let (sp_roll, sp_pitch) = (column("sp_roll")?, column("sp_pitch")?);
     let (north, east) = (column("north_m")?, column("east_m")?);
-    Ok(recording
+    let samples = recording
         .rows()
         .iter()
-        .enumerate()
-        .map(|(i, row)| Sample {
-            time_s: sim_times_s.as_ref().map_or(row[0], |times_s| times_s[i]),
+        .zip(times_s)
+        .map(|(row, time_s)| Sample {
+            time_s,
             armed: row[armed] == 1.0,
             plane: row[mode] == PLANE_MODE,
             altitude_m: row[altitude],
@@ -243,7 +272,21 @@ fn samples(recording: &Recording) -> Result<Vec<Sample>, LapError> {
             north_m: row[north],
             east_m: row[east],
         })
-        .collect())
+        .collect();
+    Ok((clock, samples))
+}
+
+/// Each row's time, in s, and its clock: `sim_time_s` where recorded, else `wall_s`.
+fn row_times_s(recording: &Recording) -> Result<(Clock, Vec<f32>), LapError> {
+    let Some(sim_times_s) = recording.sim_time_s() else {
+        let wall_times_s = recording.rows().iter().map(|row| row[0]).collect();
+        return Ok((Clock::Wall, wall_times_s));
+    };
+    // Falling back to `wall_s` would mix clocks within the lap.
+    if let Some(index) = sim_times_s.iter().position(|time_s| !time_s.is_finite()) {
+        return Err(LapError::NonFiniteSimTime(index + 1));
+    }
+    Ok((Clock::Sim, sim_times_s))
 }
 
 /// The fastest mean sink over a trailing [`SINK_WINDOW_S`], down positive, in m/s; 0 when it
