@@ -648,16 +648,41 @@ fn a_pitch_step_without_airspeed_room_is_invalid() {
     }
 }
 
-/// The design verifies on the full 4 s pitch step, whatever the airspeed room: its model
-/// designs on that step.
+/// The design verifies on the step test's pitch step, cut to the airspeed room, while its
+/// model steps the full 4 s: on a window cut to the room no model settles at the design's
+/// slowest time constant (#799).
 #[test]
-fn a_design_verifies_on_the_full_pitch_step() {
-    let config = PlaneStabilizerConfig {
-        trim_airspeed_mps: 14.0,
-        max_airspeed_mps: 18.0,
-        ..config()
-    };
-    let plan = PlaneDesignPlan::for_plane(PlaneLoop::Pitch, &config);
-    check!(plan.verify == PLANE_PITCH_STEP);
-    check!(plan.design.step_duration_s == PLANE_PITCH_STEP.duration_s);
+fn a_design_verifies_within_the_airspeed_room_on_a_full_model_step() {
+    // (name, trim, maximum, verify held for)
+    let rows = [
+        ("room for 4 s", 15.0, 25.0, PLANE_PITCH_STEP.duration_s),
+        (
+            "4 m/s of room",
+            14.0,
+            18.0,
+            4.0 / (GRAVITY * (10.0 * DEG).sin()),
+        ),
+    ];
+    for (name, trim_mps, max_mps, held_s) in rows {
+        let config = PlaneStabilizerConfig {
+            trim_airspeed_mps: trim_mps,
+            max_airspeed_mps: max_mps,
+            ..config()
+        };
+        let plan = PlaneDesignPlan::for_plane(PlaneLoop::Pitch, &config);
+        check!(
+            plan.verify == StepTestPlan::plane(PlaneLoop::Pitch, &config).step,
+            "{name}"
+        );
+        check!(
+            (plan.verify.duration_s - held_s).abs() < 1e-4,
+            "{name}: {}",
+            plan.verify.duration_s
+        );
+        check!(
+            plan.design.step_duration_s == PLANE_PITCH_STEP.duration_s,
+            "{name}"
+        );
+        check!(plan.validate().is_ok(), "{name}");
+    }
 }

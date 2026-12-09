@@ -84,7 +84,8 @@ pub struct PlaneDesignPlan {
     pub identify: IdentifyConfig,
     /// The design's targets and the limits its model flies under.
     pub design: WingDesignConfig,
-    /// The attitude step a pair flies, each way; its amplitude should be the design's.
+    /// The attitude step a pair flies, each way; its amplitude should be the design's. It may
+    /// be held shorter than the design's model step, as long as it still settles.
     pub verify: StepConfig,
     /// How far past the design's `rise_per_time_constant` a pair's steps may rise, as a ratio.
     /// At least 1.
@@ -112,9 +113,16 @@ impl PlaneDesignPlan {
     /// [`PLANE_MAX_SATURATED_S`] within [`PLANE_TIME_CONSTANT_RANGE_S`] and
     /// [`PLANE_MOMENT_SHARE`] of the throw, its feedforward ending a [`PLANE_RATE_STEP`] within
     /// [`PLANE_MAX_OVERSHOOT`] of target, the stall budget and the attitude step
-    /// [`StepTestPlan::plane`]'s (its pitch step held the full 4 s, not cut to the airspeed
-    /// room), risen within [`PLANE_VERIFY_RISE_MARGIN`] of the design's
-    /// limit, up to 8 pairs, 4 candidates per update, from [`PLANE_STEP_SETTLE`].
+    /// [`StepTestPlan::plane`]'s (its pitch step cut to the airspeed room), risen within
+    /// [`PLANE_VERIFY_RISE_MARGIN`] of the design's limit, up to 8 pairs, 4 candidates per
+    /// update, from [`PLANE_STEP_SETTLE`]. The design's model steps the attitude step's full
+    /// 4 s whatever the room.
+    ///
+    /// Pitched nose down, the verify speeds the wing up for as long as its step lasts, and a
+    /// candidate that passes the maximum airspeed fails, costing a pair. On RealFlight's Titan
+    /// Cobra (trim 14, maximum 18 m/s), 4 s nose-down verify steps peaked 0.34–0.54 m/s under
+    /// the maximum, and the step test's, cut to the room (2.35 s), settled in 0.5–0.6 s and
+    /// ended where 4 s steps did (#799).
     ///
     /// # Examples
     ///
@@ -139,7 +147,11 @@ impl PlaneDesignPlan {
             PlaneLoop::PitchRate | PlaneLoop::Pitch => PlaneLoop::Pitch,
         };
         let steps = StepTestPlan::plane(angle, config);
-        let verify = attitude_step(angle, config);
+        let verify = steps.step;
+        // The model steps the full window: the design searches from its slowest time constant
+        // (1.5 s), whose step settles only after about 3.5 s, so on a window cut to the
+        // airspeed room no model passes there and every design fails `NoWingDesign` (#799).
+        let model_step_s = attitude_step(angle, config).duration_s;
         Self {
             identify: IdentifyConfig {
                 amplitude: PLANE_IDENTIFY_SHARE * max_rate_radps,
@@ -149,7 +161,7 @@ impl PlaneDesignPlan {
             },
             design: WingDesignConfig {
                 amplitude_rad: verify.amplitude,
-                step_duration_s: verify.duration_s,
+                step_duration_s: model_step_s,
                 max_rate_radps,
                 max_moment: PLANE_MOMENT_SHARE * (1.0 - config.rate.trim[axis].abs()),
                 max_integral: config.rate.max_integral,
