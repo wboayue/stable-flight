@@ -10,6 +10,7 @@ use stable_flight::{
 };
 
 use crate::autotune::AutotuneReport;
+use crate::diagnostics::DiagnosticsReply;
 use crate::{Downlink, LinkTx, MAX_FRAME_LEN, Output, ParamValue, Record, SendMessage, StatusText};
 
 #[cfg(test)]
@@ -87,7 +88,9 @@ pub struct LinkPublisher<'a, T> {
     record: Option<Every>,
     replies: Option<Consumer<'a, ParamValue>>,
     autotune: Option<Consumer<'a, AutotuneReport>>,
+    diagnostics: Option<Consumer<'a, DiagnosticsReply>>,
     max_params_per_tick: usize,
+    frames_sent: u32,
     send_errors: u32,
     /// The failsafe state last announced, to send [`Downlink::Status`] when it changes.
     failsafe: Option<FailsafeState>,
@@ -111,7 +114,9 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
             record: config.record_interval.map(Every::new),
             replies: None,
             autotune: None,
+            diagnostics: None,
             max_params_per_tick: config.max_params_per_tick,
+            frames_sent: 0,
             send_errors: 0,
             failsafe: None,
             refusal: None,
@@ -133,14 +138,27 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
         self
     }
 
+    /// Sends the diagnostics replies queued on `replies` (see [`crate::diagnostics`]), all of
+    /// them on each tick: one answers each request.
+    pub fn with_diagnostics_replies(mut self, replies: Consumer<'a, DiagnosticsReply>) -> Self {
+        self.diagnostics = Some(replies);
+        self
+    }
+
+    /// Frames sent since construction, saturating.
+    pub fn frames_sent(&self) -> u32 {
+        self.frames_sent
+    }
+
     /// Sends that failed (transport or encode) since construction, saturating.
     pub fn send_errors(&self) -> u32 {
         self.send_errors
     }
 
     fn send(&mut self, msg: &Downlink) {
-        if self.tx.send_message(msg, &mut self.buf).is_err() {
-            self.send_errors = self.send_errors.saturating_add(1);
+        match self.tx.send_message(msg, &mut self.buf) {
+            Ok(()) => self.frames_sent = self.frames_sent.saturating_add(1),
+            Err(_) => self.send_errors = self.send_errors.saturating_add(1),
         }
     }
 }
@@ -192,6 +210,9 @@ impl<T: LinkTx> TelemetryPublisher for LinkPublisher<'_, T> {
         }
         while let Some(report) = self.autotune.as_mut().and_then(Consumer::dequeue) {
             self.send(&Downlink::Autotune(report));
+        }
+        while let Some(reply) = self.diagnostics.as_mut().and_then(Consumer::dequeue) {
+            self.send(&Downlink::Diagnostics(reply));
         }
         for _ in 0..self.max_params_per_tick {
             let Some(reply) = self.replies.as_mut().and_then(Consumer::dequeue) else {

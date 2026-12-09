@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Diagnostics over the link (#804): `Uplink::Diagnostics(DiagnosticsRequest::{Health,
+  CrashReport, Reboot { to_bootloader }})`, each answered with one
+  `Downlink::Diagnostics(DiagnosticsReply)`: a `HealthReport` (uptime, versions, core's
+  `EstimatorHealth`, `ArmBlockers`, and `SensorReport`, task, bus, and link rows), an
+  `Option<CrashReport>` (panic location, `ResetCause`), or a `RebootReply` (`Accepted`,
+  `RefusedArmed`, `Unsupported`). The largest report frame is 376 of `MAX_FRAME_LEN`'s 384
+  bytes. `FcLink` routes the requests to `FcPoller::diagnostics_request` and sends what the host
+  gives `FcPoller::reply_diagnostics`; `UplinkRouter::with_diagnostics`,
+  `LinkPublisher::with_diagnostics_replies`.
+- `FcPoller::received` (#804): what every poll received, summed (`RouteStats::saturating_add`);
+  `LinkPublisher::frames_sent`, the frames it sent.
 - `flight_log` (#407, #409): a flight log is a `LogHeader` frame (writer, start time), then each
   `Downlink` as a companion received it, as link frames. `flight_log::frames` reads one back,
   skipping empty frames and yielding each damaged frame's error before reading on;
@@ -26,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `PROTOCOL_VERSION` 17 (#804): the diagnostics messages.
 - **Breaking:** `Downlink::Heartbeat` carries `home` (#722), which `LinkPublisher` keeps on the
   flight controller from the latest arming (core `HomeTracker`), so a companion restarted in
   flight has the takeoff point; `PROTOCOL_VERSION` 16.

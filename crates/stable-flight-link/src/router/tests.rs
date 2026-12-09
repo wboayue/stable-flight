@@ -82,6 +82,54 @@ fn routes_autotune_requests_to_their_queue() {
     check!(router.poll().map(|stats| stats.dropped) == Ok(1));
 }
 
+/// Diagnostics requests go to their own queue, in order; without one they're dropped and
+/// counted.
+#[test]
+fn routes_diagnostics_requests_to_their_queue() {
+    use crate::diagnostics::DiagnosticsRequest;
+
+    let loopback = Loopback::<16>::new();
+    let (mut companion, fc) = loopback.split();
+    let mut diagnostics = Queue::<DiagnosticsRequest, 4>::new();
+    let (to_host, mut host) = diagnostics.split();
+    let mut router = UplinkRouter::new(fc, 16).with_diagnostics(to_host);
+    let requests = [
+        DiagnosticsRequest::Health,
+        DiagnosticsRequest::CrashReport,
+        DiagnosticsRequest::Reboot {
+            to_bootloader: true,
+        },
+    ];
+    send_all(&mut companion, &requests.map(Uplink::Diagnostics));
+
+    check!(router.poll().map(|stats| (stats.frames, stats.dropped)) == Ok((3, 0)));
+    let routed: Vec<_> = core::iter::from_fn(|| host.dequeue()).collect();
+    check!(routed == requests);
+
+    let loopback = Loopback::<16>::new();
+    let (mut companion, fc) = loopback.split();
+    let mut router = UplinkRouter::new(fc, 16);
+    send_all(
+        &mut companion,
+        &[Uplink::Diagnostics(DiagnosticsRequest::Health)],
+    );
+    check!(router.poll().map(|stats| stats.dropped) == Ok(1));
+}
+
+#[test]
+fn summed_stats_add_each_count_and_saturate() {
+    let stats = |frames, decode_errors, dropped| RouteStats {
+        frames,
+        decode_errors,
+        dropped,
+    };
+    check!(stats(1, 2, 3).saturating_add(stats(10, 20, 30)) == stats(11, 22, 33));
+    check!(
+        stats(usize::MAX, 1, usize::MAX - 1).saturating_add(stats(1, usize::MAX, 5))
+            == stats(usize::MAX, usize::MAX, usize::MAX)
+    );
+}
+
 #[test]
 fn drops_and_counts_what_has_no_room_or_no_consumer() {
     let control = Uplink::Control;
