@@ -289,9 +289,9 @@ thrust and one at least, or read them off a fitted model (the Alia's
   `PGUID_SPDWEIGHT`, so pitch chases airspeed less and thrust takes more of it; it costs a
   turning descent some sink, so check `PGUID_SINK_MAX` there. On 0.8 against 1, the X-Plane
   Alia's transition lap tracked pitch within 0.46–0.49° RMS against 0.55–0.56°, peaked at
-  3.02–3.05 m/s of sink against 3.36, and dipped 3.5–3.6 m at the handoff against 3.9–4.0;
-  its 45 m/s leg moved 0.97–1.05° peak to peak, inside the 1.06–1.31° spread of three laps
-  on 1. The descent lap sank 4.74 m/s against 4.62. On 0.7 the
+  3.04–3.05 m/s of sink against 3.36, and dipped 3.5–3.6 m at the handoff against 3.9–4.0.
+  Its 45 m/s leg moved 0.97–1.05° peak to peak, just below the 1.06–1.31° of three laps on 1;
+  the 0.01–0.09° gap is smaller than those laps' own 0.25° spread, so it doesn't separate. The descent lap sank 4.74 m/s against 4.62. On 0.7 the
   sim Alia's turning descent sinks past the limit. A harder airspeed-rate filter
   (`PGUID_ASPD_RT_TC` 1) changed nothing in X-Plane
   ([#582](https://github.com/wboayue/stable-flight/issues/582)).
