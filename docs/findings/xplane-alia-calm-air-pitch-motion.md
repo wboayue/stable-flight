@@ -4,8 +4,8 @@
 transition lap with a hold over home, flown twice: once in X-Plane's weather, which had no wind
 (true airspeed matched ground speed), and once with wind, gusts, turbulence, and thermals set
 to 0. Also four laps on `main`, two on #789's branch, a `capture-state-xplane` capture beside
-a descent lap, and six laps on `main` with `--param`: two at the defaults, one each at
-`PGUID_ASPD_RT_TC` 1, `PGUID_SPDWEIGHT` 0.8 twice, and both. **Data:** #582.
+a descent lap, and six laps on `main` at `ac800b01`: two at the defaults, one at
+`PGUID_ASPD_RT_TC` 1, two at `PGUID_SPDWEIGHT` 0.8, and one with both. **Data:** #582.
 
 Pitch peak to peak, 0.1 s smoothed:
 
@@ -46,8 +46,9 @@ about 40% of the airspeed motion. The pusher would need about twice its authorit
 Total energy control and the pitch loop amplify an excitation from X-Plane in a loop of their
 own. Forced along its path, the sim's Alia peaks at 2 s at 45 m/s too, and less at 50 m/s.
 With pitch weighting airspeed 0.8 instead of 1 (`PGUID_SPDWEIGHT`), two X-Plane laps moved
-0.97–1.05° on this leg, below three laps on 1 (1.06–1.31°) but within their spread; their
-pitch tracking error RMS over the lap fell clear of it, to 0.46–0.49° from 0.55–0.56°.
+0.97–1.05° on this leg, just below the 1.06–1.31° of three laps on 1; the 0.01–0.09° gap is
+smaller than those laps' own 0.25° spread, so it doesn't separate. Their pitch tracking error
+RMS over the lap does: 0.46–0.49° against 0.55–0.56°.
 
 **Frame timing in the loop.** The test flew `stable-flight-sim`'s Alia with X-Plane's gains and
 replayed the captured X-Plane frames as held samples. The plant stepped only at each recorded

@@ -167,7 +167,7 @@ pub fn alia250() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerConfig,
                     // thrust takes more of the speed: lower damps the TECS and pitch loop that
                     // rings at 2–2.5 s on X-Plane's airspeed motion at 45 m/s. At 0.8, X-Plane's
                     // transition lap tracked pitch within 0.46–0.49° RMS against 0.55–0.56°,
-                    // peaked at 3.02–3.05 m/s of sink against 3.36, and dipped 3.5–3.6 m at the
+                    // peaked at 3.04–3.05 m/s of sink against 3.36, and dipped 3.5–3.6 m at the
                     // handoff against 3.9–4.0; the turning descent sank 4.74 m/s against 4.62
                     // (limit 5.25). 0.7 sinks past the limit there on the sim (#582).
                     speed_weight: 0.8,
