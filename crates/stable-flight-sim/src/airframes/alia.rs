@@ -222,7 +222,7 @@ pub fn alia250() -> QuadPlaneAirframe {
             // transition, which sinks faster: X-Plane's peaks at 2.9 m/s against 2.1, still
             // under the limit. Shorter, 2.5 s overshoots the pitch steps' spec (#547).
             time_constant_s: 3.0,
-            // Under ArduPilot's 1, pitch chases airspeed less and height more, and thrust
+            // Below ArduPilot's 1, pitch chases airspeed less and height more, and thrust
             // takes more of the speed: lower damps the TECS and pitch loop that rings at
             // 2–2.5 s at 45 m/s, here and in X-Plane. 0.8 is X-Plane's
             // (`stable-flight-sitl-xplane` `alia250`); 0.7 sinks past the limit on the turning

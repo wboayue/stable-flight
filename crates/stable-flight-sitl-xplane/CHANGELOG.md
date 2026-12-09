@@ -34,8 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking (behavior):** `airframes::alia250()`'s total energy control weights airspeed 0.8
   in pitch (`PGUID_SPDWEIGHT`, ArduPilot's 1): pitch rang with X-Plane's own airspeed motion at
-  2–2.5 s on the 45 m/s leg. Pitch RMS over the transition lap fell to 0.46–0.49° from
-  0.55–0.56°; the descent lap's turning descent sinks 4.74 m/s against 4.62 (#582).
+  2–2.5 s on the 45 m/s leg. Pitch tracking error RMS over the transition lap fell to
+  0.46–0.49° from 0.55–0.56°, and its peak sink to 3.02–3.05 m/s from 3.36; the descent
+  lap's turning descent sinks 4.74 m/s against 4.62 (#582).
 - **Breaking (behavior):** the X-Plane examples run under `RealTimeRunner::run_scaled` with
   `XPlaneVehicle::clock_ratio`, so each tick's `dt` covers X-Plane's simulator time, about
   12% more than the 4 ms period on the Alia's descent lap (#789): rate and position
