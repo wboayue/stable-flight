@@ -154,8 +154,10 @@ impl SensorStatsConfig {
 /// few integer adds and compares per sensor.
 ///
 /// A sensor is healthy while its last reading was usable and came within its
-/// [`stale_after_s`](SensorConfig::stale_after_s). The rate counts the readings in the last
-/// second of the `dt`s it was handed, so a stalled loop reads a low rate, not a high one.
+/// [`stale_after_s`](SensorConfig::stale_after_s), that limit included. The rate counts the
+/// readings in the last closed window, a second of the `dt`s it was handed. A stalled tick
+/// closes the window it lands in, stretched by the stall, so that window still reads the
+/// readings before it; the stall shows as a low rate in the window after.
 ///
 /// # Examples
 ///
