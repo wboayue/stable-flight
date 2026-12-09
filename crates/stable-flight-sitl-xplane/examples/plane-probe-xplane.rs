@@ -5,8 +5,8 @@
 //! It flies a waypoint script (default `flights/alia_plane_probe.csv`, from Oceano, L52: a climb
 //! in hover, a transition, then level plane legs offshore at 48, 46, 44, and 40 m/s and a second
 //! lap at 44, and a back transition home) and records every tick (`--record`,
-//! `QuadPlaneColumns`, then `sim_time_s`). For the climb at full power, fly `flights/alia_full_power.csv` on
-//! `quadplane-auto-xplane` with `--param PGUID_THR_MIN=1`. On each
+//! `QuadPlaneColumns`, then `sim_time_s`). For the climb at full power, fly
+//! `flights/alia_full_power.csv` on `quadplane-auto-xplane` with `--param PGUID_THR_MIN=1`. On each
 //! plane leg, once the airspeed has held within 1.5 m/s of the leg's speed and the wings within
 //! 3° of level for 5 s, it adds a cruise moment of `--pulse` for 1 s on one axis at a time, each
 //! sign in turn, with 4 s of quiet before each: roll (ailerons), pitch (elevators), and yaw
