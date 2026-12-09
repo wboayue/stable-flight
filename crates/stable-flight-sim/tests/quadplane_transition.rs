@@ -265,7 +265,7 @@ const LAP_FASTER_MPS: f32 = 5.0;
 
 /// The Alia descending 100 m out of a transition onto a leg that turns it 151°, at the lap's
 /// 50 m/s, sinks no faster than its `PGUID_SINK_MAX` (plus [`SINK_MARGIN_MPS`]): banked at
-/// its 20° cap through the turn, the wing's lift points 7% less up. Measured 4.96 m/s; on
+/// its 20° cap through the turn, the wing's lift points 7% less up. Measured 5.20 m/s on speed weight 0.8, 5.12 on 1 (#582); on
 /// TECS's default 5 s time constant, 5.28 m/s here and 5.65 m/s in X-Plane (#547).
 #[test]
 fn alia_descends_through_a_turn_within_its_sink_limit() {

@@ -163,6 +163,13 @@ pub fn alia250() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerConfig,
                     min_sink_mps: 3.5,
                     pitch_damping: 0.5,
                     time_constant_s: 3.0,
+                    // Under ArduPilot's 1, pitch chases airspeed less and height more, and
+                    // thrust takes more of the speed: lower damps the TECS and pitch loop that
+                    // rings at 2–2.5 s on X-Plane's airspeed motion at 45 m/s. At 0.8, X-Plane's
+                    // slow leg moved 0.97–1.05° peak to peak against 1.13–1.31° and pitch RMS
+                    // 0.46–0.49° against 0.55–0.56°; the turning descent sank 4.74 m/s against
+                    // 4.62 (limit 5.25). 0.7 sinks past the limit there on the sim (#582).
+                    speed_weight: 0.8,
                     min_airspeed_mps: ALIA_MIN_AIRSPEED_MPS,
                     max_airspeed_mps: ALIA_MAX_AIRSPEED_MPS,
                     ..TecsConfig::default()
