@@ -421,6 +421,124 @@ fn a_design_tunes_each_axis_of_the_wing() {
     }
 }
 
+/// A pitch design flown until it holds its first candidate: the loop, its knobs, the
+/// supervisor, the events so far, and the committed pitch gains.
+fn holding_a_candidate() -> (
+    WingLoop,
+    Controls,
+    PlaneAutotune,
+    Vec<Event>,
+    PlaneAxisGains,
+) {
+    let (mut flight_loop, controls) = flying();
+    let committed = PlaneLoop::Pitch.gains(&config());
+    let mut autotune = started(
+        &flight_loop,
+        &[StagePlan::plane_design(PlaneLoop::Pitch, &config())],
+    );
+    let mut events = Vec::new();
+    for _ in 0..(60.0 / DT) as usize {
+        tick(&mut flight_loop, &mut autotune, &mut events);
+        if flown_pitch(&flight_loop) != committed {
+            break;
+        }
+    }
+    assert!(flown_pitch(&flight_loop) != committed, "{events:?}");
+    (flight_loop, controls, autotune, events, committed)
+}
+
+/// One tick of the loop and the supervisor, its event kept.
+fn tick(flight_loop: &mut WingLoop, autotune: &mut PlaneAutotune, events: &mut Vec<Event>) {
+    flight_loop.step(Duration::from_secs_f32(DT));
+    if let Some(event) = autotune.update(flight_loop, DT) {
+        events.push(event);
+    }
+}
+
+/// The pitch gains the loop flies.
+fn flown_pitch(flight_loop: &WingLoop) -> PlaneAxisGains {
+    PlaneLoop::Pitch.gains(flight_loop.stabilizer().config())
+}
+
+/// Whether the stage failed.
+fn failed(events: &[Event]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, AutotuneEvent::StageFailed { .. }))
+}
+
+/// A breach ends a held candidate's hold, and the committed gains get `recovery_s` to bring the
+/// wing back; the next candidate, held while they still recover and the wing is still outside,
+/// waits on them, then goes in once it's back inside. Ending each such hold judged every
+/// candidate on the one breach, a pair a tick, and failed the stage `Unverified` (#799).
+#[test]
+fn a_held_candidate_waits_while_the_committed_gains_recover() {
+    let (mut flight_loop, controls, mut autotune, mut events, committed) = holding_a_candidate();
+    controls.airspeed_mps.set(Some(30.0));
+    // Under the 2 s recovery.
+    for _ in 0..(1.5 / DT) as usize {
+        tick(&mut flight_loop, &mut autotune, &mut events);
+    }
+    check!(!failed(&events), "{events:?}");
+    check!(flown_pitch(&flight_loop) == committed);
+    controls.airspeed_mps.set(Some(15.0));
+    tick(&mut flight_loop, &mut autotune, &mut events);
+    check!(flown_pitch(&flight_loop) != committed);
+}
+
+/// A wing that stays outside past each recovery ends one held candidate per `recovery_s`
+/// (2 s): its eight pairs last about 15 s before the stage fails `Unverified`, where ending
+/// every hold on a breach failed it within a few ticks, and holding through every breach
+/// waited out the 20 s settle timeout.
+#[test]
+fn a_wing_that_stays_outside_ends_one_candidate_per_recovery() {
+    let (mut flight_loop, controls, mut autotune, mut events, _) = holding_a_candidate();
+    controls.airspeed_mps.set(Some(30.0));
+    let mut failed_after_s = None;
+    for n in 0..(18.0 / DT) as usize {
+        tick(&mut flight_loop, &mut autotune, &mut events);
+        if failed(&events) {
+            failed_after_s = Some(n as f32 * DT);
+            break;
+        }
+    }
+    check!(
+        events.last()
+            == Some(&AutotuneEvent::StageFailed {
+                target: PlaneLoop::Pitch,
+                reason: AutotuneAbort::Unverified,
+            }),
+        "{events:?}"
+    );
+    check!(
+        failed_after_s.is_some_and(|s| (12.0..17.0).contains(&s)),
+        "{failed_after_s:?}"
+    );
+}
+
+/// A breach after a freeze still ends a held candidate as a stall, recovering or not: the
+/// vehicle moved while the host saw nothing.
+#[test]
+fn a_frozen_breach_ends_a_held_candidate_as_a_stall() {
+    let (mut flight_loop, controls, mut autotune, mut events, _) = holding_a_candidate();
+    controls.airspeed_mps.set(Some(30.0));
+    // The first breach ends the hold; the next candidate waits on the recovering gains.
+    for _ in 0..(1.0 / DT) as usize {
+        tick(&mut flight_loop, &mut autotune, &mut events);
+    }
+    let before = events.len();
+    autotune.note_stall();
+    tick(&mut flight_loop, &mut autotune, &mut events);
+    check!(
+        events[before..]
+            == [AutotuneEvent::Stalled {
+                target: PlaneLoop::Pitch,
+                measurement: None,
+            }],
+        "{events:?}"
+    );
+}
+
 /// The airspeed at trim, band, and time, in m/s, m/s, and s.
 type Airspeed = fn(f32, f32, f32) -> Option<f32>;
 
