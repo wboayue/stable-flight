@@ -1602,7 +1602,9 @@ impl<K: Side> Request<K> {
 ///   probe flies them. An envelope breach while they fly fails the candidate, not the stage;
 ///   the committed gains then have [`Envelope::recovery_s`] to bring the vehicle back. A
 ///   design stage holds its design instead: it goes in at once and stays only if the vehicle
-///   settles about the loop's axis on it.
+///   settles about the loop's axis on it. A breach while the committed gains still recover
+///   holds the design back: the committed gains fly until the vehicle is back inside, then it
+///   goes in again.
 /// - **Stalls:** [`note_stall`](Self::note_stall) (a freeze) marks the running probe's
 ///   measurement as untimely, and breaches for [`Envelope::recovery_s`] after it fail nothing:
 ///   the vehicle moved while the host saw nothing. A candidate or a held design still comes
@@ -1868,7 +1870,18 @@ impl<K: Side> Supervisor<K> {
                 self.end_probe(flight_loop, stage, true, on);
                 return stalled;
             }
-            if let Phase::Holding { .. } = self.phase {
+            if let Phase::Holding {
+                gains, waited_s, ..
+            } = self.phase
+            {
+                // Still outside from the last candidate: the committed gains fly until the
+                // vehicle is back inside, then the held ones go in again. Ending the hold
+                // here would judge each held candidate on a breach it didn't cause, one a
+                // tick (#799).
+                if !frozen && self.recovering_s > 0.0 {
+                    self.defer_hold(flight_loop, stage, gains, waited_s);
+                    return None;
+                }
                 self.end_hold(flight_loop, stage, on);
                 return stalled;
             }
@@ -2345,6 +2358,11 @@ impl<K: Side> Supervisor<K> {
     ) -> Option<Event<K>> {
         let settle = self.settle_for(stage);
         let target = self.target(stage);
+        // Deferred while the committed gains recovered (`defer_hold`): in again.
+        let flown = K::gains(target, flight_loop.stabilizer().config().side());
+        if flown != gains && self.set_gains(flight_loop, stage, gains).is_none() {
+            return Some(self.fail(flight_loop, stage, AutotuneAbort::Rejected));
+        }
         let holds = K::holds(&settle, motion, target);
         let level_s = if holds { level_s } else { 0.0 };
         if level_s >= settle.hold_s {
@@ -2365,6 +2383,27 @@ impl<K: Side> Supervisor<K> {
             waited_s,
         };
         None
+    }
+
+    /// Holds `stage`'s candidate `gains` back while the committed gains recover: they fly, the
+    /// hold's level time starts over, and [`hold`](Self::hold) puts `gains` in again once the
+    /// vehicle is back inside the envelope.
+    fn defer_hold<C, V, G, S: SideTunable<K>, M, T>(
+        &mut self,
+        flight_loop: &mut FlightLoop<C, V, G, S, M, T>,
+        stage: usize,
+        gains: K::Gains,
+        waited_s: f32,
+    ) {
+        if let Some(committed) = self.committed {
+            restore(flight_loop, committed);
+        }
+        self.phase = Phase::Holding {
+            stage,
+            gains,
+            level_s: 0.0,
+            waited_s,
+        };
     }
 
     /// Ends `stage`'s hold: the committed gains go back, with [`Envelope::recovery_s`] to
