@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `estimation::SensorStats` (#804): each sensor's readings counted for a health report, one
+  `SensorStatus` per `SensorKind` (IMU, barometer, magnetometer, satellite navigation, radio
+  receiver): present, enabled, healthy (last reading usable and within
+  `SensorConfig::stale_after_s`: IMU 0.1 s, barometer and magnetometer 0.5 s, satellite
+  navigation 4 s, receiver 1 s), readings and unusable readings since boot, ms since the last,
+  and readings in the last second. `Fused` and `Sensed` feed it from every `SensorFrame`
+  (`sensor_stats`, `with_sensor_stats`). Satellite navigation and the receiver read not present
+  until a `SensorFrame` carries them.
+- `commanders::ArmBlockers` (#804): the `ArmBlocker`s that refuse an arm now;
+  `EstimatorFailsafe::arm_blockers` reports the parts of `arm_requires` the estimate doesn't
+  trust, the same test its arm gate refuses on.
+- `Serialize`/`Deserialize` on `EstimatorHealth` (feature `serde`, #804).
 - `WingDesign::rate_step_end` (#769): where the design's model ends its rate step at given
   gains, to set beside a flown step's end.
 - `home` (#722): `Home`, the takeoff point (altitude and horizontal position, each once known),
