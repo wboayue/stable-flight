@@ -94,6 +94,39 @@ fn sensed_flies_on_the_chosen_state_and_keeps_both() {
 }
 
 #[test]
+fn sensed_counts_the_readings_it_makes_up() {
+    use crate::estimation::{SensorConfig, SensorKind, SensorStats, SensorStatsConfig};
+    let sensed = |stats: Option<SensorStats>| {
+        let simulator = NullVehicle::new();
+        let sensors = SensorModel::new(SensorModelConfig::noise_free());
+        let vehicle = Sensed::new(simulator, sensors, HundredTooHigh::default(), FlyOn::Truth);
+        match stats {
+            Some(stats) => vehicle.with_sensor_stats(stats),
+            None => vehicle,
+        }
+    };
+
+    let mut vehicle = sensed(None);
+    check!(!vehicle.sensor_stats().status(SensorKind::Imu).present);
+    vehicle.state(Duration::ZERO);
+    vehicle.state(Duration::from_millis(4));
+    let imu = vehicle.sensor_stats().status(SensorKind::Imu);
+    check!(imu.samples == 2);
+    check!(imu.healthy);
+    check!(vehicle.sensor_stats().status(SensorKind::Baro).present);
+
+    let config = SensorStatsConfig {
+        imu: SensorConfig {
+            enabled: false,
+            stale_after_s: 0.1,
+        },
+        ..SensorStatsConfig::default()
+    };
+    let vehicle = sensed(Some(SensorStats::new(config).expect("valid config")));
+    check!(!vehicle.sensor_stats().status(SensorKind::Imu).enabled);
+}
+
+#[test]
 fn tuple_publisher_fans_out_to_every_sink() {
     let mut sinks = (
         RecordingTelemetry::<4>::new(),

@@ -37,7 +37,7 @@
 use core::time::Duration;
 
 use crate::estimation::synthetic::SensorModel;
-use crate::estimation::{Estimator, EstimatorHealth};
+use crate::estimation::{Estimator, EstimatorHealth, SensorStats};
 use crate::{
     Actuator, ActuatorCommand, StateSource, TelemetryPublisher, TelemetryRecord, VehicleState,
 };
@@ -140,8 +140,9 @@ pub enum FlyOn {
 /// again from the readings.
 ///
 /// Both states are kept ([`truth`](Self::truth), [`estimate`](Self::estimate)), so the
-/// estimator's error can be recorded; [`FlyOn`] picks the one the loop flies on. Actuator
-/// commands go straight to `V`.
+/// estimator's error can be recorded; [`FlyOn`] picks the one the loop flies on. The readings
+/// are counted as on a board ([`sensor_stats`](Self::sensor_stats)). Actuator commands go
+/// straight to `V`.
 ///
 /// # Examples
 ///
@@ -176,6 +177,7 @@ pub struct Sensed<V, E> {
     fly_on: FlyOn,
     truth: VehicleState,
     estimate: VehicleState,
+    stats: SensorStats,
 }
 
 impl<V, E> Sensed<V, E> {
@@ -189,7 +191,15 @@ impl<V, E> Sensed<V, E> {
             fly_on,
             truth: VehicleState::default(),
             estimate: VehicleState::default(),
+            stats: SensorStats::default(),
         }
+    }
+
+    /// Counts the readings in `stats` instead, e.g. one on the vehicle's own
+    /// [`SensorStatsConfig`](crate::estimation::SensorStatsConfig).
+    pub fn with_sensor_stats(mut self, stats: SensorStats) -> Self {
+        self.stats = stats;
+        self
     }
 
     /// The simulated vehicle.
@@ -200,6 +210,11 @@ impl<V, E> Sensed<V, E> {
     /// The estimator, e.g. for its [`health`](Estimator::health).
     pub fn estimator(&self) -> &E {
         &self.estimator
+    }
+
+    /// Each sensor's counts, for a health report.
+    pub fn sensor_stats(&self) -> &SensorStats {
+        &self.stats
     }
 
     /// The last tick's true state; the default one before the first
@@ -252,6 +267,7 @@ impl<V: StateSource, E: Estimator> StateSource for Sensed<V, E> {
     fn state(&mut self, dt: Duration) -> VehicleState {
         self.truth = self.vehicle.state(dt);
         let frame = self.sensors.sample(dt, &self.truth);
+        self.stats.update(dt, &frame);
         self.estimate = self.estimator.estimate(dt, &frame);
         match self.fly_on {
             FlyOn::Truth => self.truth.clone(),

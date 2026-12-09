@@ -2,7 +2,7 @@
 
 use core::time::Duration;
 
-use super::{SensorFrame, Sensors};
+use super::{SensorFrame, SensorStats, Sensors};
 use crate::{StateSource, VehicleState};
 
 #[cfg(test)]
@@ -44,6 +44,7 @@ pub trait Estimator {
 /// assert_ne!(health, EstimatorHealth::default());
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EstimatorHealth {
     /// Roll, pitch, and the body rates: the least a vehicle needs to stay upright.
     pub tilt: bool,
@@ -56,7 +57,7 @@ pub struct EstimatorHealth {
 }
 
 /// A [`StateSource`] made of [`Sensors`] and an [`Estimator`]: each tick reads the sensors,
-/// then fuses the readings.
+/// counts the readings ([`sensor_stats`](Self::sensor_stats)), then fuses them.
 ///
 /// The shape on hardware, beside an actuator in a [`ComposedVehicle`](crate::ComposedVehicle).
 /// From a running [`FlightLoop`](crate::FlightLoop) the estimator's health is
@@ -105,12 +106,25 @@ pub struct EstimatorHealth {
 pub struct Fused<S, E> {
     sensors: S,
     estimator: E,
+    stats: SensorStats,
 }
 
 impl<S, E> Fused<S, E> {
-    /// Feeds `sensors`' readings to `estimator`.
+    /// Feeds `sensors`' readings to `estimator`, counting them on the default
+    /// [`SensorStatsConfig`](super::SensorStatsConfig).
     pub fn new(sensors: S, estimator: E) -> Self {
-        Fused { sensors, estimator }
+        Fused {
+            sensors,
+            estimator,
+            stats: SensorStats::default(),
+        }
+    }
+
+    /// Counts the readings in `stats` instead, e.g. one on the vehicle's own
+    /// [`SensorStatsConfig`](super::SensorStatsConfig).
+    pub fn with_sensor_stats(mut self, stats: SensorStats) -> Self {
+        self.stats = stats;
+        self
     }
 
     /// The sensors.
@@ -123,6 +137,11 @@ impl<S, E> Fused<S, E> {
         &self.estimator
     }
 
+    /// Each sensor's counts, for a health report.
+    pub fn sensor_stats(&self) -> &SensorStats {
+        &self.stats
+    }
+
     /// Splits back into `(sensors, estimator)`.
     pub fn into_parts(self) -> (S, E) {
         (self.sensors, self.estimator)
@@ -132,6 +151,7 @@ impl<S, E> Fused<S, E> {
 impl<S: Sensors, E: Estimator> StateSource for Fused<S, E> {
     fn state(&mut self, dt: Duration) -> VehicleState {
         let frame = self.sensors.sample(dt);
+        self.stats.update(dt, &frame);
         self.estimator.estimate(dt, &frame)
     }
 }
