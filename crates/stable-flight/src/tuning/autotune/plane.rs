@@ -462,8 +462,9 @@ impl PlaneEnvelope {
         }
     }
 
-    /// Checks that every limit and time is positive and finite, the airspeed band in order
-    /// with the settle's trim inside it, and settling ([`check_settle`](Self::check_settle)) tighter than aborting.
+    /// Checks that every limit and time is positive and finite, the airspeed band in order,
+    /// the settle's trim below `max_airspeed_mps`, and settling
+    /// ([`check_settle`](Self::check_settle)) tighter than aborting.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_positive("max_bank_rad", self.max_bank_rad)?;
         check_positive("max_pitch_rad", self.max_pitch_rad)?;
