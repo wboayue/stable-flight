@@ -63,9 +63,9 @@ const STALLING_BACK_THRUSTS: [f32; 2] = [0.3, 0.5];
 /// 4.31 with the thrust floor (#400).
 const DESCENT_MARGIN_MPS: f32 = 0.5;
 
-/// The eXplora's thrust floor as a share of its hover thrust (`explora_vtol`: 0.65 of 0.84),
+/// The eXplora's thrust floor as a share of its hover thrust (`explora_vtol`: 0.65 of 0.88),
 /// which held its thrust at the floor while it sank after the handover (#400).
-const EXPLORA_FLOOR_SHARE: f32 = 0.77;
+const EXPLORA_FLOOR_SHARE: f32 = 0.74;
 
 /// Seconds after the back handover that [`DESCENT_MARGIN_MPS`] is watched: the descent to the
 /// hover point and its arrival (measured 4.2 s).
@@ -256,7 +256,7 @@ fn hover_after_a_climbing_handover_descends_at_the_limit() {
             .window(copter_s, copter_s + DESCENT_WATCH_S)
             .map(|sample| -sample.state.velocity_mps.z)
             .fold(f32::NEG_INFINITY, f32::max);
-        // Measured 3.35 m/s, 3.29 with the floor.
+        // Measured 3.38 m/s, with the floor too.
         let limit_mps = airframe.guidance.hover.max_descent_mps + DESCENT_MARGIN_MPS;
         check!(
             fastest_sink_mps <= limit_mps,

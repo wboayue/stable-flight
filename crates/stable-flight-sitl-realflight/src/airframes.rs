@@ -171,7 +171,7 @@ const EXPLORA_MAX_AIRSPEED_MPS: f32 = 25.0;
 /// - **Body rotation:** +90° pitch. RealFlight's frame for this model is hover-level (sitting
 ///   on its tail reads level), and the vehicle's is the airplane's, so hover reads pitch 90°.
 /// - **Thrust limits:** the elevons hold the nose up only in the propwash, and a sink turns
-///   the airflow against it (flight data: #123). A floor (0.65, below the 0.84 hover) and a
+///   the airflow against it (flight data: #123). A floor (0.65, below the 0.88 hover) and a
 ///   sink guard (past 1 m/s) keep the propwash; the tilt boost stops at 0.9, leaving motor
 ///   headroom for differential thrust. Waypoint descents are held to 2 m/s, where the nose
 ///   tracks its setpoint as at 1.5 m/s (#653).
@@ -209,14 +209,18 @@ pub fn explora_vtol()
         guidance: TailsitterGuidanceConfig {
             hover: CopterGuidanceConfig {
                 altitude: AltitudeControllerConfig {
-                    // Measured (#123): a level hover holds at mean motor 0.63 = 0.9 · 0.84²,
-                    // through the squared thrust curve and the mixer's thrust factor.
-                    hover_thrust: 0.84,
+                    // The thrust the altitude loop needs, before its tilt boost, depends on
+                    // the hover: 0.94 sinking slowly near still, 0.91 on a level 3 m/s
+                    // leg along the span, 0.79 belly first at the 27° tilt cap, where the
+                    // wing's face lifts. 0.88 leaves each within about the integral's ±1 m/s²
+                    // (0.79 just past it). Higher: belly-first legs ride high until the
+                    // integral unwinds; lower: still holds sag (`docs/findings/explora-thrust.md`).
+                    hover_thrust: 0.88,
                     ..CopterGuidanceConfig::default().altitude
                 },
                 // The elevons hold the nose up only in the propwash, and a sink of a few m/s
                 // turns the airflow against it and drops the nose, whatever the floor. The
-                // floor keeps some propwash (0.65 is 60% of hover thrust force, which goes as
+                // floor keeps some propwash (0.65 is 55% of hover thrust force, which goes as
                 // its square); the sink guard brings thrust back toward hover past a 1 m/s
                 // sink (0.65 + 0.15 · 2 m/s = 0.95 at 3 m/s).
                 thrust: ThrustLimits {
@@ -296,7 +300,7 @@ pub fn explora_vtol()
                 // The plane side's minimum airspeed: completing at 45° and 1.5 m/s, the wing
                 // sank 6 m while it gained speed (#124).
                 min_airspeed_mps: EXPLORA_MIN_AIRSPEED_MPS,
-                // More than hover (0.84): lift drops as the nose tilts over, until the wing
+                // More than hover (0.88): lift drops as the nose tilts over, until the wing
                 // flies.
                 forward_thrust: 0.9,
                 // Below cruise (0.85), so the slow nose-up turns speed into a slowdown more than

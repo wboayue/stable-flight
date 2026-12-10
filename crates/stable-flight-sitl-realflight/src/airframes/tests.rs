@@ -183,8 +183,9 @@ fn explora_vtol_reads_nose_up_at_realflight_level() {
     assert!((pitch - PI / 2.0).abs() < 1e-3, "pitch {pitch}");
 }
 
-/// Both motors at about 0.63 hold the eXplora's level hover in RealFlight (#123).
-const MEASURED_HOVER_MOTOR: f32 = 0.63;
+/// Both motors at 0.70 hold the eXplora's slow hover legs in RealFlight, at setpoint 0.88
+/// (`docs/findings/explora-thrust.md`).
+const MEASURED_HOVER_MOTOR: f32 = 0.70;
 
 /// `hover_thrust`, through the stabilizer's thrust curve and the mixer, lands both motors on
 /// the measured hover throttle, with the elevons centered.
