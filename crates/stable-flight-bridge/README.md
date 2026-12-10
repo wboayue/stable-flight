@@ -60,7 +60,7 @@ The same HTTP server asks the flight controller for its diagnostics over the lin
 | `POST /diagnostics/reboot` | `DiagnosticsRequest::Reboot { to_bootloader: false }` | `{"Reboot": "Accepted"}`, `"RefusedArmed"`, or `"Unsupported"` |
 | `POST /diagnostics/dfu` | `DiagnosticsRequest::Reboot { to_bootloader: true }` | as `reboot` |
 
-One request is in flight at a time, and the bridge waits 2 s for the reply. Errors are JSON too (`{"error": "<why>"}`): `503` with no flight controller heard within 3 s, `409` with another request in flight, `504` when the flight controller doesn't reply in time, `405` for the wrong method. The `fc_diag` tool (`stable-flight-tools`) reads these routes as tables or JSON, with an exit status per answer:
+One request is in flight at a time, and the bridge waits 2 s for the reply. A reply names only its kind (health, crash report, or reboot; a reboot and a DFU alike), so after a timeout the bridge refuses a request of the same kind for another 2 s, or until the late reply comes and is dropped: a late reply can't answer the next request. Every error is JSON (`{"error": "<why>"}`): `503` with no flight controller heard within 3 s, `409` with another request in flight or one of the same kind just timed out, `504` when the flight controller doesn't reply in time, `405` for the wrong method, `404` for any other path. The `fc_diag` tool (`stable-flight-tools`) reads these routes as tables or JSON, with an exit status per answer:
 
 ```bash
 just fc-diag health          # tables and a verdict; exits 1 when a built-in sensor is unhealthy

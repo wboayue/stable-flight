@@ -30,7 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The HTTP server runs with `--no-metadata` too, for the diagnostics routes (#804).
+- **Breaking (behavior):** the HTTP server binds `--http-bind` even with `--no-metadata`, for
+  the diagnostics routes (#804). A second bridge on the same machine needs its own
+  `--http-bind`.
 - **Breaking (behavior):** `MAV_CMD_NAV_LAND` from a flight controller with no horizontal
   position lands it level where it is (#421), instead of `TEMPORARILY_REJECTED`; that answer is
   left for before its first state.
