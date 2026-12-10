@@ -183,31 +183,29 @@ fn explora_vtol_reads_nose_up_at_realflight_level() {
     assert!((pitch - PI / 2.0).abs() < 1e-3, "pitch {pitch}");
 }
 
-/// Both motors at 0.70 hold the eXplora's slow hover legs in RealFlight, at setpoint 0.88
-/// (`docs/findings/explora-thrust.md`).
-const MEASURED_HOVER_MOTOR: f32 = 0.70;
+/// The thrust the RealFlight eXplora's altitude loop needs before its tilt boost, by hover, on
+/// #399's back-ramp runs (`docs/findings/explora-thrust.md`).
+const MEASURED_HOVER_THRUSTS: [(&str, f32); 4] = [
+    ("sinking 0.7 m/s near still", 0.940),
+    ("level span leg at 3 m/s", 0.906),
+    ("descending at 3 m/s", 0.892),
+    ("belly first at the tilt cap", 0.786),
+];
 
-/// `hover_thrust`, through the stabilizer's thrust curve and the mixer, lands both motors on
-/// the measured hover throttle, with the elevons centered.
+/// `hover_thrust` leaves every measured hover within the altitude integral's reach: the I
+/// term's most acceleration (I gain × `max_integral`) covers what each needs beyond the
+/// feedforward, `g · (needed / hover_thrust − 1)`.
 #[test]
-fn explora_vtol_hover_thrust_reaches_the_measured_hover_motor() {
-    let airframe = explora_vtol();
-    let curved = airframe
-        .guidance
-        .hover
-        .altitude
-        .hover_thrust
-        .powf(airframe.stabilizer.hover.thrust_curve_exponent);
-    let mut mixer = airframe.mixer;
-    let output = mixer.mix(&stable_flight::ControlOutput::new(curved, Vec3::zeros()));
-    for motor in &output.motors[..2] {
+fn explora_vtol_hover_thrust_trims_every_measured_hover_within_the_integral() {
+    let altitude = explora_vtol().guidance.hover.altitude;
+    let reach_mps2 = altitude.gains.i * altitude.max_integral;
+    for (hover, needed) in MEASURED_HOVER_THRUSTS {
+        let trim_mps2 = stable_flight::GRAVITY * (needed / altitude.hover_thrust - 1.0);
         assert!(
-            (motor - MEASURED_HOVER_MOTOR).abs() < 0.01,
-            "motors {:?}",
-            output.motors
+            trim_mps2.abs() <= reach_mps2,
+            "{hover}: trims {trim_mps2} m/s², reach {reach_mps2}"
         );
     }
-    assert!(output.servos[..2] == [0.0, 0.0]);
 }
 
 /// Each airframe's thrust floor sits below its hover thrust, so waypoint flight can descend
