@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `EstimationColumns` records the estimate's horizontal position and velocity (#809):
+  `est_north_m`, `est_east_m`, `est_vel_north_mps`, `est_vel_east_mps`, relative to the
+  estimator's own origin, NaN where it has none.
 - `diagnostics` (#804): answers the link's diagnostics requests from a SITL host. `serve` takes
   each request from the `FcPoller` and replies: a `HealthReport` built only when asked
   (`HostHealth::report`: uptime, `BUILD` as the firmware version, a flight-loop task row from

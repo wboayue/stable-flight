@@ -6,7 +6,7 @@ use super::*;
 #[path = "../common/recorded.rs"]
 mod recorded;
 
-const HEADER: &str = "wall_s,armed,true_heading,true_altitude,true_climb_mps,est_heading,est_altitude,est_climb_mps,tilt_error_deg,est_tilt_ok,est_heading_ok,est_vertical_ok,est_horizontal_ok";
+const HEADER: &str = "wall_s,armed,true_heading,true_altitude,true_climb_mps,est_heading,est_altitude,est_climb_mps,tilt_error_deg,est_tilt_ok,est_heading_ok,est_vertical_ok,est_horizontal_ok,true_north_m,true_east_m,est_north_m,est_east_m";
 
 /// Tick spacing of the synthetic runs, in s: 10 rows per wall-clock second.
 const TICK_S: f32 = 0.1;
@@ -23,6 +23,9 @@ struct Tick {
     est_climb_mps: f32,
     tilt_error_deg: f32,
     health: [bool; 4],
+    /// North and east, in m.
+    true_position_m: [f32; 2],
+    est_position_m: [f32; 2],
 }
 
 /// Armed at 10 m, the estimate on the truth, every flag trusted but horizontal.
@@ -36,6 +39,8 @@ const FLYING: Tick = Tick {
     est_climb_mps: 0.0,
     tilt_error_deg: 0.0,
     health: [true, true, true, false],
+    true_position_m: [0.0, 0.0],
+    est_position_m: [f32::NAN, f32::NAN],
 };
 
 /// Disarmed on the ground at 0 m.
@@ -54,7 +59,7 @@ fn recording(ticks: &[Tick]) -> Recording {
         .enumerate()
         .map(|(i, t)| {
             format!(
-                "\n{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                "\n{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 i as f32 * TICK_S,
                 flag(t.armed),
                 t.true_heading_rad,
@@ -68,6 +73,10 @@ fn recording(ticks: &[Tick]) -> Recording {
                 flag(t.health[1]),
                 flag(t.health[2]),
                 flag(t.health[3]),
+                t.true_position_m[0],
+                t.true_position_m[1],
+                t.est_position_m[0],
+                t.est_position_m[1],
             )
         })
         .collect();
@@ -121,6 +130,58 @@ fn measures_each_error_over_the_airborne_rows() {
     assert_relative_eq!(stats.height_m.worst, 0.4, epsilon = 1e-5);
     assert_relative_eq!(stats.climb_mps.rms, 0.125_f32.sqrt(), epsilon = 1e-5);
     assert_relative_eq!(stats.climb_mps.worst, 0.4, epsilon = 1e-5);
+}
+
+/// The estimate's and the truth's positions each count from their own on the first row the
+/// estimate has one: a start away from the simulator's origin, and the estimate's offset at
+/// that row, aren't errors.
+#[test]
+fn measures_the_horizontal_error_from_the_estimates_start() {
+    let at = |true_position_m: [f32; 2], est_position_m: [f32; 2]| Tick {
+        true_position_m,
+        est_position_m,
+        ..FLYING
+    };
+    let ticks = [
+        // No estimated position yet: no start, and no error.
+        Tick {
+            true_position_m: [100.0, 50.0],
+            ..GROUND
+        },
+        // The start: the truth 100 m north and 50 m east of the simulator's origin, the
+        // estimate 1 m north of its own.
+        Tick {
+            true_position_m: [100.0, 50.0],
+            est_position_m: [1.0, 0.0],
+            ..GROUND
+        },
+        at([110.0, 50.0], [11.0, 0.0]),          // on: 0 m
+        at([110.0, 50.0], [14.0, 4.0]),          // 3 m north, 4 m east: 5 m
+        at([110.0, 50.0], [f32::NAN, f32::NAN]), // lost: skipped
+    ];
+    let stats = stats(&ticks);
+    assert_relative_eq!(stats.horizontal_m.rms, 12.5_f32.sqrt(), epsilon = 1e-5);
+    assert_relative_eq!(stats.horizontal_m.worst, 5.0, epsilon = 1e-5);
+}
+
+/// The reference filter has no position, and a recording before the estimated position was
+/// recorded has no columns for it: no horizontal figure, not a perfect one.
+#[test]
+fn reads_no_horizontal_error_without_an_estimated_position() {
+    let unplaced = stats(&[GROUND, FLYING]).horizontal_m;
+    check!(
+        unplaced.rms.is_nan() && unplaced.worst.is_nan(),
+        "{unplaced:?}"
+    );
+
+    let header = HEADER.split(",true_north_m").next().expect("a header");
+    let csv = format!("{header}\n0.0,1,0,0,0,0,0,0,0,1,1,1,0\n0.1,1,0,10,0,0,10,0,0,1,1,1,0");
+    let recording = Recording::parse(&csv).expect("a recording");
+    let old = EstimatorStats::from_recording(&recording).expect("figures");
+    check!(
+        old.horizontal_m.rms.is_nan() && old.horizontal_m.worst.is_nan(),
+        "{old:?}"
+    );
 }
 
 /// Headings either side of north are a few degrees apart, not nearly 360.
@@ -375,6 +436,10 @@ fn prints_a_row_under_the_header() {
             rms: 0.26,
             worst: 0.98,
         },
+        horizontal_m: ErrorStats {
+            rms: 0.81,
+            worst: 2.4,
+        },
         health: [
             HealthStats {
                 airborne_share: 1.0,
@@ -397,7 +462,7 @@ fn prints_a_row_under_the_header() {
     let row = table_row("run-4", &stats);
     check!(
         row == "| run-4 | 107.1 s | 242 ticks | 2.86° / 4.91° | 3.67° / 5.75° | 0.34 / 1.07 m | \
-                0.26 / 0.98 m/s | 100% (1) | 100% (1) | 100% (1) | 0% (0) |"
+                0.26 / 0.98 m/s | 0.81 / 2.40 m | 100% (1) | 100% (1) | 100% (1) | 0% (0) |"
     );
     let header = table_header();
     let columns = |line: &str| line.matches('|').count();
@@ -432,13 +497,18 @@ fn machine_formats_carry_the_table_numbers() {
         heading_deg: error(3.67, 5.75),
         height_m: error(0.34, 1.07),
         climb_mps: error(0.26, 0.98),
+        horizontal_m: error(0.81, 2.4),
         health: [flag(1.0, 1), flag(0.97, 3), flag(0.5, 2), flag(0.0, 0)],
     };
     let short = EstimatorStats {
         worst_second_ticks: None,
         ..measured.clone()
     };
-    for stats in [measured, short] {
+    let unplaced = EstimatorStats {
+        horizontal_m: ErrorStats::NONE,
+        ..measured.clone()
+    };
+    for stats in [measured, short, unplaced] {
         let markdown = table_row("run-4", &stats);
         let mut output = Output::new(Format::Json, table_header());
         let line = output.row("run-4", &markdown, &stats.fields());
@@ -454,7 +524,8 @@ fn machine_formats_carry_the_table_numbers() {
 
 /// The figures a JSON line holds, each by its column name.
 fn from_json(values: &serde_json::Value) -> EstimatorStats {
-    let number = |name: &str| values[name].as_f64().expect(name) as f32;
+    // A non-finite figure is null.
+    let number = |name: &str| values[name].as_f64().map_or(f32::NAN, |value| value as f32);
     let count = |name: &str| values[name].as_u64().map(|count| count as usize);
     let error = |name: &str, unit: &str| ErrorStats {
         rms: number(&format!("{name}_rms_{unit}")),
@@ -467,6 +538,7 @@ fn from_json(values: &serde_json::Value) -> EstimatorStats {
         heading_deg: error("heading", "deg"),
         height_m: error("height", "m"),
         climb_mps: error("climb", "mps"),
+        horizontal_m: error("horizontal", "m"),
         health: HEALTH.map(|(column, _)| HealthStats {
             airborne_share: number(&format!("{column}_share")),
             switches: count(&format!("{column}_switches")).expect("switches"),
@@ -490,7 +562,8 @@ fn prints_markdown_by_default() {
 }
 
 /// An estimator recorded beside the truth (`EstimationColumns` after `CopterColumns`), loop
-/// fields and all, has every column the figures read, in rows of the header's width.
+/// fields and all, has every column the figures read, the positions included, in rows of the
+/// header's width.
 #[test]
 fn reads_the_recorders_estimation_columns() {
     use stable_flight::estimation::complementary::ComplementaryFilter;
@@ -510,7 +583,8 @@ fn reads_the_recorders_estimation_columns() {
     let csv = recorded::csv(vehicle.columns(CopterColumns), &ticks);
     let recording = Recording::parse(&csv).expect("a recording");
     check!(recording.rows().len() == ticks.len());
-    check!(let Ok(_) = Columns::of(&recording));
+    let columns = Columns::of(&recording);
+    check!(columns.is_ok_and(|columns| columns.horizontal.is_some()));
 }
 
 /// A recording with its run metadata beside it (`<stem>.meta.json`) reads as one without: the

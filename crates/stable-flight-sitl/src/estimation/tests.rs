@@ -122,6 +122,10 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
             ("est_altitude", "6.000"),
             ("est_climb_mps", "0.500"),
             ("est_climb_accel_mps2", "-1.500"),
+            ("est_north_m", "NaN"),
+            ("est_east_m", "2.000"),
+            ("est_vel_north_mps", "3.000"),
+            ("est_vel_east_mps", "4.000"),
             // 3° of roll apart, less the 5° nose up: 3° · cos 5°.
             ("tilt_error_deg", "2.989"),
             ("est_tilt_ok", "1"),

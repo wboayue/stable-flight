@@ -184,9 +184,11 @@ impl Latest {
 ///
 /// `true_*` and `est_*` are, for each: body rates (`roll_rate`, `pitch_rate`, `yaw_rate`,
 /// rad/s), Euler angles (`roll`, `pitch`, `heading`, rad), `altitude` (m), `climb_mps`, and
-/// `climb_accel_mps2` (the world vertical acceleration, up positive). The
-/// truth adds the horizontal position and velocity (`true_north_m`, `true_east_m`,
-/// `true_vel_north_mps`, `true_vel_east_mps`), which an estimate may lack. `tilt_error_deg` is the
+/// `climb_accel_mps2` (the world vertical acceleration, up positive), then the horizontal
+/// position and velocity (`north_m`, `east_m`, `vel_north_mps`, `vel_east_mps`). An estimate's
+/// horizontal position is relative to where its estimator placed its origin (`FusionNav`: under
+/// its estimate at the first GNSS fix), not the simulator's, and reads NaN where it has none
+/// (the reference filter, or a lost fix). `tilt_error_deg` is the
 /// angle between the two states' down axes; unlike a difference of Euler angles it holds at any
 /// attitude. `est_tilt_ok`, `est_heading_ok`, `est_vertical_ok`, and `est_horizontal_ok` are the
 /// estimator's health, 1 for trusted. `descend_cut` is 1 while the command flown is a descend
@@ -199,7 +201,7 @@ pub struct EstimationColumns<C> {
 }
 
 impl<C: Columns> Columns for EstimationColumns<C> {
-    const HEADER: &'static str = "true_roll_rate,true_pitch_rate,true_yaw_rate,true_roll,true_pitch,true_heading,true_altitude,true_climb_mps,true_climb_accel_mps2,true_north_m,true_east_m,true_vel_north_mps,true_vel_east_mps,est_roll_rate,est_pitch_rate,est_yaw_rate,est_roll,est_pitch,est_heading,est_altitude,est_climb_mps,est_climb_accel_mps2,tilt_error_deg,est_tilt_ok,est_heading_ok,est_vertical_ok,est_horizontal_ok,descend_cut";
+    const HEADER: &'static str = "true_roll_rate,true_pitch_rate,true_yaw_rate,true_roll,true_pitch,true_heading,true_altitude,true_climb_mps,true_climb_accel_mps2,true_north_m,true_east_m,true_vel_north_mps,true_vel_east_mps,est_roll_rate,est_pitch_rate,est_yaw_rate,est_roll,est_pitch,est_heading,est_altitude,est_climb_mps,est_climb_accel_mps2,est_north_m,est_east_m,est_vel_north_mps,est_vel_east_mps,tilt_error_deg,est_tilt_ok,est_heading_ok,est_vertical_ok,est_horizontal_ok,descend_cut";
 
     fn header(&self) -> Cow<'static, str> {
         Cow::Owned(format!("{},{}", self.columns.header(), Self::HEADER))
@@ -210,12 +212,9 @@ impl<C: Columns> Columns for EstimationColumns<C> {
         let tick = self.latest.lock();
         let (truth, estimate) = (&tick.truth, &tick.estimate);
         write_state(out, truth)?;
-        write!(
-            out,
-            ",{:.3},{:.3},{:.3},{:.3}",
-            truth.position_m.x, truth.position_m.y, truth.velocity_mps.x, truth.velocity_mps.y,
-        )?;
+        write_horizontal(out, truth)?;
         write_state(out, estimate)?;
+        write_horizontal(out, estimate)?;
         let health = tick.health;
         let descend_cut = matches!(
             record.command.input,
@@ -250,6 +249,15 @@ fn write_state(out: &mut impl Write, state: &VehicleState) -> io::Result<()> {
         state.position_m.z,
         state.velocity_mps.z,
         state.acceleration_mps2.z,
+    )
+}
+
+/// The horizontal position (m) and velocity (m/s), north then east, each after a comma.
+fn write_horizontal(out: &mut impl Write, state: &VehicleState) -> io::Result<()> {
+    write!(
+        out,
+        ",{:.3},{:.3},{:.3},{:.3}",
+        state.position_m.x, state.position_m.y, state.velocity_mps.x, state.velocity_mps.y,
     )
 }
 
