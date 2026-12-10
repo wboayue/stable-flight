@@ -65,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   P 0.0138, I 0.2025, FF 0.48), roll time constant 0.257 s (was 0.396 s), and pitch rate FF
   0.2481 (was 0.1845). Its 8°/s roll rate steps end 1.01–1.02, where the hand-corrected set
   ended them 1.09; pitch rate steps overshoot 0.07 (0.03).
+- **Breaking (behavior):** `airframes::explora_vtol` flies `hover_thrust` 0.88 (was 0.84,
+  #662), between the thrust its hover needs near still (0.94) and belly first at its tilt cap
+  (0.79), each within the altitude integral's reach: holds, descents, and climbs start with
+  0.04 more thrust, which the integral had to add (`docs/findings/explora-thrust.md`).
 
 ### Fixed
 

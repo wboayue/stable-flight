@@ -90,13 +90,19 @@ Params in degrees are marked (deg); thrusts are linear (before the thrust curve)
 
 | Param | Field | eXplora |
 |---|---|---|
-| `GUID_ALT_HOVER` | `hover.altitude.hover_thrust` | 0.84 |
+| `GUID_ALT_HOVER` | `hover.altitude.hover_thrust` | 0.88 |
 | `STAB_THR_EXPO` | `hover.thrust_curve_exponent` | 2 (default 0.5, #759) |
 
 - **What it does:** the altitude loop feeds it forward, so the integral only trims what's left.
 - **Measure it:** hold a level hover and read the mean motor command. Through the thrust curve
   and the mixer's thrust factor *k*, hover thrust = (mean motor / *k*)^(1/expo).
-  - eXplora: mean motor 0.63, *k* = 0.9, so √(0.63 / 0.9) = 0.84.
+  - **Before the tilt boost:** the loop asks for hover thrust / (cos roll · cos pitch) when
+    tilted, so on a leaning hover read `sp_thrust` · cos(`view_roll`) · cos(`view_pitch`).
+  - **A tailsitter's need varies with the hover.** The eXplora's loop thrust is 0.94 sinking
+    slowly near still, 0.91 on a level 3 m/s leg along the span, and 0.79 belly first at its
+    27° tilt cap, where the wing's face lifts it ([findings](../findings/explora-thrust.md)).
+    0.88 leaves each within the integral's reach (`GUID_ALT_I` × `GUID_ALT_IMAX`, ±1 m/s² by
+    default, about ±0.09 of thrust at 0.88; 0.79 just past it).
 - **The exponent** linearizes the motors: 1/*n* for thrust that goes as command^*n*, 0.5 for
   props, so the altitude loop answers as hard at any throttle. The eXplora flies 2, which its
   gains and transition thrusts were tuned on ([#759](https://github.com/wboayue/stable-flight/issues/759)).
@@ -451,7 +457,7 @@ eXplora (#343), 25°/s to 20°, back request at about 29.5 m and 13.9 m/s:
 
 | `TRAN_VT_THR` | Back transition | Climb rate at handover | Guard | Peak climb | Note |
 |---|---|---|---|---|---|
-| 0.84 | 5.9 s | | | +18 m | hover thrust: climbs the most |
+| 0.84 | 5.9 s | | | +18 m | climbs the most |
 | 0.6 | 9.1 s, roll-limit cut | −2.2 m/s | repeatedly | +5.0 m | nose stuck 52° up, elevons at full deflection |
 | 0.7 | 3.4 s | −1.7 m/s | last 0.2 s | +7.5 m | sinks as the speed runs out |
 | **0.75** | 2.9 s | +1.7 m/s | never | +9.3 m | chosen |

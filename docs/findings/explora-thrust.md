@@ -10,12 +10,26 @@ reads 0.745 there, which is where an earlier "level thrust 0.76" came from (#342
 
 | Leg | Setpoint |
 |---|---|
-| Hover near still (1.1 m/s), 30 and 80 m | 0.88 (0.879 → 0.893 over 60 s) |
+| Hover near still (1.1 m/s, belly first), 30 and 80 m | 0.88 (0.879 → 0.893 over 60 s) |
 | Hover leg along the span at 3 m/s, 30 m | 0.91 |
 | Level plane flight, 14.0–14.2 m/s, 80 m | 0.863 (0.875 → 0.859 over the leg) |
 
-#123's joystick hops hovered at 0.88–0.89 too: `explora_vtol`'s `hover_thrust` 0.84 came from
-a lower window, not a RealFlight change.
+**Before the tilt boost** (#662): the altitude loop's thrust is the setpoint times cos(view
+roll) · cos(view pitch). The 1.1 m/s legs fly belly first at the 27° tilt cap (boost 1.12),
+where the wing's face, pushed back at 4.4 m/s², lifts the vehicle by about 2 m/s². Runs 1, 2,
+and 5, medians over each stretch:
+
+| Hover | Speed, climb | View tilt | Setpoint | Loop thrust | Motors |
+|---|---|---|---|---|---|
+| Belly first, 80 m | 1.07 m/s, 0 | 27° | 0.881–0.882 | 0.785–0.787 | 0.70 |
+| Descent 80 → 30 m | 0.07 m/s, −3.0 m/s | 5–6° | 0.897 | 0.892–0.893 | 0.72 |
+| Along the span, 30 m | 3.0 m/s, 0 | 5–6° | 0.912–0.916 | 0.906–0.911 | 0.75 |
+| Land descent, 28 → 3 m | 0.3 m/s, −0.7 m/s | 3–4° | 0.942–0.943 | 0.940–0.941 | 0.80 |
+
+A level hover needs more the slower it moves through the air: the land descent, the nearest to
+a still hover, needs 0.94.
+
+#123's joystick hops hovered at 0.88–0.89 too.
 
 **Takeoff** at setpoint 1.0 (motors 0.9) climbs at 3.0 m/s² over its first 0.8 s, T/W 1.31
 against 1/0.88² = 1.29 for thrust linear in motor command (1.67 if quadratic).
