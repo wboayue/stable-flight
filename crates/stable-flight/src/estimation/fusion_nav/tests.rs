@@ -1,3 +1,4 @@
+use approx::assert_relative_eq;
 use assert2::{assert, check};
 
 use super::*;
@@ -1182,6 +1183,66 @@ fn fuses_a_fix_only_through_the_gate() {
                 "{what}: {horizontal_m:?}"
             );
         }
+    }
+}
+
+/// The GNSS height's and velocity's innovation variances (down; north, east, down) for a second
+/// fix `sample`, after a first good one, on an aligned filter that fuses every measurement as
+/// white: what is left of them past the filter's own uncertainty is the fix's noise.
+fn gnss_innovation_variances(sample: GnssSample) -> (f32, [f32; 3]) {
+    let mut config = FusionNavConfig::default();
+    config.filter.correlation = ::fusion_nav::prelude::Correlation::WHITE;
+    let mut filter = FusionNav::new(config);
+    hold(&mut filter, &still_with(None), ALIGN_S);
+    filter.estimate(TICK, &still_with(Some(gnss_fix())));
+    for _ in 0..49 {
+        filter.estimate(TICK, &still_with(None));
+    }
+    filter.estimate(TICK, &still_with(Some(sample)));
+    let diagnostics = filter.filter().diagnostics();
+    let variances = |source: &::fusion_nav::prelude::SourceHealth| {
+        source
+            .innovation
+            .map(|innovation| innovation.variances().to_vec())
+            .expect("an innovation")
+    };
+    let height = variances(&diagnostics.gnss_height);
+    let velocity = variances(&diagnostics.gnss_velocity);
+    (height[0], [velocity[0], velocity[1], velocity[2]])
+}
+
+#[test]
+fn floors_and_scales_the_vertical_noise_as_px4_does() {
+    // Two fixes the same but for one reported accuracy: the innovation variances part by the
+    // difference of their noises' squares. Vertical is floored at 1.5 times the horizontal
+    // floor (0.75 m, 0.45 m/s), and the vertical velocity's σ is 1.5 times the speed accuracy.
+    let floored = GnssSample {
+        horizontal_accuracy_m: 0.0,
+        vertical_accuracy_m: 0.0,
+        speed_accuracy_mps: 0.0,
+        ..gnss_fix()
+    };
+    let (height_floored, velocity_floored) = gnss_innovation_variances(floored);
+
+    let (height, _) = gnss_innovation_variances(GnssSample {
+        vertical_accuracy_m: 2.0,
+        ..floored
+    });
+    assert_relative_eq!(
+        height - height_floored,
+        2.0 * 2.0 - 0.75 * 0.75,
+        max_relative = 1e-3
+    );
+
+    let (_, velocity) = gnss_innovation_variances(GnssSample {
+        speed_accuracy_mps: 0.4,
+        ..floored
+    });
+    let horizontal = 0.4 * 0.4 - 0.3 * 0.3;
+    let vertical = 0.6 * 0.6 - 0.45 * 0.45;
+    for (axis, expected) in [horizontal, horizontal, vertical].into_iter().enumerate() {
+        let difference = velocity[axis] - velocity_floored[axis];
+        assert_relative_eq!(difference, expected, max_relative = 1e-3);
     }
 }
 

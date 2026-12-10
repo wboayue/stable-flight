@@ -2,6 +2,7 @@
 
 use core::time::Duration;
 
+use super::Schedule;
 use crate::controllers::{InvalidConfig, check, check_limit, check_positive};
 use crate::estimation::{GnssFix, GnssSample};
 use crate::math::all_finite;
@@ -365,8 +366,8 @@ pub struct GnssModel {
     rng: SplitMix64,
     /// Time since the first sample.
     elapsed: Duration,
-    /// Time since the last measurement; the interval before the first, so it measures at once.
-    since_measured: Duration,
+    /// When it measures: at once, then each interval.
+    schedule: Schedule,
     /// The error's state, in units of its standard deviation, so a degraded fault scales it.
     position_error: Vec3,
     velocity_error: Vec3,
@@ -393,7 +394,7 @@ impl GnssModel {
             meters_per_degree: config.origin.meters_per_degree(),
             rng: SplitMix64::new(seed.wrapping_add(GNSS_SEED_OFFSET)),
             elapsed: Duration::ZERO,
-            since_measured: config.interval,
+            schedule: Schedule::new(config.interval),
             position_error: Vec3::zeros(),
             velocity_error: Vec3::zeros(),
             started: false,
@@ -410,27 +411,12 @@ impl GnssModel {
         for sample in self.pending.iter_mut().flatten() {
             sample.age = sample.age.saturating_add(dt);
         }
-        if self.measurement_due(dt) {
+        if self.schedule.due(dt) {
             let measured = self.measure(truth);
             self.enqueue(measured);
         }
         let arrived = self.arrive()?;
         self.inject_faults(arrived)
-    }
-
-    /// Whether a measurement falls in the next `dt`: as the other sensors' schedule, the time
-    /// past it counting toward the next.
-    fn measurement_due(&mut self, dt: Duration) -> bool {
-        let interval = self.config.interval;
-        self.since_measured = self.since_measured.saturating_add(dt);
-        if self.since_measured < interval {
-            return false;
-        }
-        self.since_measured -= interval;
-        if self.since_measured >= interval {
-            self.since_measured = Duration::ZERO;
-        }
-        true
     }
 
     /// A solution of `truth` now, with this measurement's error.
