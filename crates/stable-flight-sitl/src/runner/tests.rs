@@ -7,7 +7,10 @@ use stable_flight::mixers::TableMixer;
 use stable_flight::params::Params;
 use stable_flight::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use stable_flight::testing::{ConstantCommander, NullVehicle, RecordingTelemetry};
-use stable_flight::{AttitudeCommand, Command, ControlInput, FlightLoop};
+use stable_flight::{
+    Actuator, ActuatorCommand, AttitudeCommand, Command, ControlInput, FlightLoop, StateSource,
+    VehicleState,
+};
 
 use super::*;
 
@@ -327,6 +330,73 @@ fn resyncs_after_a_stall_instead_of_replaying_missed_ticks() {
     // Replayed ticks would run back-to-back right after the stall; resynced ones are paced.
     let paced = runner.period() * (TICKS_AFTER_STALL as u32 - 1);
     check!(stats.elapsed >= STALL + paced);
+}
+
+/// A vehicle whose state read on tick `slow_tick` (counting the prime as 0) takes `hold`: one
+/// slow simulator round trip.
+struct SlowRead {
+    reads: u64,
+    slow_tick: u64,
+    hold: Duration,
+}
+
+impl StateSource for SlowRead {
+    fn state(&mut self, _dt: Duration) -> VehicleState {
+        if self.reads == self.slow_tick {
+            thread::sleep(self.hold);
+        }
+        self.reads += 1;
+        VehicleState::default()
+    }
+}
+
+impl Actuator for SlowRead {
+    fn actuate(&mut self, _command: &ActuatorCommand) {}
+}
+
+/// One 15 ms step in a 250 Hz loop is its longest and runs long; the hook sees it on the next
+/// tick, and the time in the hook isn't counted.
+#[test]
+fn times_the_longest_step_and_counts_the_long_ones() {
+    const HOLD: Duration = Duration::from_millis(15);
+    const SLOW_TICK: u64 = 5;
+    let mut flight_loop = FlightLoop::new(
+        ConstantCommander::default(),
+        SlowRead {
+            reads: 0,
+            slow_tick: SLOW_TICK,
+            hold: HOLD,
+        },
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        CopterStabilizer::new(CopterStabilizerConfig::default()),
+        TableMixer::quad_x(),
+        RecordingTelemetry::<1>::new(),
+    );
+    let shutdown = ShutdownSignal::new();
+    let trigger = shutdown.clone();
+    let mut seen = Vec::new();
+
+    let stats = RealTimeRunner::new(250.0)
+        .expect("valid frequency")
+        .run_with(&mut flight_loop, &shutdown, |_, stats| {
+            seen.push((stats.max_step, stats.long_steps));
+            // A long hook: not a step.
+            if stats.ticks == 1 {
+                thread::sleep(HOLD * 2);
+            }
+            if stats.ticks == 10 {
+                trigger.trigger();
+            }
+        });
+
+    // Tick 5's read is the 5th step (the prime read 0); the hook before the 6th sees it.
+    let (before, _) = seen[SLOW_TICK as usize - 1];
+    let (after, long_after) = seen[SLOW_TICK as usize];
+    check!(before < HOLD, "the hook's own sleep isn't a step");
+    check!(after >= HOLD);
+    check!(long_after >= 1);
+    check!(stats.max_step >= HOLD);
+    check!(stats.long_steps >= 1);
 }
 
 /// A 20 ms hold puts the loop two ticks behind, well inside the lag it replays, so the ticks

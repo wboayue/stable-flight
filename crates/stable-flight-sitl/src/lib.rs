@@ -44,6 +44,7 @@ pub const BUILD: &str = env!("STABLE_FLIGHT_BUILD");
 pub mod autotune;
 pub mod cli;
 pub mod commanders;
+pub mod diagnostics;
 pub mod estimation;
 pub mod recorder;
 pub mod runner;

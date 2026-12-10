@@ -57,6 +57,11 @@ pub struct RunStats {
     /// The `dt`s given so far, summed: the loop's own clock. The ticks times the period,
     /// unless [`run_scaled`](RealTimeRunner::run_scaled) scaled them.
     pub loop_time: Duration,
+    /// The longest [`FlightLoop::step_timed`] so far: the loop's own work, the simulator's
+    /// round trip included, without the hook or the sleep.
+    pub max_step: Duration,
+    /// Steps so far that took longer than the period, each putting the loop behind schedule.
+    pub long_steps: u64,
 }
 
 impl RunStats {
@@ -233,6 +238,8 @@ impl RealTimeRunner {
         let mut overruns: u64 = 0;
         let mut skipped_ticks: u64 = 0;
         let mut loop_time = Duration::ZERO;
+        let mut max_step = Duration::ZERO;
+        let mut long_steps: u64 = 0;
         let max_lag = MAX_LAG.max(self.period);
         let mut tick_rate = TickRate::standard(self.period.as_secs_f64().recip()).ok();
 
@@ -246,6 +253,8 @@ impl RealTimeRunner {
                 overruns,
                 skipped_ticks,
                 loop_time,
+                max_step,
+                long_steps,
                 ..RunStats::default()
             };
             if let Some(tick_rate) = &mut tick_rate {
@@ -258,6 +267,11 @@ impl RealTimeRunner {
             last_step = Some(step_start);
             let dt = scaled(self.period, dt_scale(flight_loop));
             flight_loop.step_timed(dt, elapsed);
+            let step_time = step_start.elapsed();
+            max_step = max_step.max(step_time);
+            if step_time > self.period {
+                long_steps += 1;
+            }
             loop_time = loop_time.saturating_add(dt);
             ticks += 1;
 
@@ -284,6 +298,8 @@ impl RealTimeRunner {
             overruns,
             skipped_ticks,
             loop_time,
+            max_step,
+            long_steps,
             ..RunStats::default()
         };
         if let Some(tick_rate) = &tick_rate {
