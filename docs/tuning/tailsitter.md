@@ -186,6 +186,8 @@ The axes are the hover view's:
 - **Floor:** keeps prop wash over the elevons. 0.65 gives 60% of hover thrust force, since
   force goes as thrust²; a throttle at idle still passes through. Keep it below
   `GUID_ALT_HOVER`, or waypoint flight can't descend and a landing never touches down.
+  While it holds thrust up, a waypoint or land descent doesn't speed up, so a floor near
+  hover slows the descent instead of sinking past `GUID_DESC_MAX` (#814).
 - **Sink guard:** adds thrust to piloted flight past the sink limit:
   0.65 + 0.15 × 2 = 0.95 at 3 m/s. Waypoint flight limits its own descent
   ([step 5](#5-hover-descent-rate)), with its altitude target at most 1 m below the vehicle

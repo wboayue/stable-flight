@@ -226,6 +226,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking (behavior):** a waypoint or land descent no longer speeds up while the thrust
+  floor (`ThrustLimits::min_thrust`) holds the altitude loop's thrust up (#814). Its target sped
+  away from a vehicle the floor held up, pulled from its leash, and the altitude loop balanced
+  that pull only by sinking past the target's speed: the sim tailsitter, handed over climbing,
+  sank 3.69 m/s against a 3 m/s `max_descent_mps` with a floor at 0.95 of hover thrust, and
+  3.12 m/s with the fix. Airframes with no floor fly as before.
 - **Breaking:** a plane design stage runs a fit or verify step that a slow host stopped again
   up to `PlaneDesignPlan::max_stalled` in a row, the plane step tests' stall budget (10), where
   it failed `Stalled` at 3 (#777). RealFlight's 0.5 s dips every 2–5 s stopped three Titan
