@@ -374,7 +374,9 @@ pub struct ThrustLimits {
     /// after the tilt boost (so even inverted), except a piloted throttle at or below
     /// [`idle_throttle`](CopterGuidanceConfig::idle_throttle), which passes through. Waypoint and land flight always get it. Set it
     /// below the altitude loop's `hover_thrust`, or waypoint flight can't descend and a land
-    /// never touches down.
+    /// never touches down. While it holds the altitude loop's thrust up, a waypoint or land
+    /// descent doesn't speed up, so a floor near hover slows the descent rather than letting
+    /// it sink past [`max_descent_mps`](CopterGuidanceConfig::max_descent_mps).
     pub min_thrust: f32,
     /// Sink rate, in m/s, beyond which piloted flight (attitude, rate, or absolute attitude,
     /// above [`idle_throttle`](CopterGuidanceConfig::idle_throttle)) gets more thrust: [`sink_gain`](Self::sink_gain) per m/s of
