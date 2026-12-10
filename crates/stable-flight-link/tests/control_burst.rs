@@ -108,14 +108,29 @@ fn a_burst_longer_than_a_poll_reaches_the_commander_whole() {
     assert!(poller.received().dropped == 0);
 }
 
-/// A control queue that can't hold one poll's worth is a wiring error, caught at
-/// construction: a burst would drop its newest message.
+/// A control queue smaller than a poll's worth delays the overflow to the next poll rather
+/// than dropping it: the arm, past the queue's room, arrives a tick late.
 #[test]
-#[should_panic(expected = "control queue holds 7, fewer than max_frames_per_poll (8)")]
-fn a_control_queue_smaller_than_a_poll_is_rejected() {
-    let loopback = Loopback::<4>::new();
-    let (_companion, fc_end) = loopback.split();
+fn an_undersized_control_queue_delays_the_overflow_a_poll() {
+    let loopback = Loopback::<32>::new();
+    let (mut companion, fc_end) = loopback.split();
     let (rx, tx) = fc_end.into_halves();
-    let mut link = FcLink::<16, 8, 8>::new();
-    let _ = link.wire_linked(rx, tx, FcLinkConfig::default());
+    let mut link = FcLink::<16, 8, 8>::new(); // holds 7, a poll reads 8
+    let config = FcLinkConfig::default();
+    let (mut poller, _publisher, mut commander) = link.wire_linked(rx, tx, config);
+    let mut stabilizer = CopterStabilizer::new(CopterStabilizerConfig::default());
+    let mut burst = vec![Control::Heartbeat; 7];
+    burst.push(Control::Arm(true));
+    send_all(&mut companion, &burst);
+
+    // (frames read, armed after the tick)
+    for (tick, (frames, armed)) in [(7, false), (1, true)].into_iter().enumerate() {
+        let stats = poller
+            .poll(&mut stabilizer)
+            .expect("the loopback can't fail");
+        let command = commander.next_command(DT_S, &VehicleState::default());
+        check!(stats.frames == frames, "tick {tick}");
+        check!(stats.dropped == 0, "tick {tick}");
+        check!(command.arm == armed, "tick {tick}");
+    }
 }

@@ -53,16 +53,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `Downlink::Heartbeat` carries the flight controller's ground reading,
   `landed` (`TelemetryRecord::landed`, #395); `PROTOCOL_VERSION` 12.
 - **Breaking:** `PROTOCOL_VERSION` 11 (#307): the autotune messages.
-- **Breaking:** `FcLink::wire_linked` panics when the control queue holds fewer than
-  `FcLinkConfig::max_frames_per_poll` messages (`CONTROLS - 1`, #808); `FcLink`'s `CONTROLS`
-  defaults to 16, holding 15.
 
 ### Fixed
 
 - A burst of control messages between two ticks no longer drops the newest, an `Arm` or a
-  `Regime` included (#808): `FcLink`'s control queue holds a poll's worth, and
-  `UplinkRouter::poll` stops reading while a wired control queue is full, leaving the rest in
-  the transport for the next poll.
+  `Regime` included (#808): `UplinkRouter::poll` stops reading while a wired control queue is
+  full, leaving the rest in the transport for the next poll, and `FcLink`'s `CONTROLS`
+  defaults to 16, holding a full poll (15 ≥ the default 8 frames per poll).
 
 ## [0.3.0] - 2026-11-12
 
