@@ -117,7 +117,7 @@ bridge *ARGS:
 fc-diag *ARGS:
     cargo run --bin fc_diag -- {{ARGS}}
 
-# Scripted figure-eight in RealFlight; args: [script.csv] [--host host:port] [--end hold|loop|land]
+# Scripted figure-eight in RealFlight; args: [script.csv] [--host host:port] [--end hold|loop|land] [--estimator complementary|fusion-nav] [--fly-on truth|estimate]
 fly-auto *ARGS:
     cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- {{ARGS}}
 

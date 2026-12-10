@@ -43,7 +43,11 @@ mission demos ([#352](https://github.com/wboayue/stable-flight/issues/352)).
   Gauss-Markov amplitudes (2.5 cm, RTK grade, the same problem). The estimator always runs and `FlyOn` picks
   the state the loop gets, so a controller's fault and an estimator's can be told apart, and an
   estimator can be measured on a flight that doesn't depend on it; sitl's `estimation` records
-  both states. It is a combinator rather than `ComposedVehicle<Fused<..>, _>` because the sensors
+  both states. On fusion-nav's estimate a RealFlight script flies its route on the synthesized
+  GNSS (`copter-auto-realflight --fly-on estimate`), and the companion example loses the fix on
+  a schedule (`--gnss-loss-at-s`) for the estimator failsafe and `fc_diag`. The estimate's
+  position starts where fusion-nav placed its origin, under itself at the first fix, so
+  `estimator_stats` compares each position's change from that row rather than the positions. It is a combinator rather than `ComposedVehicle<Fused<..>, _>` because the sensors
   need the state the actuator's simulator exchange returns. Rejected
   ([#79](https://github.com/wboayue/stable-flight/issues/79)): gyro readings from the change
   in attitude over the tick, which follow a simulator running ahead of the loop but spike the

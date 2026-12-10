@@ -14,13 +14,16 @@
 //! host defaults to `10.211.55.3:8080` via `--host`; the link addresses are `--link-bind` and
 //! `--link-peer`. `--record` writes one row per tick (`CopterColumns`).
 //!
-//! It flies on RealFlight's true state. An estimator runs beside it on sensor readings
-//! synthesized from that state, and the record has both (`EstimationColumns`), so the
-//! estimator's error shows on a route that repeats. `--estimator` picks it: the reference filter
-//! (the default) or the board's (`fusion-nav`). A script can't fly on either's estimate: neither
-//! has a horizontal position to start from. `copter-manual-realflight --estimator` flies on them.
-//! The script arms once the estimator trusts its tilt, as a board's arming check would, so the
-//! estimator starts at rest rather than in the climb. `--gyro-bias-step-degps` adds a gyro bias
+//! An estimator runs on sensor readings synthesized from RealFlight's true state, GNSS
+//! included, and the record has both states (`EstimationColumns`), so the estimator's error
+//! shows on a route that repeats. `--estimator` picks it: the reference filter (the default) or
+//! the board's (`fusion-nav`). `--fly-on` picks the state the loop flies: RealFlight's truth (the
+//! default), or the estimate, which needs `--estimator fusion-nav`: the reference filter has no
+//! horizontal position. On the estimate the script's start is where the estimate starts, and
+//! nothing lands a flight that loses its position (`copter-companion-realflight` has the
+//! estimator failsafe). The script arms once the estimator trusts its tilt, as a board's arming
+//! check would, so the estimator starts at rest rather than in the climb; on the estimate, once it
+//! trusts its heading, height, and horizontal position too. `--gyro-bias-step-degps` adds a gyro bias
 //! about body z to the estimator's readings from `--gyro-bias-step-at-s` on, one it didn't
 //! measure at its start: the recording shows how far its heading turns off, whether it is
 //! distrusted (`est_heading_ok`), and how fast it comes back.
@@ -31,6 +34,7 @@
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --end loop
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --end land --record fig8.csv
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --record fig8.csv
+//! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --fly-on estimate --record fig8.csv
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --gyro-bias-step-degps 0.5 --record fig8.csv
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- flights/wide.csv --host 192.168.1.20:8080
 //! ```
@@ -86,9 +90,12 @@ struct Args {
     /// Write one CSV row per tick to this file.
     #[arg(long)]
     record: Option<String>,
-    /// Estimator recorded beside the truth.
+    /// Estimator run on the synthesized readings, recorded beside the truth.
     #[arg(long, value_enum, default_value_t = Beside::Complementary)]
     estimator: Beside,
+    /// State the loop flies on: the estimate needs `--estimator fusion-nav`.
+    #[arg(long, value_enum, default_value_t = Flown::Truth)]
+    fly_on: Flown,
     /// Gyro bias, in °/s about body z (nose right), added to the estimator's readings from
     /// `--gyro-bias-step-at-s` on. 0 adds none.
     #[arg(long, default_value_t = 0.0)]
@@ -118,6 +125,37 @@ impl<E: Estimator> Estimator for GyroBiasStep<E> {
 
     fn health(&self) -> EstimatorHealth {
         self.estimator.health()
+    }
+}
+
+/// `--fly-on`: the core [`FlyOn`], as a CLI value.
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Flown {
+    /// RealFlight's true state.
+    Truth,
+    /// The `--estimator`'s estimate.
+    Estimate,
+}
+
+impl From<Flown> for FlyOn {
+    fn from(flown: Flown) -> Self {
+        match flown {
+            Flown::Truth => FlyOn::Truth,
+            Flown::Estimate => FlyOn::Estimate,
+        }
+    }
+}
+
+impl Flown {
+    /// Whether `health` lets the script arm: a trusted tilt, and on the estimate every part a
+    /// waypoint flies on.
+    fn ready(self, health: EstimatorHealth) -> bool {
+        match self {
+            Flown::Truth => health.tilt,
+            Flown::Estimate => {
+                health.tilt && health.heading && health.vertical && health.horizontal
+            }
+        }
     }
 }
 
@@ -161,7 +199,7 @@ impl From<End> for RouteEnd {
     }
 }
 
-/// The script, held disarmed until the estimator beside the truth trusts its tilt.
+/// The script, held disarmed until the estimator is ready ([`Flown::ready`]).
 struct ArmWhenReady {
     script: ScriptCommander,
     ready: bool,
@@ -181,6 +219,12 @@ fn main() {
     Builder::from_default_env().format_timestamp_millis().init();
 
     let args = Args::parse();
+    if args.fly_on == Flown::Estimate && !matches!(args.estimator, Beside::FusionNav) {
+        eprintln!(
+            "--fly-on estimate needs --estimator fusion-nav: the reference filter has no position"
+        );
+        std::process::exit(2);
+    }
 
     // Replays the waypoints from the CSV script, then holds the last, loops, or lands.
     let script = ScriptCommander::new(&args.script)
@@ -207,8 +251,8 @@ fn main() {
     ))
     .with_reconnect(connect);
 
-    // Sensor readings synthesized from the true state feed the `--estimator`, whose estimate is
-    // recorded beside the truth the loop flies on.
+    // Sensor readings synthesized from the true state feed the `--estimator`; the loop flies on
+    // the state `--fly-on` picks, and both are recorded.
     let sensors = SensorModelConfig::default();
     let vehicle = RecordedSensed::new(Sensed::new(
         vehicle,
@@ -219,7 +263,7 @@ fn main() {
             at_s: args.gyro_bias_step_at_s,
             elapsed_s: 0.0,
         },
-        FlyOn::Truth,
+        args.fly_on.into(),
     ));
 
     // Position loops that turn each waypoint into an attitude setpoint.
@@ -264,9 +308,11 @@ fn main() {
     let mut complete = false;
     let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
         if !flight_loop.commander().ready
-            && flight_loop.vehicle().sensed().estimator().health().tilt
+            && args
+                .fly_on
+                .ready(flight_loop.vehicle().sensed().estimator().health())
         {
-            info!("estimator ready: tilt trusted, arming");
+            info!("estimator ready: arming");
             flight_loop.commander_mut().ready = true;
         }
         if !complete && flight_loop.commander().script.follower().is_complete() {

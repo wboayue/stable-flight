@@ -24,23 +24,26 @@
 //! `--record <csv>` writes every tick's telemetry (sitl's `CopterColumns` and `EstimationColumns`).
 //!
 //! An estimator runs beside the flight on sensor readings synthesized from RealFlight's true
-//! state, and the record has both states (`stable_flight_sitl::estimation::EstimationColumns`).
-//! `--estimator` picks the one to fly on: the truth (the default), the reference filter's
-//! estimate, or the board estimator's (`fusion-nav`), as a board would. Each trusts the tilt
-//! once it has aligned from 2 s at rest: the log says `estimator ready`. An arm before then is
-//! refused (QGC reports it failed) and the link's request dropped, so the next one counts.
-//! Neither has a horizontal position: QGC shows the altitude and the landed state but no place on
-//! the map, a waypoint to a position lands, and a hold keeps the height while the quad
-//! drifts with the wind. On
-//! the in-repo simulator an autotune on the reference filter's estimate fails at the roll angle
-//! stage, which ends the run on the gains it last kept (#715).
+//! state, GNSS included, and the record has both states
+//! (`stable_flight_sitl::estimation::EstimationColumns`). `--estimator` picks the one to fly on:
+//! the truth (the default), the reference filter's estimate, or the board estimator's
+//! (`fusion-nav`), as a board would. Each trusts the tilt once it has aligned from 2 s at rest:
+//! the log says `estimator ready`. An arm before then is refused (QGC reports it failed) and the
+//! link's request dropped, so the next one counts. fusion-nav fuses the GNSS, so its estimate
+//! flies waypoints and holds position. The reference filter has no horizontal position: QGC
+//! shows the altitude and the landed state but no place on the map, a waypoint to a position
+//! lands, and a hold keeps the height while the quad drifts with the wind. On the in-repo
+//! simulator an autotune on the reference filter's estimate fails at the roll angle stage, which
+//! ends the run on the gains it last kept (#715).
 //!
 //! The link also answers diagnostics requests between ticks (`stable_flight_sitl::diagnostics`,
 //! `fc_diag` through the bridge): a health report with the loop's timing, each sensor's row,
 //! the estimate's health, the arm blockers, and the link's counters; no crash report; and a
-//! reboot unsupported. `--require-gnss` reports GNSS as a sensor the vehicle is built with,
-//! which SITL never reads, so the report has a required sensor missing (`fc_diag health` exits
-//! non-zero).
+//! reboot unsupported. GNSS is a sensor the vehicle is built with, so its row counts toward
+//! `fc_diag health`'s verdict. `--gnss-loss-at-s <s>` makes the receiver lose its fix that long
+//! after the start, for good (`GnssFaultKind::NoFix`): the row reads unhealthy from its next
+//! solution (`fc_diag health` exits 1), and fusion-nav's position goes untrusted, which lands a
+//! waypoint flown on it.
 //!
 //! `--drop-baro-after-s <s>` stops the barometer readings that long after arming, so a flight on
 //! an estimate (`--estimator complementary`) loses its height in the air: the estimator failsafe
@@ -50,6 +53,7 @@
 //! cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight
 //! cargo run --bin link_pilot   # in a second terminal
 //! cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight -- --estimator complementary --record flight.csv
+//! cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight -- --estimator fusion-nav --gnss-loss-at-s 60
 //! ```
 
 use std::cell::Cell;
@@ -65,7 +69,9 @@ use stable_flight::commanders::{
     FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
 };
 use stable_flight::estimation::complementary::ComplementaryFilter;
-use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
+use stable_flight::estimation::synthetic::{
+    GnssFault, GnssFaultKind, GnssFaults, SensorModel, SensorModelConfig,
+};
 use stable_flight::estimation::{
     Estimator, EstimatorHealth, SensorConfig, SensorFrame, SensorStats, SensorStatsConfig,
 };
@@ -126,10 +132,9 @@ struct Args {
     /// the air (needs an `--estimator` other than `truth`).
     #[arg(long)]
     drop_baro_after_s: Option<f32>,
-    /// Report GNSS as a sensor the vehicle is built with: SITL reads none, so the health report
-    /// has a required sensor missing.
+    /// Lose the GNSS fix this many seconds after the start, for the rest of the run.
     #[arg(long)]
-    require_gnss: bool,
+    gnss_loss_at_s: Option<f32>,
 }
 
 /// `--estimator`: the state the flight loop gets.
@@ -185,10 +190,31 @@ impl From<EstimatorKind> for FlyOn {
     }
 }
 
+/// The default synthesized sensors, the receiver losing its fix from `gnss_loss_at_s` on.
+fn sensors(gnss_loss_at_s: Option<f32>) -> SensorModelConfig {
+    let mut sensors = SensorModelConfig::default();
+    if let (Some(at_s), Some(gnss)) = (gnss_loss_at_s, sensors.gnss.as_mut()) {
+        gnss.faults = GnssFaults::NONE.with(GnssFault {
+            start: Duration::from_secs_f32(at_s),
+            end: Duration::MAX,
+            kind: GnssFaultKind::NoFix,
+        });
+    }
+    sensors.validate().expect("valid sensor config");
+    sensors
+}
+
 fn main() {
     Builder::from_default_env().format_timestamp_millis().init();
 
     let args = Args::parse();
+    if args
+        .gnss_loss_at_s
+        .is_some_and(|at_s| !(at_s >= 0.0 && at_s.is_finite()))
+    {
+        eprintln!("--gnss-loss-at-s takes a time from 0 s");
+        std::process::exit(2);
+    }
     if args.drop_baro_after_s.is_some() && matches!(args.estimator, EstimatorKind::Truth) {
         eprintln!("--drop-baro-after-s needs --estimator complementary or fusion-nav");
         std::process::exit(2);
@@ -208,7 +234,7 @@ fn main() {
     ))
     .with_reconnect(connect);
 
-    let sensors = SensorModelConfig::default();
+    let sensors = sensors(args.gnss_loss_at_s);
     // Sensor readings synthesized from the true state feed an estimator; the loop flies on the
     // state `--estimator` picks.
     let baro_dropped = Rc::new(Cell::new(false));
@@ -216,9 +242,10 @@ fn main() {
         inner: args.estimator.estimator(&sensors),
         dropped: Rc::clone(&baro_dropped),
     };
+    // Built with a receiver: its row counts toward the health verdict.
     let mut expected_sensors = SensorStatsConfig::default();
     expected_sensors.gnss = SensorConfig {
-        enabled: args.require_gnss,
+        enabled: true,
         ..expected_sensors.gnss
     };
     let sensor_stats = SensorStats::new(expected_sensors).expect("valid sensor stats config");

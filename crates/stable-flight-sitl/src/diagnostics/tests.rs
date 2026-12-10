@@ -261,3 +261,69 @@ fn serves_every_request_received_and_counts_the_dropped_replies() {
             }
     );
 }
+
+/// A SITL vehicle built with a receiver reports its synthesized GNSS present and healthy, then
+/// unhealthy from the first solution after an injected fix loss: `fc_diag health`'s verdict.
+#[test]
+fn reports_synthesized_gnss_healthy_until_its_fix_is_lost() {
+    use stable_flight::StateSource;
+    use stable_flight::estimation::complementary::ComplementaryFilter;
+    use stable_flight::estimation::synthetic::{
+        GnssFault, GnssFaultKind, GnssFaults, SensorModel, SensorModelConfig,
+    };
+    use stable_flight::estimation::{SensorConfig, SensorStatsConfig};
+    use stable_flight::testing::NullVehicle;
+    use stable_flight::{FlyOn, Sensed};
+
+    /// When the fix goes, in s from the start; the receiver measures every 0.2 s, each
+    /// solution arriving 0.1 s later.
+    const LOST_AT_S: f32 = 2.0;
+
+    let mut sensors = SensorModelConfig::default();
+    if let Some(gnss) = sensors.gnss.as_mut() {
+        gnss.faults = GnssFaults::NONE.with(GnssFault {
+            start: Duration::from_secs_f32(LOST_AT_S),
+            end: Duration::MAX,
+            kind: GnssFaultKind::NoFix,
+        });
+    }
+    let mut expected = SensorStatsConfig::default();
+    expected.gnss = SensorConfig {
+        enabled: true,
+        ..expected.gnss
+    };
+    let mut vehicle = Sensed::new(
+        NullVehicle::new(),
+        SensorModel::new(sensors),
+        ComplementaryFilter::default(),
+        FlyOn::Truth,
+    )
+    .with_sensor_stats(SensorStats::new(expected).expect("valid stats config"));
+    let gnss_at = |vehicle: &mut Sensed<_, _>, from_s: f32, to_s: f32| {
+        let ticks = ((to_s - from_s) / PERIOD.as_secs_f32()).round() as usize;
+        for _ in 0..ticks {
+            vehicle.state(PERIOD);
+        }
+        HostHealth {
+            sensors: vehicle.sensor_stats().report(),
+            ..host()
+        }
+        .report()
+        .sensors
+        .gnss
+    };
+
+    vehicle.state(Duration::ZERO);
+    // Before the loss, at 1.9 s; then past the first solution measured after it (2.1 s).
+    let before = gnss_at(&mut vehicle, 0.0, 1.9);
+    let after = gnss_at(&mut vehicle, 1.9, 2.25);
+
+    check!(
+        before.present && before.enabled && before.healthy,
+        "{before:?}"
+    );
+    check!(
+        after.present && after.enabled && !after.healthy,
+        "{after:?}"
+    );
+}
