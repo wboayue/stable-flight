@@ -376,6 +376,24 @@ fn report_holds_each_sensor_in_its_row() {
 }
 
 #[test]
+fn report_reads_each_row_by_its_kind() {
+    let row = |samples| SensorStatus {
+        samples,
+        ..SensorStatus::default()
+    };
+    let report = SensorReport {
+        imu: row(1),
+        baro: row(2),
+        mag: row(3),
+        gnss: row(4),
+        rc: row(5),
+    };
+    for (kind, samples) in SensorKind::ALL.into_iter().zip(1..) {
+        check!(report.status(kind).samples == samples, "{kind:?}");
+    }
+}
+
+#[test]
 fn rejects_a_staleness_limit_that_is_not_a_positive_finite_time() {
     type Setter = fn(&mut SensorStatsConfig, f32);
     let with = |set: Setter, value| {

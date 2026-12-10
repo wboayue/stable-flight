@@ -40,7 +40,7 @@ use serde_json::{Value, json};
 use stable_flight_link::diagnostics::{
     BusHealth, CrashReport, DiagnosticsReply, HealthReport, RebootReply, TaskHealth,
 };
-use stable_flight_link::stable_flight::estimation::SensorStatus;
+use stable_flight_link::stable_flight::estimation::{SensorKind, SensorStatus};
 use thiserror::Error;
 
 #[cfg(test)]
@@ -242,29 +242,25 @@ fn failure(error: &AskError, as_json: bool) -> (String, i32) {
     (text, NO_ANSWER)
 }
 
-/// Each sensor's name and row, in report order.
-fn sensors(report: &HealthReport) -> [(&'static str, SensorStatus); 5] {
-    let sensors = &report.sensors;
-    [
-        ("imu", sensors.imu),
-        ("baro", sensors.baro),
-        ("mag", sensors.mag),
-        ("gnss", sensors.gnss),
-        ("rc", sensors.rc),
-    ]
+/// Each sensor's name (`imu`, `baro`, ..., as the report's JSON fields) and row, in
+/// [`SensorKind::ALL`] order.
+fn sensors(report: &HealthReport) -> impl Iterator<Item = (String, SensorStatus)> + '_ {
+    SensorKind::ALL.into_iter().map(|kind| {
+        let name = format!("{kind:?}").to_lowercase();
+        (name, report.sensors.status(kind))
+    })
 }
 
 /// The sensors the vehicle is built with that aren't healthy.
-fn unhealthy_sensors(report: &HealthReport) -> Vec<&'static str> {
+fn unhealthy_sensors(report: &HealthReport) -> Vec<String> {
     sensors(report)
-        .into_iter()
         .filter(|(_, status)| status.enabled && !status.healthy)
         .map(|(name, _)| name)
         .collect()
 }
 
 /// The health report as markdown tables, then the verdict.
-fn health_tables(report: &HealthReport, unhealthy: &[&str]) -> String {
+fn health_tables(report: &HealthReport, unhealthy: &[String]) -> String {
     let mut out = String::new();
     let yes = |flag: bool| if flag { "yes" } else { "no" };
     let _ = writeln!(

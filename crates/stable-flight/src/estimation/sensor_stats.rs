@@ -358,3 +358,29 @@ pub struct SensorReport {
     /// The radio receiver.
     pub rc: SensorStatus,
 }
+
+impl SensorReport {
+    /// The `kind` sensor's row, to walk every row in [`SensorKind::ALL`] order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use stable_flight::estimation::{SensorKind, SensorStats};
+    ///
+    /// let report = SensorStats::default().report();
+    /// let enabled: Vec<_> = SensorKind::ALL
+    ///     .into_iter()
+    ///     .filter(|kind| report.status(*kind).enabled)
+    ///     .collect();
+    /// assert_eq!(enabled, [SensorKind::Imu, SensorKind::Baro, SensorKind::Mag]);
+    /// ```
+    pub fn status(&self, kind: SensorKind) -> SensorStatus {
+        match kind {
+            SensorKind::Imu => self.imu,
+            SensorKind::Baro => self.baro,
+            SensorKind::Mag => self.mag,
+            SensorKind::Gnss => self.gnss,
+            SensorKind::Rc => self.rc,
+        }
+    }
+}
