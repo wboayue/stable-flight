@@ -554,7 +554,7 @@ fn commander_sees_previous_tick_state_across_steps() {
 }
 
 #[test]
-fn into_parts_returns_the_components_with_their_state() {
+fn telemetry_and_into_parts_return_the_components_with_their_state() {
     use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
     use crate::mixers::TableMixer;
     use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
@@ -571,6 +571,7 @@ fn into_parts_returns_the_components_with_their_state() {
     flight_loop.prime();
     flight_loop.step(Duration::from_millis(4));
     flight_loop.step(Duration::from_millis(4));
+    check!(flight_loop.telemetry().total() == 2);
 
     let (_commander, vehicle, _guidance, _stabilizer, _mixer, telemetry) = flight_loop.into_parts();
     check!(vehicle.state_reads() == 3); // prime + 2 ticks

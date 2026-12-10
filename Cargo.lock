@@ -1507,6 +1507,7 @@ dependencies = [
  "heapless 0.9.4",
  "postcard",
  "serde",
+ "serde_json",
  "stable-flight",
  "stable-flight-link",
 ]

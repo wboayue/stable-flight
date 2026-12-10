@@ -361,6 +361,11 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
         &self.stabilizer
     }
 
+    /// The telemetry publisher, e.g. to read a link publisher's counters between ticks.
+    pub fn telemetry(&self) -> &T {
+        &self.telemetry
+    }
+
     /// Whether the last tick was armed (false before the first tick). A disarm between ticks
     /// shows here after the next tick.
     pub fn armed(&self) -> bool {
