@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `diagnostics` (#804): answers the link's diagnostics requests from a SITL host. `serve` takes
+  each request from the `FcPoller` and replies: a `HealthReport` built only when asked
+  (`HostHealth::report`: uptime, `BUILD` as the firmware version, a flight-loop task row from
+  `RunStats` by `flight_loop_task`, sensor rows, the estimate's health, arm blockers, the link's
+  counters), no crash report, and a reboot `Unsupported`.
+- `RunStats::max_step` and `RunStats::long_steps` (#804): the longest `step_timed`, and the steps
+  longer than the period.
 - `recorder::SimTimeColumns` (#790): wraps a column set and appends `sim_time_s`, a
   simulator's own time read from a closure each row, for one whose clock runs apart from
   `wall_s` (X-Plane's).

@@ -12,8 +12,9 @@
 //! `stable-flight` crate; this crate adds the simulator-independent software-in-the-loop harness
 //! around it: joystick and scripted commanders, an autotune flight's commander and log
 //! ([`autotune`]), and the real-time runner ([`RealTimeRunner`])
-//! with graceful shutdown ([`ShutdownSignal`]), per-tick CSV recording ([`recorder`]), and an
-//! estimator recorded against the truth ([`estimation`]). Telemetry goes over the native link
+//! with graceful shutdown ([`ShutdownSignal`]), per-tick CSV recording ([`recorder`]), an
+//! estimator recorded against the truth ([`estimation`]), and answers to the link's diagnostics
+//! requests ([`diagnostics`]). Telemetry goes over the native link
 //! (`stable-flight-link`'s `LinkPublisher`), and `stable-flight-bridge` speaks MAVLink for it. Each simulator backend is its own crate, e.g.
 //! [`stable-flight-sitl-realflight`](https://crates.io/crates/stable-flight-sitl-realflight).
 //! See the following document for an [architecture overview](https://github.com/wboayue/stable-flight/blob/main/architecture.md).

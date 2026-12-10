@@ -49,6 +49,26 @@ The server listens on `127.0.0.1:14580` by default, which only reaches a QGC on 
 just bridge --gcs udpout:192.168.1.20:14550 --http-bind 0.0.0.0:14580 --http-url http://192.168.1.30:14580
 ```
 
+## Diagnostics
+
+The same HTTP server asks the flight controller for its diagnostics over the link ([`stable-flight-link`'s diagnostics](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-link#diagnostics)) and answers with its reply as JSON. It runs with `--no-metadata` too.
+
+| Route | Asks for | `200` body |
+|---|---|---|
+| `GET /diagnostics/health` | `DiagnosticsRequest::Health` | `{"Health": {...}}`: the `HealthReport`, arm blockers by name |
+| `GET /diagnostics/crash` | `DiagnosticsRequest::CrashReport` | `{"CrashReport": null}` or `{"CrashReport": {"panic": ..., "reset_cause": ...}}` |
+| `POST /diagnostics/reboot` | `DiagnosticsRequest::Reboot { to_bootloader: false }` | `{"Reboot": "Accepted"}`, `"RefusedArmed"`, or `"Unsupported"` |
+| `POST /diagnostics/dfu` | `DiagnosticsRequest::Reboot { to_bootloader: true }` | as `reboot` |
+
+One request is in flight at a time, and the bridge waits 2 s for the reply. Errors are JSON too (`{"error": "<why>"}`): `503` with no flight controller heard within 3 s, `409` with another request in flight, `504` when the flight controller doesn't reply in time, `405` for the wrong method. The `fc_diag` tool (`stable-flight-tools`) reads these routes as tables or JSON, with an exit status per answer:
+
+```bash
+just fc-diag health          # tables and a verdict; exits 1 when a built-in sensor is unhealthy
+just fc-diag --json health   # {"healthy": ..., "unhealthy": [...], "report": {...}}
+curl -s http://127.0.0.1:14580/diagnostics/health
+curl -s -X POST http://127.0.0.1:14580/diagnostics/reboot
+```
+
 ## Running against SITL
 
 On one machine, flight controller and bridge over UDP on localhost (the defaults on both sides):
@@ -77,10 +97,11 @@ For a VTOL, name it: `just fly-tailsitter-companion` with `just bridge --vehicle
                      the earth (degrees, degrees, meters above sea level)
                                                   [default: 34.884389,-120.4035,0]
 --no-origin          send no global position or home (altitude above home still goes out)
---http-bind <ADDR>   param metadata HTTP server   [default: 127.0.0.1:14580]
+--http-bind <ADDR>   HTTP server: param metadata and diagnostics
+                                                  [default: 127.0.0.1:14580]
 --http-url <URL>     base URL QGC fetches the metadata from
                                                   [default: http://HTTP_BIND]
---no-metadata        serve no param metadata
+--no-metadata        serve no param metadata (diagnostics still served)
 --offboard-speed <MPS>
                      speed cap for position targets  [default: 5]
 --vehicle-type <TYPE>

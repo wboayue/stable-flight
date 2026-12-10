@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `copter-companion-realflight` answers the link's diagnostics requests (#804): a health report,
+  no crash report, a reboot unsupported (`fc_diag` through the bridge). `--require-gnss` reports
+  GNSS as a sensor the vehicle is built with, which SITL never reads, so the report has a
+  required sensor missing.
 - `copter-auto-realflight --gyro-bias-step-degps <°/s>` (#729): a gyro bias about body z added
   to the estimator's readings from `--gyro-bias-step-at-s` (30 s) on, to see its heading drift,
   distrust, and recovery.

@@ -131,6 +131,22 @@ reports go.
 * **Reboots are refused while armed,** with no override (ArduPilot's
   `GCS_MAVLINK::handle_preflight_reboot` reboots armed on a force value), and a host that
   can't reboot (a simulator) answers `Unsupported`.
+* **A SITL host fills the report from its runner.** `stable_flight_sitl::diagnostics` gives the
+  flight loop one task row from `RunStats`: the average rate since priming (a sliding window's
+  rate moves a percent with one tick's jitter at 250 Hz), the longest `step`, steps longer than
+  the period as overruns, and the runner's resyncs as slips. It answers no crash report and a
+  reboot `Unsupported`.
+* **The companion asks over HTTP, through the bridge.** The bridge owns the link's companion
+  port, so a client beside it (QGC flying, an agent checking health) can't speak the link
+  itself. Its HTTP server, already serving QGC's metadata, sends each request and waits for the
+  reply (2 s, one in flight): `GET /diagnostics/health` and `/crash`, `POST /diagnostics/reboot`
+  and `/dfu`, the reply as JSON, and a missing flight controller, a busy request, or a timeout as
+  an HTTP error. `fc_diag` reads them as tables or JSON, its exit status the answer. `Bridge`
+  stays pure (`DiagnosticsService` matches a reply to its request and times it out); `Pump`
+  carries requests in and answers out over a channel to the server's thread. Rejected: a tool
+  speaking the link directly, which works only with no bridge or `link_pilot` on the port; and a
+  MAVLink mapping (`SYS_STATUS`, `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`) first, left until the
+  report settles.
 
 ## Link Failsafe
 

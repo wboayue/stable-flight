@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Diagnostics over HTTP (#804): `GET /diagnostics/health`, `GET /diagnostics/crash`,
+  `POST /diagnostics/reboot`, and `POST /diagnostics/dfu` on the `--http-bind` server send the
+  link's diagnostics request and answer with the flight controller's reply as JSON (arm blockers
+  by name). One request in flight, a 2 s wait; `503` with no flight controller, `409` while busy,
+  `504` on a timeout. `fc_diag` (`stable-flight-tools`) reads them.
 - `--log <path>` (#409): saves every message the flight controller sends as a flight log
   (`stable_flight_link::flight_log`), flushed after each pass that received any.
 - A flight controller descending on a lost height (`ControlMode::Descend`, #736) shows as
@@ -25,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The HTTP server runs with `--no-metadata` too, for the diagnostics routes (#804).
 - **Breaking (behavior):** `MAV_CMD_NAV_LAND` from a flight controller with no horizontal
   position lands it level where it is (#421), instead of `TEMPORARILY_REJECTED`; that answer is
   left for before its first state.
