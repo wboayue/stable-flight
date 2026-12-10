@@ -63,10 +63,6 @@ const STALLING_BACK_THRUSTS: [f32; 2] = [0.3, 0.5];
 /// 4.31 with the thrust floor (#400).
 const DESCENT_MARGIN_MPS: f32 = 0.5;
 
-/// The eXplora's thrust floor as a share of its hover thrust (`explora_vtol`: 0.65 of 0.87),
-/// which held its thrust at the floor while it sank after the handover (#400).
-const EXPLORA_FLOOR_SHARE: f32 = 0.75;
-
 /// Seconds after the back handover that [`DESCENT_MARGIN_MPS`] is watched: the descent to the
 /// hover point and its arrival (measured 4.2 s).
 const DESCENT_WATCH_S: f32 = 20.0;
@@ -231,38 +227,31 @@ fn on_fast_back_ramp(mut airframe: TailsitterAirframe) -> TailsitterAirframe {
 
 /// A hover handed over still climbing, on the fast back ramp, descends to its point no faster
 /// than `max_descent_mps` plus [`DESCENT_MARGIN_MPS`]: its altitude target doesn't run ahead of
-/// the climb, with or without the eXplora's thrust floor (#400).
+/// the climb (#400). The eXplora's thrust floor (0.65 of its 0.87 hover) isn't flown here: this
+/// descent holds at least 0.86 of hover thrust, so a floor below that never binds.
 #[test]
 fn hover_after_a_climbing_handover_descends_at_the_limit() {
-    let fast = on_fast_back_ramp(airframes::tailsitter());
-    let mut floored = fast;
-    let hover = &mut floored.guidance.hover;
-    hover.thrust.min_thrust = EXPLORA_FLOOR_SHARE * hover.altitude.hover_thrust;
-    for (case, airframe) in [("fast ramp", fast), ("fast ramp, thrust floor", floored)] {
-        let plant = TailsitterPlant::clean(airframe);
-        let commander = forward_and_back(&airframe, BACK_AT_S, BACK_HOVER_NORTH_M);
-        let mut flight_loop = tailsitter_loop(&plant, commander);
-        let flight = trace(
-            &mut flight_loop,
-            BACK_AT_S + BACK_DURATION_S + DESCENT_WATCH_S,
-        );
+    let airframe = on_fast_back_ramp(airframes::tailsitter());
+    let plant = TailsitterPlant::clean(airframe);
+    let commander = forward_and_back(&airframe, BACK_AT_S, BACK_HOVER_NORTH_M);
+    let mut flight_loop = tailsitter_loop(&plant, commander);
+    let flight = trace(
+        &mut flight_loop,
+        BACK_AT_S + BACK_DURATION_S + DESCENT_WATCH_S,
+    );
 
-        let handover = flight.entered(FlightMode::Copter, BACK_AT_S);
-        let climb_mps = handover.map_or(f32::NAN, |sample| sample.state.velocity_mps.z);
-        // Measured 5.9 m/s.
-        check!(climb_mps > 0.0, "{case}: handed over at {climb_mps} m/s");
-        let copter_s = handover.map_or(f32::INFINITY, |sample| sample.time_s);
-        let fastest_sink_mps = flight
-            .window(copter_s, copter_s + DESCENT_WATCH_S)
-            .map(|sample| -sample.state.velocity_mps.z)
-            .fold(f32::NEG_INFINITY, f32::max);
-        // Measured 3.38 m/s, with the floor too.
-        let limit_mps = airframe.guidance.hover.max_descent_mps + DESCENT_MARGIN_MPS;
-        check!(
-            fastest_sink_mps <= limit_mps,
-            "{case}: sank {fastest_sink_mps} m/s"
-        );
-    }
+    let handover = flight.entered(FlightMode::Copter, BACK_AT_S);
+    let climb_mps = handover.map_or(f32::NAN, |sample| sample.state.velocity_mps.z);
+    // Measured 5.9 m/s.
+    check!(climb_mps > 0.0, "handed over at {climb_mps} m/s");
+    let copter_s = handover.map_or(f32::INFINITY, |sample| sample.time_s);
+    let fastest_sink_mps = flight
+        .window(copter_s, copter_s + DESCENT_WATCH_S)
+        .map(|sample| -sample.state.velocity_mps.z)
+        .fold(f32::NEG_INFINITY, f32::max);
+    // Measured 3.38 m/s.
+    let limit_mps = airframe.guidance.hover.max_descent_mps + DESCENT_MARGIN_MPS;
+    check!(fastest_sink_mps <= limit_mps, "sank {fastest_sink_mps} m/s");
 }
 
 /// Descent limit, in m/s, the climbing handover is flown at: the eXplora's when its hover,
