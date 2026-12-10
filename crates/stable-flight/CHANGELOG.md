@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SensorReport::status` (#804): a sensor's row by `SensorKind`, to walk every row.
 - `FlightLoop::telemetry` (#804): the telemetry publisher, to read a link publisher's counters
   between ticks.
 - `estimation::SensorStats` (#804): each sensor's readings counted for a health report, one
