@@ -20,7 +20,7 @@
 //! | 0 | answered: healthy, a crash report (or none), a reboot accepted |
 //! | 1 | answered no: unhealthy, or a reboot refused or unsupported |
 //! | 2 | usage error |
-//! | 3 | no answer: the bridge unreachable, no flight controller on the link (HTTP 503), another request in flight (409), the flight controller silent (504), or a response that doesn't parse |
+//! | 3 | no answer: the bridge unreachable, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse |
 //!
 //! ```text
 //! just bridge                      # in one terminal, with the flight controller on its link
