@@ -18,6 +18,8 @@ fn summarizes_the_stats_in_seconds_and_hz() {
         slow_stretches: 1,
         slow_time: Duration::from_micros(3_400_400),
         loop_time: Duration::from_micros(201_234_567),
+        max_step: Duration::from_millis(12),
+        long_steps: 3,
     };
 
     let summary = RunSummary::new(&stats, PERIOD);

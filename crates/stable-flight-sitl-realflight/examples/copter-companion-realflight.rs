@@ -35,6 +35,13 @@
 //! the in-repo simulator an autotune on the reference filter's estimate fails at the roll angle
 //! stage, which ends the run on the gains it last kept (#715).
 //!
+//! The link also answers diagnostics requests between ticks (`stable_flight_sitl::diagnostics`,
+//! `fc_diag` through the bridge): a health report with the loop's timing, each sensor's row,
+//! the estimate's health, the arm blockers, and the link's counters; no crash report; and a
+//! reboot unsupported. `--require-gnss` reports GNSS as a sensor the vehicle is built with,
+//! which SITL never reads, so the report has a required sensor missing (`fc_diag health` exits
+//! non-zero).
+//!
 //! `--drop-baro-after-s <s>` stops the barometer readings that long after arming, so a flight on
 //! an estimate (`--estimator complementary`) loses its height in the air: the estimator failsafe
 //! descends on the climb rate, cutting the thrust to read the ground, and disarms on it (#736).
@@ -59,7 +66,9 @@ use stable_flight::commanders::{
 };
 use stable_flight::estimation::complementary::ComplementaryFilter;
 use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
-use stable_flight::estimation::{Estimator, EstimatorHealth, SensorFrame};
+use stable_flight::estimation::{
+    Estimator, EstimatorHealth, SensorConfig, SensorFrame, SensorStats, SensorStatsConfig,
+};
 use stable_flight::guidance::copter::CopterGuidance;
 use stable_flight::stabilizers::copter::CopterStabilizer;
 use stable_flight::tuning::autotune::{Autotune, Envelope, StagePlan};
@@ -67,10 +76,12 @@ use stable_flight::{
     Commander, Configurable, FailsafeState, FlightLoop, FlyOn, Sensed, VehicleState,
 };
 use stable_flight_link::autotune::{self, AutotuneProgress};
+use stable_flight_link::diagnostics::LinkHealth;
 use stable_flight_link::fc::{FcLink, FcLinkConfig};
 use stable_flight_link::publisher::LinkPublisherConfig;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::autotune::{HostTiming, log_event};
+use stable_flight_sitl::diagnostics::{self, HostHealth};
 use stable_flight_sitl::estimation::{EstimatorChoice, RecordedSensed};
 use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
@@ -115,6 +126,10 @@ struct Args {
     /// the air (needs an `--estimator` other than `truth`).
     #[arg(long)]
     drop_baro_after_s: Option<f32>,
+    /// Report GNSS as a sensor the vehicle is built with: SITL reads none, so the health report
+    /// has a required sensor missing.
+    #[arg(long)]
+    require_gnss: bool,
 }
 
 /// `--estimator`: the state the flight loop gets.
@@ -201,12 +216,21 @@ fn main() {
         inner: args.estimator.estimator(&sensors),
         dropped: Rc::clone(&baro_dropped),
     };
-    let vehicle = RecordedSensed::new(Sensed::new(
-        vehicle,
-        SensorModel::new(sensors),
-        estimator,
-        args.estimator.into(),
-    ));
+    let mut expected_sensors = SensorStatsConfig::default();
+    expected_sensors.gnss = SensorConfig {
+        enabled: args.require_gnss,
+        ..expected_sensors.gnss
+    };
+    let sensor_stats = SensorStats::new(expected_sensors).expect("valid sensor stats config");
+    let vehicle = RecordedSensed::new(
+        Sensed::new(
+            vehicle,
+            SensorModel::new(sensors),
+            estimator,
+            args.estimator.into(),
+        )
+        .with_sensor_stats(sensor_stats),
+    );
 
     // Waypoint commands from the link become attitude setpoints here.
     let guidance = CopterGuidance::new(airframe.guidance);
@@ -313,6 +337,25 @@ fn main() {
             }
             Ok(_) => {}
             Err(e) => warn!("link receive failed: {e}"),
+        }
+
+        // Diagnostics: a health report only when asked.
+        let received = poller.received();
+        let served = diagnostics::serve(&mut poller, || {
+            let sensed = flight_loop.vehicle().sensed();
+            let publisher = &flight_loop.telemetry().0;
+            HostHealth {
+                stats: *stats,
+                period: runner.period(),
+                sensors: sensed.sensor_stats().report(),
+                estimator: sensed.health(),
+                arm_blockers: flight_loop.commander().inner().arm_blockers(),
+                link: LinkHealth::new(received, publisher.frames_sent(), publisher.send_errors()),
+            }
+            .report()
+        });
+        if served.dropped > 0 {
+            warn!("diagnostics: reply queue full, dropped {}", served.dropped);
         }
 
         // The autotune: the host's timing in, the link's requests, the pilot's override, then
