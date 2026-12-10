@@ -1,0 +1,11 @@
+# Span drag at leg speeds (eXplora VTOL), calm air: climb to 15 m facing north (belly north), then 40 m legs along the span, east
+# and back at 1, 2, and 3 m/s, holding 10 s at each end. Fit view_force_y against the air speed along the span (#616).
+# Coordinates are m north and east of where the vehicle starts, altitudes m above it.
+x,y,altitude,cruise_speed,regime,heading,hold_s
+0.00,0.00,15.0,3.0,copter,0,10
+0.00,40.00,15.0,1.0,copter,0,10
+0.00,0.00,15.0,1.0,copter,0,10
+0.00,40.00,15.0,2.0,copter,0,10
+0.00,0.00,15.0,2.0,copter,0,10
+0.00,40.00,15.0,3.0,copter,0,10
+0.00,0.00,15.0,3.0,copter,0,10
