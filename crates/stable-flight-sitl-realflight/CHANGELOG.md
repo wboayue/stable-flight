@@ -10,9 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `copter-companion-realflight` answers the link's diagnostics requests (#804): a health report,
-  no crash report, a reboot unsupported (`fc_diag` through the bridge). `--require-gnss` reports
-  GNSS as a sensor the vehicle is built with, which SITL never reads, so the report has a
-  required sensor missing.
+  no crash report, a reboot unsupported (`fc_diag` through the bridge). GNSS is a sensor it is
+  built with: its synthesized receiver's row counts toward the verdict (#809).
+  `--gnss-loss-at-s <s>` loses the fix that long after the start, for good: the row reads
+  unhealthy, and fusion-nav's position untrusted (#809).
+- `copter-auto-realflight --fly-on estimate` (#809) flies the script on `--estimator fusion-nav`'s
+  estimate, its position from the synthesized GNSS, the truth recorded beside it; it arms once
+  the estimate's tilt, heading, height, and position are trusted.
 - `copter-auto-realflight --gyro-bias-step-degps <°/s>` (#729): a gyro bias about body z added
   to the estimator's readings from `--gyro-bias-step-at-s` (30 s) on, to see its heading drift,
   distrust, and recovery.

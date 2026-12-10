@@ -99,6 +99,10 @@ cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- f
 # The board estimator (fusion-nav) recorded beside the truth it flies on; every script arms once
 # the estimator trusts its tilt (about 2.5 s at rest)
 cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --record fig8.csv
+# The same flown on fusion-nav's estimate, its position from the synthesized GNSS; arms once the
+# estimate's heading, height, and position are trusted too. estimator_stats reads its horizontal
+# error against the truth recorded beside it
+cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --fly-on estimate --record fig8.csv
 # The same with a 0.5°/s gyro bias about body z added to the estimator's readings from 30 s on:
 # how far its heading turns off, whether est_heading_ok drops, and how fast it comes back
 cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --gyro-bias-step-degps 0.5 --record fig8.csv
@@ -144,6 +148,9 @@ cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight
 # The same, losing the barometer 20 s after arming: the estimator failsafe descends on the climb
 # rate and disarms on the ground (#736)
 cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight -- --estimator complementary --drop-baro-after-s 20 --record descend.csv
+# On fusion-nav, the GNSS fix lost 60 s after the start: `just fc-diag health` reads healthy
+# before, then exits 1 naming gnss; a waypoint flown on the estimate lands
+cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight -- --estimator fusion-nav --gnss-loss-at-s 60 --record gnss-loss.csv
 # The same, autotuned from the link: link_pilot starts the copter design search after its hover
 # and lands when it ends (or QGC through the bridge's MAVLink Actions, its README)
 cargo run --bin link_pilot -- --autotune
