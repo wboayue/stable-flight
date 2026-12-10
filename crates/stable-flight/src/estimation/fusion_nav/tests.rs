@@ -1,12 +1,16 @@
 use assert2::{assert, check};
 
 use super::*;
-use crate::estimation::MagSample;
-use crate::estimation::synthetic::{SensorModel, SensorModelConfig};
+use crate::estimation::synthetic::{
+    GnssFault, GnssFaultKind, GnssFaults, GnssModelConfig, SensorModel, SensorModelConfig,
+};
+use crate::estimation::test_support::gnss_fix;
 use crate::estimation::test_support::{
-    DT, TICK, heading_error_deg, held, hold, moved_into, ticks, tilt_error_deg, with_horizontal_of,
+    DT, TICK, heading_error_deg, held, hold, moved_into, noise_free_without_gnss, ticks,
+    tilt_error_deg, with_horizontal_of,
 };
 use crate::estimation::wind::specific_force_ned;
+use crate::estimation::{GnssFix, MagSample};
 use crate::testing::conformance::{
     BANKED_CLIMB_EAST, CLIMBING, COMBINED_RATES, HEADING_EAST, LEVEL, MOVING_NORTHEAST,
     PITCH_UP_15, ROLL_RIGHT_30, SCENARIOS, YAW_RIGHT_RATE,
@@ -53,7 +57,7 @@ fn holds_every_scenario_at_rest_once_aligned() {
         let truth = scenario.expected_state();
         for seconds in [ALIGN_S, 30.0] {
             let mut filter = FusionNav::default();
-            let mut sensors = SensorModel::new(SensorModelConfig::noise_free());
+            let mut sensors = SensorModel::new(noise_free_without_gnss());
             let state = held(&mut filter, &mut sensors, &truth, seconds);
             let result = scenario.check(&with_horizontal_of(&scenario, state));
             check!(result.is_ok(), "{} {seconds} s: {result:?}", scenario.name);
@@ -132,7 +136,7 @@ fn starts_from_a_window_that_moved_and_converges() {
         ..Default::default()
     };
     let mut filter = FusionNav::default();
-    let mut sensors = SensorModel::new(SensorModelConfig::noise_free());
+    let mut sensors = SensorModel::new(noise_free_without_gnss());
     filter.estimate(
         Duration::ZERO,
         &sensors.sample(Duration::ZERO, &turning(0.0)),
@@ -187,7 +191,7 @@ fn fly_takeoff(
     seconds: f32,
     mut each: impl FnMut(f32, &FusionNav, &VehicleState, &VehicleState),
 ) {
-    let mut sensors = SensorModel::new(SensorModelConfig::noise_free());
+    let mut sensors = SensorModel::new(noise_free_without_gnss());
     filter.estimate(
         Duration::ZERO,
         &sensors.sample(Duration::ZERO, &takeoff(0.0)),
@@ -257,7 +261,7 @@ fn measures_the_gyro_bias_at_rest() {
     let mut filter = FusionNav::default();
     let mut sensors = SensorModel::new(SensorModelConfig {
         gyro_bias_radps: Vec3::new(0.01, -0.02, 0.015),
-        ..SensorModelConfig::noise_free()
+        ..noise_free_without_gnss()
     });
     let state = held(&mut filter, &mut sensors, &VehicleState::default(), ALIGN_S);
     assert!(filter.is_aligned());
@@ -655,7 +659,10 @@ fn fly_figure_eight(
     motor_field: f32,
     seconds: f32,
 ) -> Vec<(f32, bool)> {
-    let sensor_config = SensorModelConfig::default();
+    let sensor_config = SensorModelConfig {
+        gnss: None,
+        ..Default::default()
+    };
     let full_thrust_field_ut =
         Vec3::new(1.0, 1.0, 0.0).normalize() * motor_field * sensor_config.field_ned_ut.norm();
     let mut sensors = SensorModel::new(sensor_config);
@@ -926,6 +933,465 @@ fn starts_with_the_heading_noise_as_its_heading_uncertainty() {
         let sigma_rad = filter.filter().config().init.sigma_yaw.as_radians();
         check!(sigma_rad == heading_noise_rad);
         check!(filter.config().filter.init.sigma_yaw.as_radians() == heading_noise_rad);
+    }
+}
+
+/// A tick of level, still sensors, with `gnss` on it.
+fn still_with(gnss: Option<GnssSample>) -> SensorFrame {
+    SensorFrame {
+        gnss,
+        ..ideal_sensors(&VehicleState::default())
+    }
+}
+
+/// Aligned at rest, then `seconds` more with `gnss` every 50 ticks (5 Hz): the health and the
+/// estimate at the end.
+fn still_on(gnss: GnssSample, seconds: f32) -> (EstimatorHealth, VehicleState) {
+    let mut filter = FusionNav::default();
+    hold(&mut filter, &still_with(None), ALIGN_S);
+    let mut state = VehicleState::default();
+    for tick in 0..ticks(seconds) {
+        let sample = (tick % 50 == 0).then_some(gnss);
+        state = filter.estimate(TICK, &still_with(sample));
+    }
+    (filter.health(), state)
+}
+
+#[test]
+fn fuses_a_fix_only_through_the_gate() {
+    let good = gnss_fix();
+    let config = FusionNavConfig::default();
+    // (what, the sample, fused): each gate on and just past its limit, and every field
+    // non-finite or out of range.
+    let rows = [
+        ("a good fix", good, true),
+        (
+            "no fix",
+            GnssSample {
+                fix: GnssFix::NoFix,
+                ..good
+            },
+            false,
+        ),
+        (
+            "a 2D fix",
+            GnssSample {
+                fix: GnssFix::Fix2d,
+                ..good
+            },
+            false,
+        ),
+        (
+            "horizontal accuracy on the limit",
+            GnssSample {
+                horizontal_accuracy_m: config.gnss_max_horizontal_accuracy_m,
+                ..good
+            },
+            true,
+        ),
+        (
+            "horizontal accuracy past it",
+            GnssSample {
+                horizontal_accuracy_m: config.gnss_max_horizontal_accuracy_m + 0.1,
+                ..good
+            },
+            false,
+        ),
+        (
+            "vertical accuracy on the limit",
+            GnssSample {
+                vertical_accuracy_m: config.gnss_max_vertical_accuracy_m,
+                ..good
+            },
+            true,
+        ),
+        (
+            "vertical accuracy past it",
+            GnssSample {
+                vertical_accuracy_m: config.gnss_max_vertical_accuracy_m + 0.1,
+                ..good
+            },
+            false,
+        ),
+        (
+            "speed accuracy on the limit",
+            GnssSample {
+                speed_accuracy_mps: config.gnss_max_speed_accuracy_mps,
+                ..good
+            },
+            true,
+        ),
+        (
+            "speed accuracy past it",
+            GnssSample {
+                speed_accuracy_mps: config.gnss_max_speed_accuracy_mps + 0.05,
+                ..good
+            },
+            false,
+        ),
+        (
+            "the fewest satellites",
+            GnssSample {
+                satellites: config.gnss_min_satellites,
+                ..good
+            },
+            true,
+        ),
+        (
+            "one satellite fewer",
+            GnssSample {
+                satellites: config.gnss_min_satellites - 1,
+                ..good
+            },
+            false,
+        ),
+        (
+            "an accuracy of zero, floored",
+            GnssSample {
+                horizontal_accuracy_m: 0.0,
+                vertical_accuracy_m: 0.0,
+                speed_accuracy_mps: 0.0,
+                ..good
+            },
+            true,
+        ),
+        (
+            "measured 250 ms ago",
+            GnssSample {
+                age: Duration::from_millis(250),
+                ..good
+            },
+            true,
+        ),
+        (
+            "measured past the filter's history, 350 ms ago",
+            GnssSample {
+                age: Duration::from_millis(350),
+                ..good
+            },
+            false,
+        ),
+        (
+            "an age past any clock",
+            GnssSample {
+                age: Duration::MAX,
+                ..good
+            },
+            false,
+        ),
+        (
+            "NaN latitude",
+            GnssSample {
+                latitude_deg: f64::NAN,
+                ..good
+            },
+            false,
+        ),
+        (
+            "+inf longitude",
+            GnssSample {
+                longitude_deg: f64::INFINITY,
+                ..good
+            },
+            false,
+        ),
+        (
+            "latitude past 90°",
+            GnssSample {
+                latitude_deg: 90.5,
+                ..good
+            },
+            false,
+        ),
+        (
+            "NaN height",
+            GnssSample {
+                height_m: f32::NAN,
+                ..good
+            },
+            false,
+        ),
+        (
+            "-inf height",
+            GnssSample {
+                height_m: f32::NEG_INFINITY,
+                ..good
+            },
+            false,
+        ),
+        (
+            "NaN velocity",
+            GnssSample {
+                velocity_ned_mps: Vec3::new(f32::NAN, 0.0, 0.0),
+                ..good
+            },
+            false,
+        ),
+        (
+            "+inf velocity",
+            GnssSample {
+                velocity_ned_mps: Vec3::new(0.0, 0.0, f32::INFINITY),
+                ..good
+            },
+            false,
+        ),
+        (
+            "NaN accuracy",
+            GnssSample {
+                horizontal_accuracy_m: f32::NAN,
+                ..good
+            },
+            false,
+        ),
+        (
+            "+inf accuracy",
+            GnssSample {
+                speed_accuracy_mps: f32::INFINITY,
+                ..good
+            },
+            false,
+        ),
+        (
+            "negative accuracy",
+            GnssSample {
+                vertical_accuracy_m: -1.0,
+                ..good
+            },
+            false,
+        ),
+    ];
+    for (what, sample, fused) in rows {
+        let (health, state) = still_on(sample, 3.0);
+        let diagnostics_accepted = {
+            let mut filter = FusionNav::default();
+            hold(&mut filter, &still_with(None), ALIGN_S);
+            filter.estimate(TICK, &still_with(Some(sample)));
+            filter.filter().diagnostics().gnss_position.accepted > 0
+        };
+        check!(diagnostics_accepted == fused, "{what}");
+        check!(health.horizontal == fused, "{what}: {health:?}");
+        check!(health.tilt && health.vertical, "{what}: {health:?}");
+        // Where it holds the start, the origin under the estimate; NaN where it can't.
+        let horizontal_m = state.position_m.xy();
+        if fused {
+            check!(horizontal_m.norm() < 0.1, "{what}: {horizontal_m:?}");
+            check!(state.velocity_mps.xy().norm() < 0.05, "{what}");
+        } else {
+            check!(
+                horizontal_m.iter().all(|m| m.is_nan()),
+                "{what}: {horizontal_m:?}"
+            );
+        }
+    }
+}
+
+/// Every tick of a figure-eight flown for `seconds` on `sensors`' readings: the time, the
+/// filter, the estimate, and the truth.
+fn fly_figure_eight_on(
+    sensors: SensorModelConfig,
+    seconds: f32,
+    mut each: impl FnMut(f32, &FusionNav, &VehicleState, &VehicleState),
+) {
+    let mut filter = FusionNav::default();
+    let mut sensors = SensorModel::new(sensors);
+    for tick in 0..=ticks(seconds) {
+        let t_s = tick as f32 * DT;
+        let truth = figure_eight(t_s);
+        let dt = if tick == 0 { Duration::ZERO } else { TICK };
+        let state = filter.estimate(dt, &sensors.sample(dt, &truth));
+        each(t_s, &filter, &state, &truth);
+    }
+}
+
+/// When a figure-eight's horizontal error is judged: from the run-up's end, past which the
+/// estimate has had 5 s of fixes in motion.
+const FIGURE_EIGHT_SETTLED_S: f32 = ALIGN_S + 10.0;
+
+/// Worst horizontal position and velocity error, in m and m/s, over two laps of a figure-eight
+/// from [`FIGURE_EIGHT_SETTLED_S`], and whether the horizontal health held throughout.
+fn figure_eight_errors(sensors: SensorModelConfig) -> (f32, f32, bool) {
+    let mut position_m: f32 = 0.0;
+    let mut velocity_mps: f32 = 0.0;
+    let mut healthy = true;
+    fly_figure_eight_on(
+        sensors,
+        FIGURE_EIGHT_SETTLED_S + 60.0,
+        |t_s, filter, state, truth| {
+            if t_s < FIGURE_EIGHT_SETTLED_S {
+                return;
+            }
+            healthy &= filter.health().horizontal;
+            position_m = position_m.max((state.position_m.xy() - truth.position_m.xy()).norm());
+            velocity_mps =
+                velocity_mps.max((state.velocity_mps.xy() - truth.velocity_mps.xy()).norm());
+        },
+    );
+    (position_m, velocity_mps, healthy)
+}
+
+#[test]
+fn tracks_a_figure_eight_on_gnss() {
+    /// Noise-free, what is left is the filter's own error, the receiver's lag included: measured
+    /// 0.3 mm and 0.9 mm/s; a fix fused at its arrival rather than its measurement is up to
+    /// 0.9 m off at the lap's speed.
+    const NOISE_FREE_M: f32 = 0.01;
+    const NOISE_FREE_MPS: f32 = 0.01;
+    /// On the default receiver: the worst over seeds 0–19, a third over (#809): 5.53 m (seed
+    /// 16) and 1.17 m/s (seed 6). The position is relative to the start, which the first fix
+    /// placed, so it carries the receiver's error now less its error then: 1.3 m σ on each axis.
+    const NOISY_M: f32 = 7.4;
+    const NOISY_MPS: f32 = 1.56;
+
+    let noisy = |seed| SensorModelConfig {
+        seed,
+        ..Default::default()
+    };
+    // The worst seeds for position (16, 7) and for velocity (6).
+    let rows = [
+        (
+            "noise-free",
+            SensorModelConfig::noise_free(),
+            NOISE_FREE_M,
+            NOISE_FREE_MPS,
+        ),
+        ("seed 16", noisy(16), NOISY_M, NOISY_MPS),
+        ("seed 7", noisy(7), NOISY_M, NOISY_MPS),
+        ("seed 6", noisy(6), NOISY_M, NOISY_MPS),
+    ];
+    for (what, sensors, position_band_m, velocity_band_mps) in rows {
+        let (position_m, velocity_mps, healthy) = figure_eight_errors(sensors);
+        check!(healthy, "{what}");
+        check!(position_m < position_band_m, "{what}: {position_m} m");
+        check!(
+            velocity_mps < velocity_band_mps,
+            "{what}: {velocity_mps} m/s"
+        );
+    }
+}
+
+/// When [`figure_eight_through`]'s fault starts and ends, in s.
+const FAULT_START_S: f32 = 30.0;
+const FAULT_END_S: f32 = 45.0;
+
+/// A figure-eight on noise-free IMU, barometer, and magnetometer, and `gnss` with `fault` from
+/// `FAULT_START_S` until `end_s`: when the horizontal health first went and came back, and the
+/// worst horizontal error while it was healthy.
+fn figure_eight_through(
+    gnss: GnssModelConfig,
+    fault: GnssFaultKind,
+    end_s: f32,
+) -> (Option<f32>, Option<f32>, f32) {
+    let gnss = GnssModelConfig {
+        faults: GnssFaults::NONE.with(GnssFault {
+            start: Duration::from_secs_f32(FAULT_START_S),
+            end: Duration::from_secs_f32(end_s),
+            kind: fault,
+        }),
+        ..gnss
+    };
+    let sensors = SensorModelConfig {
+        gnss: Some(gnss),
+        ..SensorModelConfig::noise_free()
+    };
+    let mut lost_s = None;
+    let mut back_s = None;
+    let mut worst_healthy_m: f32 = 0.0;
+    fly_figure_eight_on(sensors, FAULT_END_S + 5.0, |t_s, filter, state, truth| {
+        if t_s < FIGURE_EIGHT_SETTLED_S {
+            return;
+        }
+        let healthy = filter.health().horizontal;
+        if healthy {
+            let error_m = (state.position_m.xy() - truth.position_m.xy()).norm();
+            worst_healthy_m = worst_healthy_m.max(error_m);
+        } else {
+            // Health needs both; whichever went reads NaN.
+            check!(state.position_m.x.is_nan() || state.velocity_mps.x.is_nan());
+            lost_s.get_or_insert(t_s);
+        }
+        if lost_s.is_some() && back_s.is_none() && healthy {
+            back_s = Some(t_s);
+        }
+    });
+    (lost_s, back_s, worst_healthy_m)
+}
+
+#[test]
+fn flags_the_position_a_lost_or_poor_fix_leaves_unmeasured() {
+    /// Latest the health may go after the last good fix, in s: fusion-nav's dead-reckoning
+    /// timeout (PX4's `EKF2_NOAID_TOUT`), past which nothing may call the position measured;
+    /// measured 1.74 s, as the velocity's uncertainty passes its bar first on a figure-eight.
+    const LOST_WITHIN_S: f32 = 5.0;
+    /// Latest it may come back after the first good fix, in s: the fix's lag and a tick.
+    const BACK_WITHIN_S: f32 = 0.2;
+    /// Worst horizontal error while healthy through a jump the gate rejects, in m: the
+    /// receiver's error is zero, so what is left is the filter's (measured 0.00).
+    const THROUGH_A_JUMP_M: f32 = 0.1;
+
+    let noise_free = GnssModelConfig::noise_free();
+    let noisy = GnssModelConfig::default();
+    let jump = GnssFaultKind::Jump {
+        offset_ned_m: Vec3::new(50.0, 0.0, 0.0),
+    };
+    // (what, receiver, fault, its end, flagged): a fix lost, or reporting past the gate
+    // (0.9 m by 4 is 3.6 m, past the 3 m), is flagged; one within the gate (by 1.2: 1.08 m,
+    // 2.14 m, 0.48 m/s against 3 m, 5 m, 0.5 m/s) and a jump the innovation gate rejects for
+    // 1 s aren't.
+    let rows = [
+        (
+            "silent",
+            noise_free,
+            GnssFaultKind::Silent,
+            FAULT_END_S,
+            true,
+        ),
+        (
+            "no fix",
+            noise_free,
+            GnssFaultKind::NoFix,
+            FAULT_END_S,
+            true,
+        ),
+        (
+            "degraded past the gate",
+            noisy,
+            GnssFaultKind::Degraded { scale: 4.0 },
+            FAULT_END_S,
+            true,
+        ),
+        (
+            "degraded within it",
+            noisy,
+            GnssFaultKind::Degraded { scale: 1.2 },
+            FAULT_END_S,
+            false,
+        ),
+        (
+            "a 50 m jump for 1 s",
+            noise_free,
+            jump,
+            FAULT_START_S + 1.0,
+            false,
+        ),
+    ];
+    for (what, gnss, fault, end_s, flagged) in rows {
+        let (lost_s, back_s, worst_m) = figure_eight_through(gnss, fault, end_s);
+        let row = format!("{what}: lost {lost_s:?}, back {back_s:?}, worst {worst_m:.2} m");
+        if !flagged {
+            check!(lost_s.is_none(), "{row}");
+            if gnss == noise_free {
+                check!(worst_m < THROUGH_A_JUMP_M, "{row}");
+            }
+            continue;
+        }
+        check!(
+            lost_s.is_some_and(|s| s > FAULT_START_S && s <= FAULT_START_S + LOST_WITHIN_S),
+            "{row}"
+        );
+        check!(
+            back_s.is_some_and(|s| s >= end_s && s <= end_s + BACK_WITHIN_S),
+            "{row}"
+        );
     }
 }
 

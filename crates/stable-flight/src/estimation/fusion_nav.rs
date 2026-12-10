@@ -4,15 +4,16 @@
 use core::time::Duration;
 
 use ::fusion_nav::prelude::{
-    Acceleration, Altitude, AltitudeNoise, AngularRate, Config, Covariance, Eskf, Fusion,
-    HeadingNoise, ImuSample as NavImuSample, MagField, Radians, Seconds, StaticSample,
-    StaticWindow, Status, Timestamp, Validity,
+    Acceleration, Altitude, AltitudeNoise, AngularRate, Config, Covariance, Eskf, Fusion, Geodetic,
+    HeadingNoise, ImuSample as NavImuSample, MagField, Position, PositionNoise, Radians, Seconds,
+    SigmaBounds, StaticSample, StaticWindow, Status, Timestamp, Validity, Velocity, VelocityNoise,
 };
 use nalgebra::{Quaternion, UnitQuaternion};
 
 use super::complementary::{DEFAULT_AIDING_TIMEOUT_S, DEFAULT_IMU_TIMEOUT_S};
-use super::{BaroSample, Estimator, EstimatorHealth, ImuSample, SensorFrame};
+use super::{BaroSample, Estimator, EstimatorHealth, GnssSample, ImuSample, SensorFrame};
 use crate::controllers::{InvalidConfig, check, check_positive};
+use crate::math::all_finite;
 use crate::{GRAVITY, Vec3, VehicleState, euler_angles, wrap_angle};
 
 #[cfg(test)]
@@ -90,6 +91,33 @@ pub const DEFAULT_WINDOW_BARO_SPREAD_M: f32 = 1.5;
 /// after a start that took a climb for rest, it rejected them from 4.2 s on, the height already
 /// 12 m off (#92).
 pub const DEFAULT_BARO_REJECTION_TIMEOUT_S: f32 = 0.5;
+
+/// Default [`FusionNavConfig::gnss_max_horizontal_accuracy_m`]: PX4's `GNSS_REQ_EPH`
+/// (`GnssChecks`).
+pub const DEFAULT_GNSS_MAX_HORIZONTAL_ACCURACY_M: f32 = 3.0;
+
+/// Default [`FusionNavConfig::gnss_max_vertical_accuracy_m`]: PX4's `GNSS_REQ_EPV`
+/// (`GnssChecks`).
+pub const DEFAULT_GNSS_MAX_VERTICAL_ACCURACY_M: f32 = 5.0;
+
+/// Default [`FusionNavConfig::gnss_max_speed_accuracy_mps`]: PX4's `GNSS_REQ_SACC`
+/// (`GnssChecks`).
+pub const DEFAULT_GNSS_MAX_SPEED_ACCURACY_MPS: f32 = 0.5;
+
+/// Default [`FusionNavConfig::gnss_min_satellites`]: PX4's `GNSS_REQ_NSATS` (`GnssChecks`), and
+/// ArduPilot EKF3's satellite check (`NavEKF3_core::calcGpsGoodToAlign`).
+pub const DEFAULT_GNSS_MIN_SATELLITES: u8 = 6;
+
+/// Default [`FusionNavConfig::gnss_position_noise_m`]: PX4's `EKF2_GPS_P_NOISE`.
+pub const DEFAULT_GNSS_POSITION_NOISE_M: f32 = 0.5;
+
+/// Default [`FusionNavConfig::gnss_velocity_noise_mps`]: PX4's `EKF2_GPS_V_NOISE`.
+pub const DEFAULT_GNSS_VELOCITY_NOISE_MPS: f32 = 0.3;
+
+/// The floor on a GNSS height's and vertical velocity's σ, as a multiple of the horizontal
+/// one's: a receiver's vertical error typically runs 1.5 times its horizontal, the ratio PX4
+/// floors both by (EKF2's `gnss_height_control` and `gps_control`).
+const GNSS_VERTICAL_NOISE_RATIO: f32 = 1.5;
 
 /// Heading σ a restart seeds without a magnetometer reading, in rad: any heading at all.
 const UNKNOWN_HEADING_SIGMA_RAD: f32 = core::f32::consts::PI;
@@ -179,6 +207,31 @@ pub struct FusionNavConfig {
     /// [`baro_timeout_s`](Self::baro_timeout_s), which covers a barometer that stopped
     /// reporting. Must be positive and finite. Defaults to [`DEFAULT_BARO_REJECTION_TIMEOUT_S`].
     pub baro_rejection_timeout_s: f32,
+    /// Worst horizontal accuracy, in m, a GNSS solution may report and be fused. Higher: a
+    /// poorer fix still holds the position, and moves it further off. Must be positive and
+    /// finite. Defaults to [`DEFAULT_GNSS_MAX_HORIZONTAL_ACCURACY_M`].
+    pub gnss_max_horizontal_accuracy_m: f32,
+    /// Worst vertical accuracy, in m, a GNSS solution may report and be fused. Must be positive
+    /// and finite. Defaults to [`DEFAULT_GNSS_MAX_VERTICAL_ACCURACY_M`].
+    pub gnss_max_vertical_accuracy_m: f32,
+    /// Worst speed accuracy, in m/s, a GNSS solution may report and be fused. Must be positive
+    /// and finite. Defaults to [`DEFAULT_GNSS_MAX_SPEED_ACCURACY_MPS`].
+    pub gnss_max_speed_accuracy_mps: f32,
+    /// Fewest satellites a GNSS solution may use and be fused. Higher: a fix in a poorer sky is
+    /// refused. Defaults to [`DEFAULT_GNSS_MIN_SATELLITES`].
+    pub gnss_min_satellites: u8,
+    /// Least σ, in m, a GNSS horizontal position is fused at, however accurate the receiver
+    /// says it is; 1.5 times it for the height. A receiver under multipath reports a small
+    /// accuracy for a fix meters off. Lower: the position follows the receiver more closely,
+    /// and its errors with it. Must be positive and finite. Defaults to
+    /// [`DEFAULT_GNSS_POSITION_NOISE_M`].
+    pub gnss_position_noise_m: f32,
+    /// Least σ, in m/s, a GNSS horizontal velocity is fused at; 1.5 times it for the vertical.
+    /// Must be positive and finite. Defaults to [`DEFAULT_GNSS_VELOCITY_NOISE_MPS`].
+    pub gnss_velocity_noise_mps: f32,
+    /// Where the GNSS antenna sits from the IMU, in m, along forward, right, down. Must be
+    /// finite. Defaults to zero (on the IMU).
+    pub gnss_antenna_m: Vec3,
 }
 
 impl Default for FusionNavConfig {
@@ -197,6 +250,13 @@ impl Default for FusionNavConfig {
             tilt_hold_s: DEFAULT_TILT_HOLD_S,
             window_baro_spread_m: DEFAULT_WINDOW_BARO_SPREAD_M,
             baro_rejection_timeout_s: DEFAULT_BARO_REJECTION_TIMEOUT_S,
+            gnss_max_horizontal_accuracy_m: DEFAULT_GNSS_MAX_HORIZONTAL_ACCURACY_M,
+            gnss_max_vertical_accuracy_m: DEFAULT_GNSS_MAX_VERTICAL_ACCURACY_M,
+            gnss_max_speed_accuracy_mps: DEFAULT_GNSS_MAX_SPEED_ACCURACY_MPS,
+            gnss_min_satellites: DEFAULT_GNSS_MIN_SATELLITES,
+            gnss_position_noise_m: DEFAULT_GNSS_POSITION_NOISE_M,
+            gnss_velocity_noise_mps: DEFAULT_GNSS_VELOCITY_NOISE_MPS,
+            gnss_antenna_m: Vec3::zeros(),
         }
     }
 }
@@ -251,12 +311,28 @@ impl FusionNavConfig {
         )?;
         check_positive("tilt_hold_s", self.tilt_hold_s)?;
         check_positive("window_baro_spread_m", self.window_baro_spread_m)?;
-        check_positive("baro_rejection_timeout_s", self.baro_rejection_timeout_s)
+        check_positive("baro_rejection_timeout_s", self.baro_rejection_timeout_s)?;
+        check_positive(
+            "gnss_max_horizontal_accuracy_m",
+            self.gnss_max_horizontal_accuracy_m,
+        )?;
+        check_positive(
+            "gnss_max_vertical_accuracy_m",
+            self.gnss_max_vertical_accuracy_m,
+        )?;
+        check_positive(
+            "gnss_max_speed_accuracy_mps",
+            self.gnss_max_speed_accuracy_mps,
+        )?;
+        check_positive("gnss_position_noise_m", self.gnss_position_noise_m)?;
+        check_positive("gnss_velocity_noise_mps", self.gnss_velocity_noise_mps)?;
+        check("gnss_antenna_m", all_finite(&self.gnss_antenna_m), "finite")
     }
 }
 
-/// Attitude, height, and climb rate from the IMU, barometer, and magnetometer, through
-/// fusion-nav's 15-state error-state Kalman filter: the estimator the board flies on.
+/// Attitude, height, and climb rate from the IMU, barometer, and magnetometer, and horizontal
+/// position and velocity from a GNSS receiver, through fusion-nav's 15-state error-state Kalman
+/// filter: the estimator the board flies on.
 ///
 /// - **Alignment.** The filter starts from a window of IMU readings, with the barometer's and
 ///   magnetometer's beside them: [`Initialization::min_duration`] of them (2 s by default). At
@@ -268,10 +344,26 @@ impl FusionNavConfig {
 ///   rates and the barometer's altitude, and nothing is healthy, so an arming check refuses.
 /// - **Time** is the sum of the `dt`s it is given, in µs. Each IMU reading stands for the `dt`
 ///   before it; the barometer and magnetometer are fused at the tick they arrive on.
-/// - **Horizontal position and velocity** read NaN while the filter doesn't hold them as
-///   valid, which without a GNSS receiver is always: the controllers fly level on them. Without
-///   GNSS the filter holds its own position to keep the tilt bounded; that position stays
-///   invalid.
+/// - **Horizontal position and velocity** come from GNSS, and read NaN while the filter doesn't
+///   hold them as valid: the controllers fly level on them. Without GNSS the filter holds its
+///   own position to keep the tilt bounded; that position stays invalid.
+/// - **GNSS.** A solution is fused if it is [usable](GnssSample::is_usable) (a 3D fix, PX4's
+///   `GNSS_REQ_FIX`) and passes the fix-quality gate: its reported accuracies within
+///   [`gnss_max_horizontal_accuracy_m`](FusionNavConfig::gnss_max_horizontal_accuracy_m),
+///   [`gnss_max_vertical_accuracy_m`](FusionNavConfig::gnss_max_vertical_accuracy_m), and
+///   [`gnss_max_speed_accuracy_mps`](FusionNavConfig::gnss_max_speed_accuracy_mps), at least
+///   [`gnss_min_satellites`](FusionNavConfig::gnss_min_satellites). Its position and velocity
+///   are fused at the time it was measured, its [age](GnssSample::age) before the tick it came
+///   on (up to fusion-nav's `LATENCY_HORIZON`, 0.3 s), each at the receiver's accuracy floored
+///   at [`gnss_position_noise_m`](FusionNavConfig::gnss_position_noise_m) and
+///   [`gnss_velocity_noise_mps`](FusionNavConfig::gnss_velocity_noise_mps). The first one
+///   places the navigation origin under the estimate, so the position stays relative to where
+///   the filter started. Without accepted solutions the position and velocity go invalid once
+///   their uncertainty passes the filter's `accuracy` bars (5 m, 1 m/s: under 2 s on a
+///   figure-eight), and at the latest after its `timeouts.dead_reckoning_after` (5 s, PX4's
+///   `EKF2_NOAID_TOUT`). A fix the filter's innovation gate keeps rejecting is adopted after its
+///   `recovery.gnss_position` (7 s, PX4's `reset_timeout_max`), right or not: a receiver stuck on
+///   an old solution, or a lasting glitch, moves the position with it.
 /// - **Altitude** is the barometer's (the filter's estimate of the barometer's reading at the
 ///   start, less the height gained since), so it matches [`ComplementaryFilter`]'s.
 /// - A reading that isn't finite counts as missing. An IMU reading stands for the time since the
@@ -607,6 +699,59 @@ impl FusionNav {
         }
     }
 
+    /// Whether `gnss` is usable and its fix good enough to fuse: the gate PX4's `GnssChecks`
+    /// runs before EKF2 takes a receiver, on the accuracies and satellites alone.
+    fn passes_gnss_gate(&self, gnss: &GnssSample) -> bool {
+        let config = &self.config;
+        // `<=` is false for NaN; `is_usable` has ruled it out already.
+        gnss.is_usable()
+            && gnss.horizontal_accuracy_m <= config.gnss_max_horizontal_accuracy_m
+            && gnss.vertical_accuracy_m <= config.gnss_max_vertical_accuracy_m
+            && gnss.speed_accuracy_mps <= config.gnss_max_speed_accuracy_mps
+            && gnss.satellites >= config.gnss_min_satellites
+    }
+
+    /// Fuses a gated GNSS solution's position and velocity, at the time it was measured. Each
+    /// outcome is in the filter's diagnostics: a solution older than the filter's history
+    /// reaches, or inconsistent with the estimate, changes nothing.
+    fn fuse_gnss(&mut self, gnss: &GnssSample) {
+        let config = &self.config;
+        let age_us = u64::try_from(gnss.age.as_micros()).unwrap_or(u64::MAX);
+        let measured = Timestamp::from_micros(self.time_us.saturating_sub(age_us));
+        let antenna = config.gnss_antenna_m;
+        let antenna = Position::body(antenna.x, antenna.y, antenna.z);
+        let position_floor_m = config.gnss_position_noise_m;
+        let position_noise = PositionNoise::clamped(
+            gnss.horizontal_accuracy_m,
+            gnss.vertical_accuracy_m,
+            SigmaBounds::at_least(position_floor_m),
+            SigmaBounds::at_least(GNSS_VERTICAL_NOISE_RATIO * position_floor_m),
+        );
+        let velocity_floor_mps = config.gnss_velocity_noise_mps;
+        let velocity_noise = VelocityNoise::clamped(
+            gnss.speed_accuracy_mps,
+            GNSS_VERTICAL_NOISE_RATIO * gnss.speed_accuracy_mps,
+            SigmaBounds::at_least(velocity_floor_mps),
+            SigmaBounds::at_least(GNSS_VERTICAL_NOISE_RATIO * velocity_floor_mps),
+        );
+        let fix = Geodetic::from_degrees(
+            gnss.latitude_deg,
+            gnss.longitude_deg,
+            f64::from(gnss.height_m),
+        );
+        let [north_mps, east_mps, down_mps] = gnss.velocity_ned_mps.into();
+        let velocity = Velocity::ned(north_mps, east_mps, down_mps);
+        // TODO(#812): a fix the innovation gate keeps rejecting is adopted after
+        // `recovery.gnss_position` with the health still good: a stuck receiver moves the
+        // position with it.
+        let _ = self
+            .filter
+            .fuse_gnss_geodetic(measured, fix, position_noise, antenna);
+        let _ = self
+            .filter
+            .fuse_gnss_velocity(measured, velocity, velocity_noise, antenna);
+    }
+
     fn imu_is_fresh(&self) -> bool {
         self.imu_age_s <= self.config.imu_timeout_s
     }
@@ -727,6 +872,11 @@ impl Estimator for FusionNav {
             self.fuse(time, nav_imu, baro_m, mag_ut);
         } else if let Some(nav_imu) = nav_imu {
             self.align(nav_imu);
+        }
+        if self.is_aligned()
+            && let Some(gnss) = frame.gnss.filter(|gnss| self.passes_gnss_gate(gnss))
+        {
+            self.fuse_gnss(&gnss);
         }
         self.validity = self.usable_validity();
         self.tilt_valid_s = if self.validity.tilt {

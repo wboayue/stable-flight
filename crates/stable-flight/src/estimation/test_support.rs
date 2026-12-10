@@ -6,13 +6,40 @@ use core::time::Duration;
 use assert2::check;
 use nalgebra::UnitQuaternion;
 
+use super::synthetic::DEFAULT_GNSS_ORIGIN;
 use super::synthetic::{SensorModel, SensorModelConfig};
-use super::{Estimator, SensorFrame};
+use super::{Estimator, GnssFix, GnssSample, SensorFrame};
 use crate::testing::conformance::Scenario;
 use crate::{Vec3, VehicleState, wrap_angle};
 
 pub(crate) const TICK: Duration = Duration::from_millis(4);
 pub(crate) const DT: f32 = 0.004;
+
+/// A good 3D fix over the synthetic receiver's default origin, still, arriving 100 ms late,
+/// with the accuracies PX4's simulated receiver reports.
+pub(crate) fn gnss_fix() -> GnssSample {
+    GnssSample {
+        fix: GnssFix::Fix3d,
+        latitude_deg: DEFAULT_GNSS_ORIGIN.latitude_deg,
+        longitude_deg: DEFAULT_GNSS_ORIGIN.longitude_deg,
+        height_m: DEFAULT_GNSS_ORIGIN.height_m,
+        velocity_ned_mps: Vec3::zeros(),
+        horizontal_accuracy_m: 0.9,
+        vertical_accuracy_m: 1.78,
+        speed_accuracy_mps: 0.4,
+        satellites: 10,
+        age: Duration::from_millis(100),
+    }
+}
+
+/// Sensors without noise or bias and without a GNSS receiver: what the IMU, barometer, and
+/// magnetometer alone give.
+pub(crate) fn noise_free_without_gnss() -> SensorModelConfig {
+    SensorModelConfig {
+        gnss: None,
+        ..SensorModelConfig::noise_free()
+    }
+}
 
 pub(crate) fn ticks(seconds: f32) -> usize {
     (seconds / DT).round() as usize
@@ -94,7 +121,7 @@ pub(crate) fn moved_into(mut filter: impl Estimator, scenario: &Scenario) -> Veh
     };
 
     let moving_ticks = ticks(moving_s);
-    let mut sensors = SensorModel::new(SensorModelConfig::noise_free());
+    let mut sensors = SensorModel::new(noise_free_without_gnss());
     let mut state = held(&mut filter, &mut sensors, &state_at(f32::INFINITY), 10.0);
     for ticks_left in (0..moving_ticks).rev() {
         let frame = sensors.sample(TICK, &state_at(ticks_left as f32 * DT));

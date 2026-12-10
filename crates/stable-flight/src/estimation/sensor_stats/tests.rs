@@ -3,7 +3,8 @@ use core::time::Duration;
 use assert2::check;
 
 use super::*;
-use crate::estimation::{BaroSample, ImuSample, MagSample};
+use crate::estimation::test_support::gnss_fix;
+use crate::estimation::{BaroSample, GnssFix, GnssSample, ImuSample, MagSample};
 use crate::{GRAVITY, Vec3};
 
 fn ms(ms: u64) -> Duration {
@@ -31,6 +32,14 @@ fn every_sensor() -> SensorFrame {
         mag: Some(MagSample {
             field_ut: Vec3::new(20.0, 0.0, 40.0),
         }),
+        gnss: Some(gnss_fix()),
+    }
+}
+
+fn gnss(sample: GnssSample) -> SensorFrame {
+    SensorFrame {
+        gnss: Some(sample),
+        ..Default::default()
     }
 }
 
@@ -71,7 +80,7 @@ fn reports_each_sensor_from_its_readings() {
         u32,
         u32,
         Option<u32>,
-    ); 13] = [
+    ); 18] = [
         (
             "never read",
             vec![(ms(0), none)],
@@ -173,6 +182,83 @@ fn reports_each_sensor_from_its_readings() {
             Some(0),
         ),
         (
+            "a 3D fix",
+            vec![(ms(0), gnss(gnss_fix()))],
+            SensorKind::Gnss,
+            true,
+            true,
+            1,
+            0,
+            Some(0),
+        ),
+        (
+            "no fix",
+            vec![(
+                ms(0),
+                gnss(GnssSample {
+                    fix: GnssFix::NoFix,
+                    ..gnss_fix()
+                }),
+            )],
+            SensorKind::Gnss,
+            true,
+            false,
+            1,
+            1,
+            Some(0),
+        ),
+        (
+            "NaN latitude",
+            vec![(
+                ms(0),
+                gnss(GnssSample {
+                    latitude_deg: f64::NAN,
+                    ..gnss_fix()
+                }),
+            )],
+            SensorKind::Gnss,
+            true,
+            false,
+            1,
+            1,
+            Some(0),
+        ),
+        (
+            "+inf velocity",
+            vec![(
+                ms(0),
+                gnss(GnssSample {
+                    velocity_ned_mps: Vec3::new(0.0, f32::INFINITY, 0.0),
+                    ..gnss_fix()
+                }),
+            )],
+            SensorKind::Gnss,
+            true,
+            false,
+            1,
+            1,
+            Some(0),
+        ),
+        (
+            "no fix, then a 3D fix",
+            vec![
+                (
+                    ms(0),
+                    gnss(GnssSample {
+                        fix: GnssFix::NoFix,
+                        ..gnss_fix()
+                    }),
+                ),
+                (ms(200), gnss(gnss_fix())),
+            ],
+            SensorKind::Gnss,
+            true,
+            true,
+            2,
+            1,
+            Some(0),
+        ),
+        (
             "unusable, then usable",
             vec![(ms(0), baro(f32::NAN)), (ms(20), baro(3.0))],
             SensorKind::Baro,
@@ -226,6 +312,8 @@ fn a_sensor_goes_stale_past_its_limit() {
         (SensorKind::Baro, baro(1.0), 51, false),
         (SensorKind::Mag, every_sensor(), 49, true),
         (SensorKind::Mag, every_sensor(), 51, false),
+        (SensorKind::Gnss, every_sensor(), 399, true),
+        (SensorKind::Gnss, every_sensor(), 401, false),
     ];
     for (kind, frame, ticks, healthy) in rows {
         let mut stats = SensorStats::default();
@@ -342,11 +430,9 @@ fn enabled_follows_the_config() {
 }
 
 #[test]
-fn gnss_and_rc_read_not_present_until_a_frame_carries_them() {
+fn rc_reads_not_present_until_a_frame_carries_it() {
     let stats = after(&[(ms(0), every_sensor()), (ms(4), every_sensor())]);
-    for kind in [SensorKind::Gnss, SensorKind::Rc] {
-        check!(stats.status(kind) == SensorStatus::default(), "{kind:?}");
-    }
+    check!(stats.status(SensorKind::Rc) == SensorStatus::default());
 }
 
 #[test]

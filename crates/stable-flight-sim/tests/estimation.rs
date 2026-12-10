@@ -1,5 +1,6 @@
-//! The copter flown on the reference estimator (`ComplementaryFilter`) instead of the true
-//! state, from readings synthesized on the simulated vehicle (`Sensed`).
+//! The copter flown on an estimate instead of the true state, from readings synthesized on the
+//! simulated vehicle (`Sensed`): the reference estimator (`ComplementaryFilter`), and the board
+//! estimator (`FusionNav`) navigating on GNSS.
 
 mod common;
 
@@ -9,9 +10,13 @@ use assert2::check;
 use stable_flight::commanders::{
     DEFAULT_ACCEL_FILTER_S, DEFAULT_CUT_S, DEFAULT_TOUCHDOWN_HOLD_S, EstimatorFailsafe,
     EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
+    RouteEnd, WaypointFollower,
 };
 use stable_flight::estimation::complementary::{ComplementaryFilter, DEFAULT_ALIGN_S};
-use stable_flight::estimation::synthetic::{SensorModel, SensorModelConfig};
+use stable_flight::estimation::fusion_nav::FusionNav;
+use stable_flight::estimation::synthetic::{
+    GnssFault, GnssFaultKind, GnssFaults, GnssModelConfig, SensorModel, SensorModelConfig,
+};
 use stable_flight::estimation::{Estimator, EstimatorHealth, SensorFrame};
 use stable_flight::guidance::copter::{CopterGuidance, DEFAULT_DESCEND_SPEED_MPS};
 use stable_flight::mixers::TableMixer;
@@ -31,6 +36,10 @@ use common::{Plant, TICK, seconds, ticks};
 struct ClimbThen<F> {
     elapsed_s: f32,
     then: F,
+    /// Whether the estimate has started.
+    started: fn(&VehicleState) -> bool,
+    /// How long after the start it asks to arm, in s.
+    arm_after_s: f32,
 }
 
 impl<F> ClimbThen<F> {
@@ -38,13 +47,27 @@ impl<F> ClimbThen<F> {
         Self {
             elapsed_s: 0.0,
             then,
+            started: |state| state.angular_velocity_radps.iter().all(|r| r.is_finite()),
+            arm_after_s: 0.0,
+        }
+    }
+
+    /// Counted from when the estimate has a horizontal position instead, and asking to arm a
+    /// second later: [`FusionNav`] reports the raw gyro's rates while it aligns, a position
+    /// once it has fused a fix, and trusts its tilt only after holding it 0.5 s
+    /// (`DEFAULT_TILT_HOLD_S`).
+    fn once_positioned(then: F) -> Self {
+        Self {
+            started: |state| state.position_m.xy().iter().all(|m| m.is_finite()),
+            arm_after_s: 1.0,
+            ..Self::new(then)
         }
     }
 }
 
 impl<F: FnMut(f32) -> ControlInput> Commander for ClimbThen<F> {
     fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
-        if state.angular_velocity_radps.iter().all(|r| r.is_finite()) {
+        if self.elapsed_s > 0.0 || (self.started)(state) {
             self.elapsed_s += dt;
         }
         let input = if self.elapsed_s < 4.0 {
@@ -55,7 +78,7 @@ impl<F: FnMut(f32) -> ControlInput> Commander for ClimbThen<F> {
         } else {
             (self.then)(self.elapsed_s)
         };
-        Command::new(self.elapsed_s > 0.0, input)
+        Command::new(self.elapsed_s > self.arm_after_s, input)
     }
 }
 
@@ -929,5 +952,258 @@ fn arms_once_aligned_and_climbs_on_a_settled_estimate() {
         check!(armed_s.is_some_and(|s| s <= ARMED_BY_S), "{row}");
         check!(tilt_deg < TILT_DEG, "{row}");
         check!(heading_deg < HEADING_DEG, "{row}");
+    }
+}
+
+/// ArduPilot's waypoint radius (`AC_WPNav`, `WPNAV_RADIUS_M`, 2 m): within it of a waypoint, a
+/// copter has reached it. Both the route's acceptance radius and its track band.
+const WPNAV_RADIUS_M: f32 = 2.0;
+
+/// Climbs as [`ClimbThen`] does, then flies `route`.
+struct ClimbThenRoute {
+    climb: ClimbThen<fn(f32) -> ControlInput>,
+    route: WaypointFollower<[WaypointCommand; 4]>,
+}
+
+impl ClimbThenRoute {
+    fn new(route: [WaypointCommand; 4]) -> Self {
+        let hover: fn(f32) -> ControlInput =
+            |_| ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+        Self {
+            climb: ClimbThen::once_positioned(hover),
+            route: WaypointFollower::new(route)
+                .expect("waypoints")
+                .with_route_end(RouteEnd::Hold)
+                .with_acceptance_radius(WPNAV_RADIUS_M),
+        }
+    }
+}
+
+impl Commander for ClimbThenRoute {
+    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
+        let climbing = self.climb.next_command(dt, state);
+        if self.climb.elapsed_s < 4.0 {
+            return climbing;
+        }
+        self.route.next_command(dt, state)
+    }
+}
+
+/// Where `point` is on the leg from `from` to `to`: the fraction of the leg flown along it,
+/// and the distance off its line, in m.
+fn leg_position(point: Vec2, from: Vec2, to: Vec2) -> (f32, f32) {
+    let leg = to - from;
+    let along = (point - from).dot(&leg) / leg.norm_squared();
+    (along, (point - (from + leg * along)).norm())
+}
+
+/// How a route flown on [`FusionNav`] went.
+#[derive(Debug)]
+struct RouteFlown {
+    /// Furthest the true position strayed from a leg's line on its middle half, from the first
+    /// corner on; the ends round the corners, which the follower switches 2 m short of.
+    true_off_track_m: f32,
+    /// Furthest the estimate strayed from the truth while the route was flown.
+    estimate_error_m: f32,
+    completed_s: Option<f32>,
+    /// From the last corner at the end of a 10 s hold on it: the estimate's distance and the
+    /// truth's.
+    estimate_from_end_m: f32,
+    truth_from_end_m: f32,
+    /// Whether the horizontal health held from the climb's end.
+    healthy: bool,
+}
+
+/// A 20 m square at 5 m and 3 m/s, flown on [`FusionNav`] from `sensors`, ending in a hold.
+fn fly_square_on_gnss(sensors: SensorModelConfig) -> RouteFlown {
+    let corner = |north_m, east_m| WaypointCommand {
+        position_m: Vec2::new(north_m, east_m),
+        altitude_m: 5.0,
+        cruise_speed_mps: 3.0,
+        ..Default::default()
+    };
+    let route = [
+        corner(20.0, 0.0),
+        corner(20.0, 20.0),
+        corner(0.0, 20.0),
+        corner(0.0, 0.0),
+    ];
+    let corners = route.map(|corner| corner.position_m);
+    let end_m = route[3].position_m;
+    let plant = Plant::clean(airframes::quad_x());
+    let mut flight_loop = sensed_loop_with(
+        &plant,
+        sensors,
+        ClimbThenRoute::new(route),
+        FusionNav::default(),
+        FlyOn::Estimate,
+        EstimatorFailsafeConfig::default(),
+    );
+    let mut flown = RouteFlown {
+        true_off_track_m: 0.0,
+        estimate_error_m: 0.0,
+        completed_s: None,
+        estimate_from_end_m: f32::NAN,
+        truth_from_end_m: f32::NAN,
+        healthy: true,
+    };
+    fly(&mut flight_loop, 90.0, |flight_loop, t| {
+        let failsafe = flight_loop.commander();
+        let commander = failsafe.inner();
+        if commander.climb.elapsed_s < 4.0 {
+            return;
+        }
+        flown.healthy &= flight_loop.vehicle().estimator().health().horizontal;
+        let truth = flight_loop.vehicle().truth().position_m.xy();
+        let estimate = flight_loop.state().position_m.xy();
+        let route = &commander.route;
+        let leg = route.current_index();
+        if leg >= 1 && flown.completed_s.is_none() {
+            let (along, off_m) = leg_position(truth, corners[leg - 1], corners[leg]);
+            if (0.25..=0.75).contains(&along) {
+                flown.true_off_track_m = flown.true_off_track_m.max(off_m);
+            }
+            flown.estimate_error_m = flown.estimate_error_m.max((estimate - truth).norm());
+        }
+        if route.is_complete() {
+            flown.completed_s.get_or_insert(t);
+        }
+        flown.estimate_from_end_m = (estimate - end_m).norm();
+        flown.truth_from_end_m = (truth - end_m).norm();
+    });
+    flown
+}
+
+#[test]
+fn flies_a_waypoint_route_on_gnss() {
+    /// Latest the route may finish, in s: 80 m at 3 m/s after the 2 s alignment and 4 s climb,
+    /// with 10 s of corners and hold left before the flight's 90 s end.
+    const COMPLETED_BY_S: f32 = 80.0;
+    /// Furthest the estimate may stray from the truth on the noisy receiver, in m: the worst
+    /// measured over seeds 0–19, 3.37 m (seed 4), a third over (#809). The receiver's
+    /// start-relative error alone is its error now less its error at the first fix, 1.3 m σ on
+    /// each axis.
+    const NOISY_ESTIMATE_M: f32 = 4.5;
+
+    let noise_free = SensorModelConfig::noise_free();
+    let noisy = |seed| SensorModelConfig {
+        seed,
+        ..Default::default()
+    };
+    let rows = [("noise-free", noise_free)]
+        .into_iter()
+        // The worst of seeds 0–19 for the estimate's error (4, 12) and its distance from the end
+        // (19, 1.34 m).
+        .chain([4, 12, 19].map(|seed| ("noisy", noisy(seed))));
+    for (what, sensors) in rows {
+        let flown = fly_square_on_gnss(sensors);
+        let row = format!("{what}, seed {}: {flown:?}", sensors.seed);
+        check!(flown.healthy, "{row}");
+        check!(
+            flown.completed_s.is_some_and(|s| s < COMPLETED_BY_S),
+            "{row}"
+        );
+        // Guidance flies the estimate to the waypoint.
+        check!(flown.estimate_from_end_m < WPNAV_RADIUS_M, "{row}");
+        if what == "noise-free" {
+            // On a perfect receiver the truth follows: on the route's lines and at its end.
+            check!(flown.true_off_track_m < WPNAV_RADIUS_M, "{row}");
+            check!(flown.truth_from_end_m < WPNAV_RADIUS_M, "{row}");
+        } else {
+            check!(flown.estimate_error_m < NOISY_ESTIMATE_M, "{row}");
+        }
+    }
+}
+
+#[test]
+fn a_fix_lost_mid_leg_is_flagged_and_the_failsafe_lands() {
+    /// When the fix goes, in s from the start: on the leg north, at about 3 m/s.
+    const LOST_AT_S: f32 = 14.0;
+    /// Latest the estimator may flag the position after the last fix, in s: fusion-nav's
+    /// dead-reckoning timeout, PX4's `EKF2_NOAID_TOUT`.
+    const FLAGGED_WITHIN_S: f32 = 5.0;
+    /// Latest the failsafe may land after the flag, in s: `DEFAULT_LOST_FOR_S` (ArduPilot's
+    /// `Copter::ekf_check`, 1 s), and three ticks for the summed `f32` time (measured 1.000 s).
+    const LANDS_WITHIN_S: f32 = 1.0 + 3.0 * 0.004;
+    /// Height under which the vehicle is on the ground, in m (as in the land test).
+    const ON_GROUND_M: f32 = 0.03;
+
+    let north = |_| {
+        ControlInput::Waypoint(WaypointCommand {
+            position_m: Vec2::new(60.0, 0.0),
+            altitude_m: 5.0,
+            cruise_speed_mps: 3.0,
+            ..Default::default()
+        })
+    };
+    for kind in [GnssFaultKind::Silent, GnssFaultKind::NoFix] {
+        for seed in [0, 10] {
+            let gnss = GnssModelConfig {
+                faults: GnssFaults::NONE.with(GnssFault {
+                    start: Duration::from_secs_f32(LOST_AT_S),
+                    end: Duration::from_secs(1000),
+                    kind,
+                }),
+                ..Default::default()
+            };
+            let sensors = SensorModelConfig {
+                gnss: Some(gnss),
+                seed,
+                ..Default::default()
+            };
+            let plant = Plant::clean(airframes::quad_x());
+            let mut flight_loop = sensed_loop_with(
+                &plant,
+                sensors,
+                ClimbThen::once_positioned(north),
+                FusionNav::default(),
+                FlyOn::Estimate,
+                EstimatorFailsafeConfig::default(),
+            );
+            let mut healthy_before = true;
+            let mut flagged_s = None;
+            let mut landing_s = None;
+            let mut level = true;
+            let mut disarm = None;
+            let mut moving_mps: f32 = 0.0;
+            fly(&mut flight_loop, 60.0, |flight_loop, t| {
+                let horizontal = flight_loop.vehicle().estimator().health().horizontal;
+                let truth = flight_loop.vehicle().truth();
+                if t > 8.0 && t < LOST_AT_S {
+                    healthy_before &= horizontal;
+                    moving_mps = moving_mps.max(truth.velocity_mps.xy().norm());
+                }
+                if t >= LOST_AT_S && !horizontal {
+                    flagged_s.get_or_insert(t);
+                }
+                if flight_loop.commander().is_landing() {
+                    landing_s.get_or_insert(t);
+                    if let Setpoint::Attitude(setpoint) = flight_loop.setpoint() {
+                        level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
+                    }
+                }
+                if landing_s.is_some() && disarm.is_none() && !flight_loop.armed() {
+                    disarm = Some(truth.position_m.z);
+                }
+            });
+            let row = format!(
+                "{kind:?}, seed {seed}: flagged {flagged_s:?}, landing {landing_s:?}, \
+                 disarmed at {disarm:?}, moving at {moving_mps:.1} m/s"
+            );
+            check!(healthy_before, "{row}");
+            check!(moving_mps > 2.0, "{row}: should be on the leg");
+            check!(
+                flagged_s.is_some_and(|s| s <= LOST_AT_S + FLAGGED_WITHIN_S),
+                "{row}"
+            );
+            check!(
+                landing_s
+                    .zip(flagged_s)
+                    .is_some_and(|(landing, flagged)| landing - flagged <= LANDS_WITHIN_S),
+                "{row}"
+            );
+            check!(level, "{row}: asked for a tilt");
+            check!(disarm.is_some_and(|m| m < ON_GROUND_M), "{row}");
+        }
     }
 }
