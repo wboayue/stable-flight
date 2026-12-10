@@ -342,7 +342,9 @@ The same drag model is fed forward on hover legs: the guidance adds the push a l
 takes through the estimated wind, so the lateral I term doesn't learn a leg's drag and carry
 it past the waypoint (#609). The sim eXplora's 25 m legs overshoot at most 0.25 m on its
 fitted model, 0.17 m with the model's drag halved, and 0.32 m with it doubled, against 2.5 m
-with no feedforward.
+with no feedforward. RealFlight's eXplora is light along the span (0.14/s at 1 m/s to 0.26/s at 3 m/s,
+[findings](../findings/explora-span-drag.md)), so there the span coefficient barely moves where
+a leg stops.
 
 | Param | Field | Meaning | eXplora |
 |---|---|---|---|
