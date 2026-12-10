@@ -22,10 +22,10 @@
 //! horizontal position. On the estimate the script's start is where the estimate starts, and
 //! nothing lands a flight that loses its position (`copter-companion-realflight` has the
 //! estimator failsafe). The script arms once the estimator trusts its tilt, as a board's arming
-//! check would, so the estimator starts at rest rather than in the climb; on the estimate, once it
-//! trusts its heading, height, and horizontal position too. `--gyro-bias-step-degps` adds a gyro bias
-//! about body z to the estimator's readings from `--gyro-bias-step-at-s` on, one it didn't
-//! measure at its start: the recording shows how far its heading turns off, whether it is
+//! check would, so the estimator starts at rest rather than in the climb; on the estimate, once
+//! it trusts its heading, height, and horizontal position too. `--gyro-bias-step-degps` adds a
+//! gyro bias about body z to the estimator's readings from `--gyro-bias-step-at-s` on, one it
+//! didn't measure at its start: the recording shows how far its heading turns off, whether it is
 //! distrusted (`est_heading_ok`), and how fast it comes back.
 //!
 //! ```text

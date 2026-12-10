@@ -190,12 +190,12 @@ impl From<EstimatorKind> for FlyOn {
     }
 }
 
-/// The default synthesized sensors, the receiver losing its fix from `gnss_loss_at_s` on.
-fn sensors(gnss_loss_at_s: Option<f32>) -> SensorModelConfig {
+/// The default synthesized sensors, the receiver losing its fix from `gnss_loss_at` on.
+fn sensors(gnss_loss_at: Option<Duration>) -> SensorModelConfig {
     let mut sensors = SensorModelConfig::default();
-    if let (Some(at_s), Some(gnss)) = (gnss_loss_at_s, sensors.gnss.as_mut()) {
+    if let (Some(start), Some(gnss)) = (gnss_loss_at, sensors.gnss.as_mut()) {
         gnss.faults = GnssFaults::NONE.with(GnssFault {
-            start: Duration::from_secs_f32(at_s),
+            start,
             end: Duration::MAX,
             kind: GnssFaultKind::NoFix,
         });
@@ -208,13 +208,16 @@ fn main() {
     Builder::from_default_env().format_timestamp_millis().init();
 
     let args = Args::parse();
-    if args
-        .gnss_loss_at_s
-        .is_some_and(|at_s| !(at_s >= 0.0 && at_s.is_finite()))
-    {
-        eprintln!("--gnss-loss-at-s takes a time from 0 s");
-        std::process::exit(2);
-    }
+    // A time from 0 s that a `Duration` holds, short of its end.
+    let gnss_loss_at = args.gnss_loss_at_s.map(|at_s| {
+        Duration::try_from_secs_f32(at_s)
+            .ok()
+            .filter(|at| *at < Duration::MAX)
+            .unwrap_or_else(|| {
+                eprintln!("--gnss-loss-at-s takes a time from 0 s, at most about 1.8e19 s");
+                std::process::exit(2);
+            })
+    });
     if args.drop_baro_after_s.is_some() && matches!(args.estimator, EstimatorKind::Truth) {
         eprintln!("--drop-baro-after-s needs --estimator complementary or fusion-nav");
         std::process::exit(2);
@@ -234,7 +237,7 @@ fn main() {
     ))
     .with_reconnect(connect);
 
-    let sensors = sensors(args.gnss_loss_at_s);
+    let sensors = sensors(gnss_loss_at);
     // Sensor readings synthesized from the true state feed an estimator; the loop flies on the
     // state `--estimator` picks.
     let baro_dropped = Rc::new(Cell::new(false));
