@@ -63,9 +63,9 @@ const STALLING_BACK_THRUSTS: [f32; 2] = [0.3, 0.5];
 /// 4.31 with the thrust floor (#400).
 const DESCENT_MARGIN_MPS: f32 = 0.5;
 
-/// The eXplora's thrust floor as a share of its hover thrust (`explora_vtol`: 0.65 of 0.88),
+/// The eXplora's thrust floor as a share of its hover thrust (`explora_vtol`: 0.65 of 0.87),
 /// which held its thrust at the floor while it sank after the handover (#400).
-const EXPLORA_FLOOR_SHARE: f32 = 0.74;
+const EXPLORA_FLOOR_SHARE: f32 = 0.75;
 
 /// Seconds after the back handover that [`DESCENT_MARGIN_MPS`] is watched: the descent to the
 /// hover point and its arrival (measured 4.2 s).

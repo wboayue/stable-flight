@@ -29,6 +29,14 @@ and 5, medians over each stretch:
 A level hover needs more the slower it moves through the air: the land descent, the nearest to
 a still hover, needs 0.94.
 
+Two runs on 2026-12-09 (same script, Eli Field, calm, #662) read the same loop thrusts (belly
+0.785, descent 0.891, span leg 0.905–0.908, land 0.940), and what the altitude integral held:
+
+| `hover_thrust` | Belly first, 80 m | Span leg, 30 m |
+|---|---|---|
+| 0.84 | −0.054 (−0.63 m/s²) | +0.068 (+0.79 m/s²) |
+| 0.88 | −0.095 (−1.05 m/s²) | +0.024 (+0.27 m/s²) |
+
 #123's joystick hops hovered at 0.88–0.89 too.
 
 **Takeoff** at setpoint 1.0 (motors 0.9) climbs at 3.0 m/s² over its first 0.8 s, T/W 1.31

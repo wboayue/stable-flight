@@ -90,7 +90,7 @@ Params in degrees are marked (deg); thrusts are linear (before the thrust curve)
 
 | Param | Field | eXplora |
 |---|---|---|
-| `GUID_ALT_HOVER` | `hover.altitude.hover_thrust` | 0.88 |
+| `GUID_ALT_HOVER` | `hover.altitude.hover_thrust` | 0.87 |
 | `STAB_THR_EXPO` | `hover.thrust_curve_exponent` | 2 (default 0.5, #759) |
 
 - **What it does:** the altitude loop feeds it forward, so the integral only trims what's left.
@@ -101,8 +101,10 @@ Params in degrees are marked (deg); thrusts are linear (before the thrust curve)
   - **A tailsitter's need varies with the hover.** The eXplora's loop thrust is 0.94 sinking
     slowly near still, 0.91 on a level 3 m/s leg along the span, and 0.79 belly first at its
     27° tilt cap, where the wing's face lifts it ([findings](../findings/explora-thrust.md)).
-    0.88 leaves each within the integral's reach (`GUID_ALT_I` × `GUID_ALT_IMAX`, ±1 m/s² by
-    default, about ±0.09 of thrust at 0.88; 0.79 just past it).
+    0.87 leaves each within the integral's reach (`GUID_ALT_I` × `GUID_ALT_IMAX`, ±1 m/s² by
+    default, about ±0.09 of thrust): +0.8 m/s² near still, −0.95 belly first. On RealFlight
+    (#662) the span leg's integral settled at +0.02 at 0.88 and the belly-first leg's at −0.095,
+    past the reach; at 0.84, +0.07 and −0.05, with near still past it.
 - **The exponent** linearizes the motors: 1/*n* for thrust that goes as command^*n*, 0.5 for
   props, so the altitude loop answers as hard at any throttle. The eXplora flies 2, which its
   gains and transition thrusts were tuned on ([#759](https://github.com/wboayue/stable-flight/issues/759)).
