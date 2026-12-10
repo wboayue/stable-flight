@@ -31,8 +31,9 @@
 //! CSV and JSON (`stable_flight_tools::report`) name them `run` (the file stem), `airborne_s`,
 //! `worst_second_ticks` (empty or `null` for none), `tilt_rms_deg`, `tilt_worst_deg`,
 //! `heading_rms_deg`, `heading_worst_deg`, `height_rms_m`, `height_worst_m`, `climb_rms_mps`,
-//! `climb_worst_mps`, `horizontal_rms_m`, `horizontal_worst_m`, then per health flag `<flag>_share` (0 to 1) and `<flag>_switches`
-//! (`est_tilt_ok_share`, `est_tilt_ok_switches`, ...). A non-finite figure (markdown's `NaN`)
+//! `climb_worst_mps`, `horizontal_rms_m`, `horizontal_worst_m`, then per health flag
+//! `<flag>_share` (0 to 1) and `<flag>_switches` (`est_tilt_ok_share`, `est_tilt_ok_switches`,
+//! ...). A non-finite figure (markdown's `NaN`)
 //! is also empty or `null`.
 //!
 //! ```text
