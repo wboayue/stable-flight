@@ -1,4 +1,4 @@
-# The eXplora hovers at thrust 0.88 and cruises at 0.86; its prop loses thrust faster at part throttle
+# The eXplora's hover needs thrust 0.79–0.94 by condition and cruises at 0.86; its prop loses thrust faster at part throttle
 
 **Measured:** 2026-11-03, RealFlight, eXplora VTOL, Eli Field, calm,
 `flights/explora_back_ramp.csv` runs 1–5 (#399), and `flights/explora_loops.csv` runs 2–3
@@ -10,7 +10,7 @@ reads 0.745 there, which is where an earlier "level thrust 0.76" came from (#342
 
 | Leg | Setpoint |
 |---|---|
-| Hover near still (1.1 m/s, belly first), 30 and 80 m | 0.88 (0.879 → 0.893 over 60 s) |
+| Slow hover leg, belly first at the tilt cap (1.1 m/s), 30 and 80 m | 0.88 (0.879 → 0.893 over 60 s) |
 | Hover leg along the span at 3 m/s, 30 m | 0.91 |
 | Level plane flight, 14.0–14.2 m/s, 80 m | 0.863 (0.875 → 0.859 over the leg) |
 
