@@ -5,6 +5,10 @@ Part of the [architecture overview](../../architecture.md).
 Each simulator gets its own `stable-flight-sitl-<simulator>` crate, so its dependencies
 (protocol clients, FFI, system libraries) never reach the core, the harness, or another backend.
 
+RealFlight is the main backend for its physics model, its API for external drone control, its
+wide selection of RC aircraft, and custom aircraft models. X-Plane adds real-world scenery for
+mission demos ([#352](https://github.com/wboayue/stable-flight/issues/352)).
+
 * **Dependency rule.** A backend depends on the core, its simulator client, and small shared
   utilities, and on `stable-flight-sitl` only as a dev-dependency (examples), so it works with
   any runner: the sitl runners, a HIL rig, or a third-party harness. CI fails if a backend lists
