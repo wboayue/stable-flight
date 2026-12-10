@@ -372,3 +372,36 @@ fn an_unreachable_bridge_is_an_io_error() {
             .starts_with(&format!("bridge at {addr}: "))
     );
 }
+
+#[test]
+fn takes_only_a_positive_finite_timeout() {
+    // (input, accepted as)
+    let cases = [
+        ("5", Some(Duration::from_secs(5))),
+        ("0.25", Some(Duration::from_millis(250))),
+        (" 2 ", Some(Duration::from_secs(2))),
+        ("0", None),
+        ("-0", None),
+        ("-1", None),
+        ("1e-12", None),
+        ("nan", None),
+        ("inf", None),
+        ("1e30", None),
+        ("soon", None),
+    ];
+    for (input, accepted) in cases {
+        check!(parse_timeout(input).ok() == accepted, "{input}");
+    }
+}
+
+#[test]
+fn a_bad_timeout_is_a_usage_error() {
+    for timeout in ["0", "nan", "-1"] {
+        let parsed = Args::try_parse_from(["fc_diag", "--timeout-s", timeout, "health"]);
+        let error = parsed.err().expect("refused");
+        check!(error.exit_code() == 2, "{timeout}");
+    }
+    let parsed = Args::try_parse_from(["fc_diag", "--timeout-s", "1.5", "health"]).expect("parses");
+    check!(parsed.timeout == Duration::from_millis(1500));
+    check!(parsed.command == Request::Health);
+}

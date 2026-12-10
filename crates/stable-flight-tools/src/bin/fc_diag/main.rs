@@ -54,8 +54,8 @@ struct Args {
     bridge: String,
     /// How long to wait for the bridge's answer, in s: longer than the bridge's own wait for
     /// the flight controller (3 s).
-    #[arg(long, default_value_t = 5.0)]
-    timeout_s: f64,
+    #[arg(long = "timeout-s", value_name = "S", default_value = "5", value_parser = parse_timeout)]
+    timeout: Duration,
     /// Print one JSON object rather than tables.
     #[arg(long)]
     json: bool,
@@ -89,6 +89,18 @@ impl Request {
     }
 }
 
+/// Parses `--timeout-s`: seconds, positive and finite.
+fn parse_timeout(s: &str) -> Result<Duration, String> {
+    let seconds: f64 = s
+        .trim()
+        .parse()
+        .map_err(|e| format!("{s:?} is not a number: {e}"))?;
+    match Duration::try_from_secs_f64(seconds) {
+        Ok(timeout) if !timeout.is_zero() => Ok(timeout),
+        _ => Err(format!("must be positive and finite seconds, got {s}")),
+    }
+}
+
 /// Exit status: answered yes.
 const ANSWERED: i32 = 0;
 /// Exit status: answered no (unhealthy, refused, unsupported).
@@ -98,8 +110,7 @@ const NO_ANSWER: i32 = 3;
 
 fn main() {
     let args = Args::parse();
-    let timeout = Duration::try_from_secs_f64(args.timeout_s).unwrap_or(Duration::from_secs(5));
-    let (text, status) = match ask(&args.bridge, args.command, timeout) {
+    let (text, status) = match ask(&args.bridge, args.command, args.timeout) {
         Ok(reply) => answer(&reply, args.json),
         Err(error) => failure(&error, args.json),
     };
