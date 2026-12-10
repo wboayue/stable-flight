@@ -28,6 +28,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [The Titan Cobra rolls into its sideways drift late in a hover angle step](titan-cobra-hover-roll-in.md) | 2026-12-07 | #569 |
 | [X-Plane's simulator clock runs ahead of the wall clock](xplane-sim-clock-runs-fast.md) | 2026-12-08 | #701 |
 | [X-Plane's local frame is flat: its height parts from elevation by d²/2R](xplane-local-frame-is-flat.md) | 2026-12-08 | #701 |
+| [The eXplora's drag along the span rises from 0.14/s at 1 m/s to 0.26/s at 3 m/s](explora-span-drag.md) | 2026-12-09 | #616 |
 | [X-Plane steps a long frame further than it took](xplane-long-frames-step-ahead.md) | 2026-12-08 | #789 |
 | [X-Plane's Alia 250 moves in pitch in calm air; level at 50 m/s, its pusher, pitch, and frame timing don't drive it](xplane-alia-calm-air-pitch-motion.md) | 2026-12-08 | #582 |
 
