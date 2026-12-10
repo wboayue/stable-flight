@@ -269,7 +269,8 @@ fn arm_blockers_read_as_names_in_json_and_bits_on_the_wire() {
         );
     }
     check!(serde_json::from_str::<ArmBlockers>(r#"["Unknown"]"#).is_err());
-    check!(serde_json::from_str::<ArmBlockers>("3").is_err());
+    let not_a_list = serde_json::from_str::<ArmBlockers>("3").expect_err("a number");
+    check!(not_a_list.to_string().contains("a list of arm blockers"));
 }
 
 #[test]
