@@ -25,6 +25,10 @@ pub(crate) enum DiagnosticsError {
     /// Another request is waiting for its reply.
     #[error("another diagnostics request is in flight")]
     Busy,
+    /// A request of the same kind timed out within the last timeout, and its reply may still
+    /// come: taken now, it could answer this one.
+    #[error("a request of this kind just timed out; its reply may still come, retry later")]
+    RecentTimeout,
     /// The flight controller didn't reply in time.
     #[error("the flight controller didn't reply within {} ms", .0.as_millis())]
     Timeout(Duration),
@@ -36,24 +40,33 @@ pub(crate) enum DiagnosticsError {
 /// What a diagnostics request came to: the flight controller's reply, or why there is none.
 pub(crate) type DiagnosticsAnswer = Result<DiagnosticsReply, DiagnosticsError>;
 
-/// The request in flight.
+/// A request sent, and when.
 #[derive(Debug, Clone, Copy)]
-struct Pending {
-    request: DiagnosticsRequest,
-    sent_at: Instant,
+struct Sent {
+    kind: Kind,
+    at: Instant,
 }
 
 /// Sends one diagnostics request to the flight controller at a time and matches its reply.
 ///
-/// [`request`](Self::request) queues the uplink, or refuses with no flight controller or a
-/// request already in flight. The reply of the same kind ([`answers`]) settles it, queued in
-/// [`Outbox::diagnostics`]; with none within `timeout`, [`poll`](Self::poll) settles it
-/// [`Timeout`](DiagnosticsError::Timeout). A reply with nothing waiting for it (late, or for
-/// another companion) is ignored.
+/// A reply carries no request id, only its [`Kind`]: health, crash report, or reboot, a
+/// reboot and a reboot to the bootloader alike. So:
+///
+/// - [`request`](Self::request) queues the uplink, or refuses with no flight controller or a
+///   request already in flight.
+/// - The first reply of the pending request's kind settles it, queued in
+///   [`Outbox::diagnostics`]. With none within `timeout`, [`poll`](Self::poll) settles it
+///   [`Timeout`](DiagnosticsError::Timeout).
+/// - After a timeout, a request of the same kind is refused
+///   [`RecentTimeout`](DiagnosticsError::RecentTimeout) for another `timeout`, or until the late
+///   reply comes (and is dropped), so a late reply can't answer it: a timed-out reboot's late
+///   `Accepted` never reads as a later DFU's. A reply later still than that can.
+/// - Any other reply (another kind, late, or for another companion) is ignored.
 #[derive(Debug)]
 pub(crate) struct DiagnosticsService {
     timeout: Duration,
-    pending: Option<Pending>,
+    pending: Option<Sent>,
+    timed_out: Option<Sent>,
 }
 
 impl DiagnosticsService {
@@ -62,11 +75,13 @@ impl DiagnosticsService {
         Self {
             timeout,
             pending: None,
+            timed_out: None,
         }
     }
 
-    /// Sends `request` at `now` when the flight controller is alive (`fc_alive`) and nothing
-    /// else is in flight.
+    /// Sends `request` at `now` when the flight controller is alive (`fc_alive`), nothing
+    /// else is in flight, and no request of its kind timed out within the last `timeout`
+    /// with its reply still to come.
     pub(crate) fn request(
         &mut self,
         request: DiagnosticsRequest,
@@ -80,22 +95,34 @@ impl DiagnosticsService {
         if self.pending.is_some() {
             return Err(DiagnosticsError::Busy);
         }
-        self.pending = Some(Pending {
-            request,
-            sent_at: now,
-        });
+        let kind = Kind::of_request(request);
+        if let Some(timed_out) = self.timed_out {
+            if now.saturating_duration_since(timed_out.at) >= self.timeout {
+                self.timed_out = None;
+            } else if timed_out.kind == kind {
+                return Err(DiagnosticsError::RecentTimeout);
+            }
+        }
+        self.pending = Some(Sent { kind, at: now });
         out.to_fc.push(Uplink::Diagnostics(request));
         Ok(())
     }
 
-    /// Settles the request in flight with `reply`, if it answers it.
+    /// Settles the request in flight with `reply`, if it answers it; drops it as the late
+    /// reply to a timed-out request of its kind.
     pub(crate) fn on_reply(&mut self, reply: &DiagnosticsReply, out: &mut Outbox) {
-        match self.pending {
-            Some(pending) if answers(reply, pending.request) => {
-                self.pending = None;
-                out.diagnostics.push(Ok(reply.clone()));
-            }
-            _ => debug!("diagnostics reply with no request waiting for it: ignored"),
+        let kind = Kind::of_reply(reply);
+        if self.pending.is_some_and(|pending| pending.kind == kind) {
+            self.pending = None;
+            out.diagnostics.push(Ok(reply.clone()));
+        } else if self
+            .timed_out
+            .is_some_and(|timed_out| timed_out.kind == kind)
+        {
+            self.timed_out = None;
+            debug!("late diagnostics reply to a timed-out request: dropped");
+        } else {
+            debug!("diagnostics reply with no request waiting for it: ignored");
         }
     }
 
@@ -103,29 +130,43 @@ impl DiagnosticsService {
     /// passed at `now`.
     pub(crate) fn poll(&mut self, now: Instant, out: &mut Outbox) {
         if let Some(pending) = self.pending
-            && now.saturating_duration_since(pending.sent_at) >= self.timeout
+            && now.saturating_duration_since(pending.at) >= self.timeout
         {
             self.pending = None;
+            self.timed_out = Some(Sent {
+                kind: pending.kind,
+                at: now,
+            });
             out.diagnostics
                 .push(Err(DiagnosticsError::Timeout(self.timeout)));
         }
     }
 }
 
-/// Whether `reply` is the kind `request` is answered with.
-fn answers(reply: &DiagnosticsReply, request: DiagnosticsRequest) -> bool {
-    matches!(
-        (reply, request),
-        (DiagnosticsReply::Health(_), DiagnosticsRequest::Health)
-            | (
-                DiagnosticsReply::CrashReport(_),
-                DiagnosticsRequest::CrashReport
-            )
-            | (
-                DiagnosticsReply::Reboot(_),
-                DiagnosticsRequest::Reboot { .. }
-            )
-    )
+/// What a reply says it answers: its request's kind, the bootloader flag not included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Health,
+    CrashReport,
+    Reboot,
+}
+
+impl Kind {
+    fn of_request(request: DiagnosticsRequest) -> Self {
+        match request {
+            DiagnosticsRequest::Health => Kind::Health,
+            DiagnosticsRequest::CrashReport => Kind::CrashReport,
+            DiagnosticsRequest::Reboot { .. } => Kind::Reboot,
+        }
+    }
+
+    fn of_reply(reply: &DiagnosticsReply) -> Self {
+        match reply {
+            DiagnosticsReply::Health(_) => Kind::Health,
+            DiagnosticsReply::CrashReport(_) => Kind::CrashReport,
+            DiagnosticsReply::Reboot(_) => Kind::Reboot,
+        }
+    }
 }
 
 /// A request from the HTTP server's thread, with where its answer goes.

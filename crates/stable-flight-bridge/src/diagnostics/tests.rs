@@ -103,10 +103,72 @@ fn times_out_a_request_unanswered_for_the_timeout() {
     service.poll(sent + TIMEOUT, &mut out);
     check!(out.diagnostics == [Err(DiagnosticsError::Timeout(TIMEOUT))]);
 
-    // Settled: a late reply is ignored, and the next request goes out.
+    // Settled: the late reply is dropped, and the next request goes out.
     service.on_reply(&health_reply(), &mut out);
     check!(out.diagnostics.len() == 1);
     check!(service.request(HEALTH, true, sent + TIMEOUT, &mut out) == Ok(()));
+}
+
+/// The repro: a reboot times out, then a DFU is asked for. The reboot's late `Accepted` must not
+/// read as the DFU's answer: the DFU is refused until that reply comes (and is dropped), and
+/// only then goes out.
+#[test]
+fn a_late_reply_never_answers_a_later_request_of_its_kind() {
+    let reboot = DiagnosticsRequest::Reboot {
+        to_bootloader: false,
+    };
+    let dfu = DiagnosticsRequest::Reboot {
+        to_bootloader: true,
+    };
+    let sent = Instant::now();
+    let timed_out = sent + TIMEOUT;
+    let mut service = DiagnosticsService::new(TIMEOUT);
+    let mut out = Outbox::default();
+    service.request(reboot, true, sent, &mut out).expect("sent");
+    service.poll(timed_out, &mut out);
+    check!(out.diagnostics == [Err(DiagnosticsError::Timeout(TIMEOUT))]);
+
+    check!(service.request(dfu, true, timed_out, &mut out) == Err(DiagnosticsError::RecentTimeout));
+    service.on_reply(&DiagnosticsReply::Reboot(RebootReply::Accepted), &mut out);
+    check!(out.diagnostics.len() == 1, "the late reply is dropped");
+
+    check!(service.request(dfu, true, timed_out, &mut out) == Ok(()));
+    let unsupported = DiagnosticsReply::Reboot(RebootReply::Unsupported);
+    service.on_reply(&unsupported, &mut out);
+    check!(out.diagnostics[1] == Ok(unsupported));
+}
+
+/// With no late reply, a request of the timed-out kind is refused for one more timeout; other
+/// kinds go out meanwhile, and the late reply of the timed-out kind doesn't settle them.
+#[test]
+fn a_timed_out_kind_waits_one_more_timeout_and_others_go_on() {
+    let sent = Instant::now();
+    let timed_out = sent + TIMEOUT;
+    let mut service = DiagnosticsService::new(TIMEOUT);
+    let mut out = Outbox::default();
+    service.request(HEALTH, true, sent, &mut out).expect("sent");
+    service.poll(timed_out, &mut out);
+
+    let crash = DiagnosticsRequest::CrashReport;
+    check!(service.request(crash, true, timed_out, &mut out) == Ok(()));
+    service.on_reply(&health_reply(), &mut out);
+    check!(
+        out.diagnostics.len() == 1,
+        "the late health reply settles nothing"
+    );
+    service.on_reply(&DiagnosticsReply::CrashReport(None), &mut out);
+    check!(out.diagnostics.len() == 2);
+
+    // A second service, its late reply never coming.
+    let mut service = DiagnosticsService::new(TIMEOUT);
+    service.request(HEALTH, true, sent, &mut out).expect("sent");
+    service.poll(timed_out, &mut out);
+    let just_before = timed_out + TIMEOUT - Duration::from_millis(1);
+    check!(
+        service.request(HEALTH, true, just_before, &mut out)
+            == Err(DiagnosticsError::RecentTimeout)
+    );
+    check!(service.request(HEALTH, true, timed_out + TIMEOUT, &mut out) == Ok(()));
 }
 
 #[test]
@@ -143,6 +205,10 @@ fn errors_say_why() {
         (
             DiagnosticsError::Busy,
             "another diagnostics request is in flight",
+        ),
+        (
+            DiagnosticsError::RecentTimeout,
+            "a request of this kind just timed out; its reply may still come, retry later",
         ),
         (
             DiagnosticsError::Timeout(TIMEOUT),

@@ -179,6 +179,7 @@ fn diagnostics_errors_are_http_errors_with_why() {
             "HTTP/1.1 503 Service Unavailable",
         ),
         (DiagnosticsError::Busy, "HTTP/1.1 409 Conflict"),
+        (DiagnosticsError::RecentTimeout, "HTTP/1.1 409 Conflict"),
         (
             DiagnosticsError::Timeout(Duration::from_secs(2)),
             "HTTP/1.1 504 Gateway Timeout",
