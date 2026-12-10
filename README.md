@@ -23,7 +23,7 @@ It flies in simulation today (RealFlight, X-Plane); real hardware is next.
 
 The flight controller stabilizes the vehicle and guides it to the targets it is given. Its safety today is link failsafes; arm checks and return to launch are planned. On the companion, the bridge streams targets from QGroundControl and `link_pilot` from a script; a mission service that plans, sequences, and replans the flight, and later updates it from camera, lidar, and ADS-B data, is planned. The [design principles](architecture.md#design-principles) set out the split; the [architecture](architecture.md) the rest. Both sides are developed in Software-in-the-Loop (SITL) simulation before hardware, leveraging [Rust's advantages](https://wboayue.com/posts/flight-controller-why-rust/) in systems programming.
 
-**Status:** Stable Flight flies in simulation only. It does not fly real hardware yet: the [ARK FPV firmware](firmware/ark-fpv) is a stub that reads no sensors and drives no motors. The [test models](#test-models) fly from:
+**Status:** the [ARK FPV firmware](firmware/ark-fpv) is a stub that reads no sensors and drives no motors. The [test models](#test-models) fly from:
 
 | Aircraft | Simulator | Joystick | Waypoint script | QGroundControl (through the bridge) |
 |---|---|---|---|---|
@@ -36,7 +36,7 @@ The flight controller stabilizes the vehicle and guides it to the targets it is 
 
 ## How It Fits Together
 
-A RealFlight example is the flight controller: it runs `FlightLoop` against the simulator and serves telemetry, params, and link commands to a companion. On the companion, the bridge turns that native link into MAVLink for a ground station, and the mission service (planned) will store missions and stream targets over the link.
+A simulator example (RealFlight or X-Plane) is the flight controller: it runs `FlightLoop` against the simulator and serves telemetry, params, and link commands to a companion. On the companion, the bridge turns that native link into MAVLink for a ground station, and the mission service (planned) will store missions and stream targets over the link.
 
 ```mermaid
 flowchart LR
