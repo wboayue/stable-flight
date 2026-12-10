@@ -18,15 +18,15 @@ Core flight logic (estimation, controllers, guidance, stabilizers, mixers, comma
 failsafes, transitions) is verified by unit tests beside the code and closed-loop flights on
 `stable-flight-sim` in its `tests/`. The sim is deterministic and lockstep, so a test reruns to
 the same numbers and a failure reproduces on any machine; a simulator flight reproduces
-nothing exactly. A behavior the sim can't show yet waits on a sim change or stays `#[ignore]`d
-with its issue, or its gap is listed in **Limits** with an issue.
+nothing exactly. A behavior the sim can't show yet stays `#[ignore]`d with its issue, or its gap
+is listed in **Limits**.
 
 ### Keeping the sim trustworthy
 
 The sim is held to the flight code's standard:
 
 - **Deterministic.** Fixed `dt`, seeded noise, no wall clock or thread timing
-  (`tests/determinism.rs`), so a flaky test points at a bug, not at luck.
+  (`stable-flight-sim/tests/determinism.rs`), so a flaky test points at a bug, not at luck.
 - **Physics tested on its own.** The models pass the conformance scenarios and unit tests of
   their physics (motors, surfaces, aero bounded at any angle of attack), so a closed-loop
   failure points at the flight code, not the plant.
@@ -35,8 +35,8 @@ The sim is held to the flight code's standard:
 - **Grown from evidence.** When RealFlight or the board shows an effect the sim leaves out and
   flight logic depends on it, the effect is fitted to the measured data, the data goes in
   [`docs/findings/`](../findings/README.md), and the test that needed it lands with it (the
-  eXplora's wash pitch moment, for one). Tests sweep perturbations around the fitted effects, so
-  they pass on a family of plants, not one ([sim design](simulators.md#in-repo-simulator)).
+  eXplora's wash pitch moment, for one). Tests sweep perturbations, so methods pass on a family
+  of plants, not one ([sim design](simulators.md#in-repo-simulator)).
 - **Gaps written down.** The sim README's **Limits** lists what it leaves out, so the RealFlight
   suite knows what only it can show.
 
@@ -64,8 +64,9 @@ adds its check when it lands. Bands cite a datasheet or the part's
 
 - **RealFlight or X-Plane as the proof.** Not deterministic, not in CI, and a run takes the
   maintainer's simulator: a regression would surface only when someone flies.
-- **Hardware-in-the-loop as the proof.** HIL ([#243](https://github.com/wboayue/stable-flight/issues/243),
-  planned) would check the firmware's wiring and timing against RealFlight; it confirms, like the
+- **Hardware-in-the-loop as the proof.** HIL
+  ([#243](https://github.com/wboayue/stable-flight/issues/243), planned) would check the firmware's wiring and timing against RealFlight; it confirms, like the
   RealFlight suite, and rests on the same plant.
-- **Fitting a whole plant to one RealFlight model** ([#365](https://github.com/wboayue/stable-flight/issues/365)):
+- **Fitting a whole plant to one RealFlight model**
+  ([#365](https://github.com/wboayue/stable-flight/issues/365)):
   [sim design](simulators.md#in-repo-simulator).
