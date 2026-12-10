@@ -81,11 +81,9 @@ fn unhealthy_means_a_sensor_built_in_that_isnt_healthy() {
         ..healthy()
     };
     // (case, change to the healthy report, unhealthy sensors)
-    let cases: [(
-        &str,
-        fn(&mut HealthReport, SensorStatus, SensorStatus),
-        &[&str],
-    ); 5] = [
+    // Sets rows of the report from the stale and missing rows.
+    type Change = fn(&mut HealthReport, SensorStatus, SensorStatus);
+    let cases: [(&str, Change, &[&str]); 5] = [
         ("all well", |_, _, _| {}, &[]),
         (
             "baro stale",
