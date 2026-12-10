@@ -56,8 +56,8 @@ Press **NRST** afterwards to boot cleanly, or unplug and replug USB.
 
 ## Verification
 
-Run the board suite after a firmware or driver change and before any flight: `just
-board-check` checks the board, each sensor, and the outputs with props off, over the link
+Run the board suite after a firmware or driver change and before any flight:
+`just board-check` checks the board, each sensor, and the outputs with props off, over the link
 ([#820](https://github.com/wboayue/stable-flight/issues/820), planned; until then the LEDs
 below). Flight logic itself is verified on the host
 ([verification](../../docs/architecture/verification.md)).
