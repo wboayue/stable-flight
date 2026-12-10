@@ -38,8 +38,11 @@ impl RouteStats {
 ///
 /// Reading the link is separate from any commander so params work whichever commander flies.
 /// Call [`poll`](Self::poll) between ticks, or from a receive task: the queues decouple it
-/// from the loop. A full queue drops the message (a ground station retries a param request;
-/// a commander only needs the latest command) rather than stalling the link.
+/// from the loop. A full queue drops the message (a ground station retries a param request)
+/// rather than stalling the link, except the control queue: a control message (an `Arm`, a
+/// `Regime`) can't be retried, so a poll stops reading once that queue is full and leaves the
+/// rest in the transport for the next poll, after the commander drained it. Sized to hold a
+/// poll's worth ([`FcLink`](crate::fc::FcLink)), it never fills within one poll.
 ///
 /// # Examples
 ///
@@ -120,14 +123,16 @@ impl<'a, R: LinkRx> UplinkRouter<'a, R> {
         self
     }
 
-    /// Decodes and routes waiting frames, at most `max_frames_per_poll`.
+    /// Decodes and routes waiting frames, at most `max_frames_per_poll`. Stops early, reading
+    /// nothing more, while a wired control queue is full: the next frame may be a control
+    /// message, and it waits in the transport rather than being dropped.
     ///
     /// # Errors
     ///
     /// The transport failed; frames before the failure were routed.
     pub fn poll(&mut self) -> Result<RouteStats, R::Error> {
         let mut stats = RouteStats::default();
-        while stats.frames < self.max_frames_per_poll {
+        while stats.frames < self.max_frames_per_poll && self.control_has_room() {
             let msg = match self.rx.recv_message::<Uplink>(&mut self.buf) {
                 Ok(Some(msg)) => msg,
                 Ok(None) => break,
@@ -145,6 +150,11 @@ impl<'a, R: LinkRx> UplinkRouter<'a, R> {
             }
         }
         Ok(stats)
+    }
+
+    /// The control queue, if wired, has room for one more message.
+    fn control_has_room(&self) -> bool {
+        self.control.as_ref().is_none_or(Producer::ready)
     }
 
     /// Queues `msg` for its consumer; `false` if it was dropped.
