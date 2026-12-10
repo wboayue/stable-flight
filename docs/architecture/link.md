@@ -30,7 +30,14 @@ translates to MAVLink in `std` code.
 On the flight controller, reading the link is separate from commanding: `UplinkRouter` drains
 `LinkRx` between ticks and routes each uplink to a bounded queue (params to the `ParamServer`,
 `Control` to a link-fed commander, autotune and diagnostics requests to the host), so params
-work whichever commander flies. `LinkPublisher` is the `TelemetryPublisher` that owns `LinkTx`.
+work whichever commander flies. A full queue drops the newest message, since a ground station
+retries a param or diagnostics request, but a control message (an `Arm`, a `Regime`) can't be
+retried, so controls are never dropped: `FcLink` sizes the control queue to hold a poll's worth
+(asserted at wiring), and the router stops reading while it is full, leaving the rest in the
+transport for the next poll (#808). Coalescing a full queue (replacing the oldest `Command`,
+keeping `Arm` and `Regime`) was rejected: it needs a queue other than an SPSC one, and a queue
+that holds a poll's worth never fills. `LinkPublisher` is the `TelemetryPublisher` that owns
+`LinkTx`.
 
 On the companion, `stable-flight-bridge` presents the flight controller as MAVLink system 1,
 component 1, so MAVLink never runs on the board. It is a pure state machine (messages in,
