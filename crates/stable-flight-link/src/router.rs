@@ -41,8 +41,9 @@ impl RouteStats {
 /// from the loop. A full queue drops the message (a ground station retries a param request)
 /// rather than stalling the link, except the control queue: a control message (an `Arm`, a
 /// `Regime`) can't be retried, so a poll stops reading once that queue is full and leaves the
-/// rest in the transport for the next poll, after the commander drained it. Sized to hold a
-/// poll's worth ([`FcLink`](crate::fc::FcLink)), it never fills within one poll.
+/// rest in the transport for the next poll, after the commander drained it.
+/// [`FcLink`](crate::fc::FcLink)'s default holds a poll's worth, so it doesn't fill within one
+/// poll.
 ///
 /// # Examples
 ///
