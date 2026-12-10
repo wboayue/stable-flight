@@ -1,12 +1,27 @@
 # Stable Flight
 
+**A Rust autopilot for VTOL aircraft, split between a flight controller and a companion computer.**
+
 [![Build](https://github.com/wboayue/stable-flight/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/wboayue/stable-flight/actions/workflows/test.yaml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Coverage Status](https://coveralls.io/repos/github/wboayue/stable-flight/badge.svg?branch=main)](https://coveralls.io/github/wboayue/stable-flight?branch=main)
 
+- **Small `no_std` core.** The flight controller is `no_std` Rust. Closed-loop behavior
+  (loops, guidance, failsafes, transitions) is tested on an in-repo simulator, and changes to
+  flight-critical code are held to full branch coverage and mutation testing.
+- **VTOL first.** Flies tailsitters and quadplanes through hover, transition, and plane flight,
+  alongside multicopters.
+- **Flight controller and companion.** The flight controller flies the vehicle and owns its
+  safety; the companion computer sends it targets and runs the mission. A companion that goes
+  quiet ends in a failsafe the flight controller chooses.
+- **Runs unattended.** Autotune designs the control loops, and flights, telemetry, params, and
+  analysis tools run from the command line with machine-readable output.
+
+It flies in simulation today (RealFlight, X-Plane); real hardware is next.
+
 ## Overview
 
-Stable Flight is an autonomous flight stack for VTOL drones, written in Rust, split across two computers. A `no_std` flight controller stabilizes the vehicle, guides it to the targets it is given, and owns its safety: link failsafes today, with arm checks and return to launch planned. A companion computer manages the mission: it plans, sequences, and replans the flight, streams targets to the flight controller, and later updates the mission from camera, lidar, and ADS-B data. The flight controller never depends on the companion to stay safe: a quiet companion ends in a failsafe the flight controller chooses. The [design principles](architecture.md#design-principles) set out the split; the [architecture](architecture.md) the rest. Both sides are developed in Software-in-the-Loop (SITL) simulation before hardware, leveraging [Rust's advantages](https://wboayue.com/posts/flight-controller-why-rust/) in systems programming.
+Stable Flight splits across two computers. A `no_std` flight controller stabilizes the vehicle, guides it to the targets it is given, and owns its safety: link failsafes today, with arm checks and return to launch planned. A companion computer manages the mission: it plans, sequences, and replans the flight, streams targets to the flight controller, and later updates the mission from camera, lidar, and ADS-B data. The [design principles](architecture.md#design-principles) set out the split; the [architecture](architecture.md) the rest. Both sides are developed in Software-in-the-Loop (SITL) simulation before hardware, leveraging [Rust's advantages](https://wboayue.com/posts/flight-controller-why-rust/) in systems programming.
 
 **Status:** Stable Flight flies a quadcopter, a tailsitter that hovers and transitions to plane flight and back, from a joystick (stabilized plane), a waypoint script (plane waypoint navigation), or QGroundControl's transition button through the bridge, and a quadplane that hovers, transitions to plane flight and back, and flies copter legs with forward thrust from a waypoint script, in simulation only: RealFlight SITL, from a joystick, a waypoint script, or QGroundControl through the MAVLink bridge; and the X-Plane Alia 250 eVTOL, which hovers from a joystick or QGroundControl and transitions to plane flight and back from a waypoint script. The tailsitter also flies scripted aerobatics on its plane legs: doublets, rolls, and loops. It does not fly real hardware yet: the [ARK FPV firmware](firmware/ark-fpv) is a stub that reads no sensors and drives no motors.
 
