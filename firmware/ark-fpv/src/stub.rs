@@ -43,6 +43,8 @@ impl Sensors for HeldSensors {
             mag: Some(MagSample {
                 field_ut: Vec3::new(20.0, 0.0, 45.0),
             }),
+            // TODO(#129): the receiver's driver.
+            gnss: None,
         })
     }
 }

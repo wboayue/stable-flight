@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- GNSS in the pipeline (#809): `SensorFrame::gnss`, a `GnssSample` (a `GnssFix`, latitude and
+  longitude in `f64` degrees, ellipsoid height, NED velocity, horizontal, vertical, and speed
+  accuracies, satellites, and the solution's age), with `GnssSample::is_usable` (a finite 3D
+  fix). `SensorStats` counts it in the satellite navigation row.
+- `estimation::synthetic::GnssModel` (#809): a receiver synthesized from the truth about a
+  `GnssOrigin` (the bridge's default origin), at 5 Hz with a 100 ms lag (ArduPilot SITL's
+  `SIM_GPS1_HZ`, `SIM_GPS1_LAG_MS`), with a Gauss-Markov error per axis sized to PX4
+  `SensorGpsSim`'s non-RTK accuracies (0.9 m, 1.78 m, 0.4 m/s) and reported as them;
+  `GnssModelConfig` sets each, and `GnssFaults` schedules faults by time (silent, no fix,
+  degraded, a position jump, stuck). `SensorModelConfig::gnss` runs one in `SensorModel`.
+- `FusionNav` fuses GNSS (#809): each usable fix whose accuracies and satellites pass the gate
+  (`FusionNavConfig::gnss_max_horizontal_accuracy_m` 3 m, `gnss_max_vertical_accuracy_m` 5 m,
+  `gnss_max_speed_accuracy_mps` 0.5 m/s, `gnss_min_satellites` 6: PX4's `GNSS_REQ_*`) at the
+  time it was measured, position and velocity, at the reported accuracy floored at
+  `gnss_position_noise_m` 0.5 m and `gnss_velocity_noise_mps` 0.3 m/s (PX4's `EKF2_GPS_P_NOISE`,
+  `EKF2_GPS_V_NOISE`), from an antenna at `gnss_antenna_m`. The first fix places the origin under
+  the estimate, so the position stays start-relative; `EstimatorHealth::horizontal` holds while
+  fixes are accepted, and goes once fusion-nav's position or velocity uncertainty passes its
+  accuracy bars, 5 s at most after the last (its dead-reckoning timeout).
+
 - `SensorReport::status` (#804): a sensor's row by `SensorKind`, to walk every row.
 - `FlightLoop::telemetry` (#804): the telemetry publisher, to read a link publisher's counters
   between ticks.
@@ -18,8 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SensorConfig::stale_after_s`: IMU 0.1 s, barometer and magnetometer 0.5 s, satellite
   navigation 4 s, receiver 1 s), readings and unusable readings since boot, ms since the last,
   and readings in the last second. `Fused` and `Sensed` feed it from every `SensorFrame`
-  (`sensor_stats`, `with_sensor_stats`). Satellite navigation and the receiver read not present
-  until a `SensorFrame` carries them.
+  (`sensor_stats`, `with_sensor_stats`). The receiver reads not present until a `SensorFrame`
+  carries it.
 - `commanders::ArmBlockers` (#804): the `ArmBlocker`s that refuse an arm now;
   `EstimatorFailsafe::arm_blockers` reports the parts of `arm_requires` the estimate doesn't
   trust, the same test its arm gate refuses on.
@@ -117,6 +137,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   serialize, for the link's autotune reports (#307).
 
 ### Changed
+
+- **Breaking:** `SensorFrame` has a `gnss` field, `SensorModelConfig` a `gnss` field, and
+  `FusionNavConfig` its GNSS gate, noise floors, and antenna fields (#809); struct literals
+  without `..Default::default()` add them.
+- **Breaking (behavior):** `SensorModel` synthesizes a GNSS receiver by default
+  (`SensorModelConfig::gnss`, `None` for none), so `FusionNav` flown in `Sensed` has a
+  horizontal position and velocity, and `SensorStats` reads the satellite navigation row
+  present (#809). The other sensors' noise is unchanged: the receiver draws its own sequence.
 
 - `ArmBlockers` serializes as a list of `ArmBlocker` names in a human-readable format (JSON:
   `["EstimatorTilt"]`, #804), and as its bits in a compact one, so the link's wire is unchanged.

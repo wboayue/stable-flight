@@ -162,6 +162,16 @@ Code comments and docs link here instead of redefining a term.
   steadily; an estimator learns it from the corrections it keeps making the same way.
 - **Synthesized sensors:** readings computed from a simulator's true state, with noise and bias
   added, so an estimator flies there as it would on a board (`SensorModel`).
+- **GNSS / fix:** satellite navigation (GPS and its peers): a receiver's position on the Earth
+  and its velocity, a few times a second. Its fix is the kind of solution it has: none, 2D (an
+  assumed height), or 3D. An estimator fuses only 3D fixes (`GnssSample`).
+- **Accuracy (eph, epv, sAcc):** a GNSS receiver's own estimate of its error, one standard
+  deviation: horizontal and vertical position, and speed. An estimator refuses a fix whose
+  accuracy is past its limits (the fix-quality gate) and floors the rest, since a receiver
+  under multipath reports a small accuracy for a fix meters off (`FusionNav`).
+- **Gauss-Markov error:** an error that keeps most of itself from one reading to the next and
+  wanders about its standard deviation over its correlation time, as a GNSS position's does;
+  averaging readings removes little of it (`GnssModel`).
 - **High-pass filter:** the signal less its low-pass: passes changes, drops what holds
   steady. The TECS high-passes the airspeed rate so a steady acceleration isn't a rate
   error.

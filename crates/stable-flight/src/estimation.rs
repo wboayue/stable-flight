@@ -37,4 +37,4 @@ pub use sensor_stats::{
     DEFAULT_MAG_STALE_AFTER_S, DEFAULT_RC_STALE_AFTER_S, SENSOR_KINDS, SensorConfig, SensorKind,
     SensorReport, SensorStats, SensorStatsConfig, SensorStatus,
 };
-pub use sensors::{BaroSample, ImuSample, MagSample, SensorFrame, Sensors};
+pub use sensors::{BaroSample, GnssFix, GnssSample, ImuSample, MagSample, SensorFrame, Sensors};

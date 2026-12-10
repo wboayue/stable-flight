@@ -18,6 +18,7 @@ thiserror.workspace = true
 [dev-dependencies]
 approx.workspace = true
 assert2.workspace = true
-stable-flight = { path = "../stable-flight", features = ["testing"] }
+# `fusion-nav`: the GNSS tests fly the board estimator.
+stable-flight = { path = "../stable-flight", features = ["testing", "fusion-nav"] }
 # The failsafe test flies from the link, as a companion would.
 stable-flight-link = { path = "../stable-flight-link", features = ["testing"] }

@@ -8,8 +8,17 @@ use crate::controllers::{InvalidConfig, check, check_limit};
 use crate::math::all_finite;
 use crate::{SplitMix64, Vec3, VehicleState};
 
+mod gnss;
 #[cfg(test)]
 mod tests;
+
+pub use gnss::{
+    DEFAULT_GNSS_HEIGHT_CORRELATION_S, DEFAULT_GNSS_HORIZONTAL_ERROR_M, DEFAULT_GNSS_INTERVAL,
+    DEFAULT_GNSS_LAG, DEFAULT_GNSS_ORIGIN, DEFAULT_GNSS_POSITION_CORRELATION_S,
+    DEFAULT_GNSS_SATELLITES, DEFAULT_GNSS_VELOCITY_CORRELATION_S, DEFAULT_GNSS_VELOCITY_ERROR_MPS,
+    DEFAULT_GNSS_VERTICAL_ERROR_M, GnssFault, GnssFaultKind, GnssFaults, GnssModel,
+    GnssModelConfig, GnssOrigin, MAX_GNSS_FAULTS,
+};
 
 /// Default [`SensorModelConfig::gyro_noise_radps`]: PX4's simulator (`simulator_sih`,
 /// `Sih::reconstruct_sensors_signals`).
@@ -88,7 +97,11 @@ pub struct SensorModelConfig {
     /// The Earth's magnetic field where the vehicle flies, in µT (north, east, down). Must be
     /// finite. Defaults to [`DEFAULT_FIELD_NED_UT`].
     pub field_ned_ut: Vec3,
-    /// Seed of the noise: one seed gives the same noise, bit for bit.
+    /// The GNSS receiver; `None` for a vehicle without one. Must pass
+    /// [`GnssModelConfig::validate`]. Defaults to [`GnssModelConfig::default`].
+    pub gnss: Option<GnssModelConfig>,
+    /// Seed of the noise: one seed gives the same noise, bit for bit. The receiver draws its own
+    /// sequence from it, so the other sensors' noise is the same with or without one.
     pub seed: u64,
 }
 
@@ -104,6 +117,7 @@ impl Default for SensorModelConfig {
             mag_noise_ut: DEFAULT_MAG_NOISE_UT,
             mag_interval: DEFAULT_MAG_INTERVAL,
             field_ned_ut: DEFAULT_FIELD_NED_UT,
+            gnss: Some(GnssModelConfig::default()),
             seed: 0,
         }
     }
@@ -120,6 +134,7 @@ impl SensorModelConfig {
             accel_bias_mps2: Vec3::zeros(),
             baro_noise_m: 0.0,
             mag_noise_ut: 0.0,
+            gnss: Some(GnssModelConfig::noise_free()),
             ..Default::default()
         }
     }
@@ -136,7 +151,11 @@ impl SensorModelConfig {
         check_finite("accel_bias_mps2", &self.accel_bias_mps2)?;
         check_limit("baro_noise_m", self.baro_noise_m)?;
         check_limit("mag_noise_ut", self.mag_noise_ut)?;
-        check_finite("field_ned_ut", &self.field_ned_ut)
+        check_finite("field_ned_ut", &self.field_ned_ut)?;
+        match &self.gnss {
+            Some(gnss) => gnss.validate().map_err(|error| error.in_section("gnss")),
+            None => Ok(()),
+        }
     }
 }
 
@@ -144,12 +163,13 @@ fn check_finite(field: &'static str, value: &Vec3) -> Result<(), InvalidConfig> 
     check(field, all_finite(value), "finite")
 }
 
-/// Reads an IMU, a barometer, and a magnetometer off a simulator's true state, with the noise,
-/// bias, and reading rates of real ones, so an [`Estimator`](super::Estimator) flies in a
+/// Reads an IMU, a barometer, a magnetometer, and a GNSS receiver ([`GnssModel`]) off a
+/// simulator's true state, with the noise, bias, lag, and reading rates of real ones, so an [`Estimator`](super::Estimator) flies in a
 /// simulator as it would on a board. [`Sensed`](crate::Sensed) puts it between the two.
 ///
 /// The IMU reads every tick; the barometer and magnetometer on the first tick and then each at
-/// its own interval.
+/// its own interval; the receiver measures on the first tick and at its interval, each solution
+/// arriving its lag later.
 ///
 /// # Limits
 ///
@@ -182,6 +202,7 @@ pub struct SensorModel {
     rng: SplitMix64,
     baro: Schedule,
     mag: Schedule,
+    gnss: Option<GnssModel>,
 }
 
 impl Default for SensorModel {
@@ -205,6 +226,7 @@ impl SensorModel {
             rng: SplitMix64::new(config.seed),
             baro: Schedule::new(config.baro_interval),
             mag: Schedule::new(config.mag_interval),
+            gnss: config.gnss.map(|gnss| GnssModel::new(gnss, config.seed)),
             config,
         }
     }
@@ -233,6 +255,7 @@ impl SensorModel {
             mag: exact.mag.filter(|_| self.mag.due(dt)).map(|mag| MagSample {
                 field_ut: mag.field_ut + self.noise(config.mag_noise_ut),
             }),
+            gnss: self.gnss.as_mut().and_then(|gnss| gnss.sample(dt, truth)),
         }
     }
 
@@ -242,8 +265,9 @@ impl SensorModel {
     }
 }
 
-/// What every sensor would read on a vehicle in `truth` with no error, in the Earth's field
-/// `field_ned_ut` (µT; north, east, down).
+/// What the IMU, barometer, and magnetometer would read on a vehicle in `truth` with no error, in
+/// the Earth's field `field_ned_ut` (µT; north, east, down). No GNSS: a receiver's solution
+/// needs a place on the Earth and arrives late ([`GnssModel`]).
 pub(crate) fn exact_readings(truth: &VehicleState, field_ned_ut: &Vec3) -> SensorFrame {
     let ned_to_body = truth.attitude.inverse();
     SensorFrame {
@@ -257,6 +281,7 @@ pub(crate) fn exact_readings(truth: &VehicleState, field_ned_ut: &Vec3) -> Senso
         mag: Some(MagSample {
             field_ut: ned_to_body * field_ned_ut,
         }),
+        gnss: None,
     }
 }
 

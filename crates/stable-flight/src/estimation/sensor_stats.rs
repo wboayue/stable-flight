@@ -19,7 +19,8 @@ pub enum SensorKind {
     Baro,
     /// Magnetometer ([`SensorFrame::mag`]).
     Mag,
-    /// Satellite navigation. No [`SensorFrame`] carries it yet, so its row reads not present.
+    /// Satellite navigation ([`SensorFrame::gnss`]). A solution without a 3D fix counts as
+    /// unusable ([`GnssSample::is_usable`](super::GnssSample::is_usable)).
     Gnss,
     /// The pilot's radio receiver. No [`SensorFrame`] carries it yet, so its row reads not
     /// present.
@@ -237,7 +238,7 @@ impl SensorStats {
             frame.imu.map(|imu| imu.is_usable()),
             frame.baro.map(|baro| baro.is_usable()),
             frame.mag.map(|mag| mag.is_usable()),
-            None,
+            frame.gnss.map(|gnss| gnss.is_usable()),
             None,
         ];
         for (counter, reading) in self.counters.iter_mut().zip(readings) {

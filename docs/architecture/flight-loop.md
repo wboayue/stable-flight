@@ -40,7 +40,9 @@ supplies pacing.
   times the bias); and a settled signal from the size of the corrections (sensor noise holds
   them at 0.7° of tilt and 4.5° of heading, settled or not). FusionNav's health follows
   fusion-nav's validity except where this contract differs: horizontal counts only once GNSS
-  aids it (fusion-nav counts a static start's position as known), height counts while
+  aids it (fusion-nav counts a static start's position as known), and only while fixes keep it
+  within fusion-nav's accuracy bars (5 m, 1 m/s) and its dead-reckoning timeout (5 s, PX4's
+  `EKF2_NOAID_TOUT`), height counts while
   barometer readings are accepted (fusion-nav calls a moving start's height unknown until GNSS),
   and heading counts only while the magnetometer agrees with it: fusion-nav's validity reads the
   heading's covariance, which a gyro bias it hasn't learned doesn't widen, so a heading standing
