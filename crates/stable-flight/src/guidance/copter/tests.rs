@@ -2857,6 +2857,104 @@ fn min_thrust_floors_the_thrust_while_flying() {
     }
 }
 
+/// A tick reads as floored when the altitude loop asked for less than `min_thrust`; with no
+/// floor (a loop clipped at 0 included), at or above the floor, or on a non-finite state, where
+/// the loop holds hover, it doesn't.
+#[test]
+fn thrust_reads_floored_only_below_the_floor() {
+    const FLOOR: f32 = 0.3;
+    let at_rest = VehicleState::default();
+    // Overtaking a target latched at rest: the altitude loop cuts thrust to 0.
+    let shooting_up = VehicleState {
+        velocity_mps: Vec3::new(0.0, 0.0, 30.0),
+        ..Default::default()
+    };
+    let climbing = |climb_mps: f32| VehicleState {
+        velocity_mps: Vec3::new(0.0, 0.0, climb_mps),
+        ..Default::default()
+    };
+    let nan_altitude = VehicleState {
+        position_m: Vec3::new(0.0, 0.0, f32::NAN),
+        ..Default::default()
+    };
+    // (min_thrust, state, floored), each toward a waypoint at 0 m
+    let cases = [
+        (FLOOR, &shooting_up, true),
+        (FLOOR, &at_rest, false), // hover thrust 0.5
+        (0.0, &shooting_up, false),
+        (FLOOR, &climbing(f32::NAN), false),
+        (FLOOR, &climbing(f32::INFINITY), false),
+        (FLOOR, &climbing(f32::NEG_INFINITY), false),
+        (FLOOR, &nan_altitude, false),
+    ];
+    for (row, (min_thrust, state, floored)) in cases.into_iter().enumerate() {
+        let limits = ThrustLimits {
+            min_thrust,
+            ..Default::default()
+        };
+        let mut guidance = limited(limits, &at_rest);
+        // Latched at rest, so the target doesn't start at the state's climb.
+        guidance.guide(0.004, FlightRegime::Copter, &waypoint_at(0.0), &at_rest);
+        guidance.guide(0.004, FlightRegime::Copter, &waypoint_at(0.0), state);
+        assert!(guidance.thrust_floored == floored, "row {row}");
+    }
+}
+
+/// While the floor holds the vehicle up, a waypoint or land descent keeps its last tick's
+/// speed, so its target doesn't speed away from a vehicle that can't follow (#814); a slower
+/// limit still takes over at once. Unfloored, it speeds up as before.
+#[test]
+fn descent_holds_its_speed_while_the_floor_holds_thrust_up() {
+    const DT: f32 = 0.01;
+    let step_mps = DEFAULT_DESCENT_ACCEL_MPS2 * DT;
+    let shed_mps = DEFAULT_CLIMB_DECEL_MPS2 * DT;
+    // (floored, last tick's speed m/s, limit m/s, expected speed m/s)
+    let cases = [
+        (false, 1.0, DEFAULT_MAX_DESCENT_MPS, 1.0 + step_mps),
+        (true, 1.0, DEFAULT_MAX_DESCENT_MPS, 1.0),
+        (false, -2.0, DEFAULT_MAX_DESCENT_MPS, -2.0 + shed_mps),
+        (true, -2.0, DEFAULT_MAX_DESCENT_MPS, -2.0),
+        (true, 0.0, DEFAULT_MAX_DESCENT_MPS, 0.0),
+        (true, 1.0, 0.5, 0.5),
+    ];
+    for (row, (floored, speed_mps, limit_mps, expected_mps)) in cases.into_iter().enumerate() {
+        let (mut guidance, _) = guidance_at(60.0);
+        guidance.descent_speed_mps = speed_mps;
+        guidance.thrust_floored = floored;
+        let ramped_mps = guidance.ramped_descent_mps(DT, limit_mps);
+        assert!(
+            (ramped_mps - expected_mps).abs() < 1e-6,
+            "row {row}: {ramped_mps}"
+        );
+    }
+}
+
+/// Whatever starts the altitude target afresh forgets a floored tick: priming, leaving
+/// waypoint flight, and idling on the ground.
+#[test]
+fn a_fresh_altitude_target_forgets_a_floored_tick() {
+    const DT: f32 = 0.004;
+    let state = VehicleState::default();
+    let mut primed = limited(ThrustLimits::default(), &state);
+    primed.thrust_floored = true;
+    prime_aloft(&mut primed, &state);
+
+    let mut left = limited(ThrustLimits::default(), &state);
+    left.thrust_floored = true;
+    left.guide(DT, FlightRegime::Copter, &stick(0.5), &state);
+
+    // Primed on the ground, under a waypoint on it: idle.
+    let mut grounded = CopterGuidance::new(CopterGuidanceConfig::default());
+    grounded.prime(&state);
+    grounded.thrust_floored = true;
+    let setpoint = grounded.guide(DT, FlightRegime::Copter, &waypoint_at(0.0), &state);
+    assert!(setpoint.idle(), "idles on the ground");
+
+    for (what, guidance) in [("primed", primed), ("left", left), ("grounded", grounded)] {
+        assert!(!guidance.thrust_floored, "{what}");
+    }
+}
+
 /// With the default limits, low thrust passes through as before.
 #[test]
 fn no_thrust_limits_by_default() {
