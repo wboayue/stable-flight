@@ -525,6 +525,7 @@ impl CopterGuidance {
         if climb != Climb::Up {
             self.altitude_target_m = None;
             self.descent_speed_mps = 0.0;
+            self.thrust_floored = false;
             self.altitude = AltitudeController::default();
             return Ground::Idle;
         }

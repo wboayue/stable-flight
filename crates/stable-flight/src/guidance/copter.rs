@@ -589,6 +589,10 @@ pub struct CopterGuidance {
     /// Altitude-hold flight slews it toward the climb stick's rate, sign flipped, at
     /// [`AltitudeHoldConfig::accel_mps2`] either way.
     descent_speed_mps: f32,
+    /// Whether the last tick's altitude loop asked for less than
+    /// [`min_thrust`](ThrustLimits::min_thrust), so the floor held the vehicle up: a waypoint
+    /// or land descent doesn't speed up meanwhile ([`ramped_descent_mps`](Self::ramped_descent_mps)).
+    thrust_floored: bool,
 
     /// Heading-hold target for attitude, absolute-attitude, waypoint, and land commands.
     heading: f32,
@@ -634,6 +638,7 @@ impl CopterGuidance {
             lateral: LateralController::default(),
             altitude_target_m: None,
             descent_speed_mps: 0.0,
+            thrust_floored: false,
 
             heading: 0.0,
             leg_heading: LegHeading::default(),
@@ -730,6 +735,7 @@ impl Guidance for CopterGuidance {
             self.altitude = AltitudeController::default();
             self.altitude_target_m = None;
             self.descent_speed_mps = 0.0;
+            self.thrust_floored = false;
             self.ground.reset();
         }
         if !holding_altitude {
@@ -799,6 +805,7 @@ impl Guidance for CopterGuidance {
         self.lateral = LateralController::default();
         self.altitude_target_m = None;
         self.descent_speed_mps = 0.0;
+        self.thrust_floored = false;
         self.heading = state.heading_rad;
         self.leg_heading.reset();
         self.lateral_rate.reset();
@@ -1119,13 +1126,26 @@ impl CopterGuidance {
     /// `limit_mps`, or less while the target sheds a climb or speeds up to it: at most the
     /// last tick's speed plus `climb_decel_mps2 · dt` while climbing, `descent_accel_mps2 · dt`
     /// from level. A slower limit takes over at once, which only adds thrust.
+    ///
+    /// While the thrust floor holds the vehicle up ([`thrust_floored`](Self::thrust_floored)),
+    /// the speed stays at the last tick's: the vehicle can't sink faster than the floor lets
+    /// it, and a target speeding away from it would sit on the leash, whose downward pull the
+    /// altitude loop then balances only by sinking past the target's speed. At a floor of 0.95
+    /// of hover thrust the sim tailsitter sank 3.69 m/s against a 3 m/s limit (#814).
+    /// ArduPilot's `AC_PosControl` likewise stops its target moving down while the motors'
+    /// `limit.throttle_lower` is set.
     fn ramped_descent_mps(&self, dt: f32, limit_mps: f32) -> f32 {
         let accel_mps2 = if self.descent_speed_mps < 0.0 {
             self.config.climb_decel_mps2
         } else {
             self.config.descent_accel_mps2
         };
-        limit_mps.min(self.descent_speed_mps + accel_mps2 * dt)
+        let ramped_mps = limit_mps.min(self.descent_speed_mps + accel_mps2 * dt);
+        if self.thrust_floored {
+            ramped_mps.min(self.descent_speed_mps)
+        } else {
+            ramped_mps
+        }
     }
 
     /// The descent rate toward a waypoint `height_m` below the target, in m/s: what
@@ -1197,7 +1217,8 @@ impl CopterGuidance {
 
     /// The altitude loop's thrust toward `target`, raised to
     /// [`min_thrust`](ThrustLimits::min_thrust), flagging `thrust` when the loop clipped or
-    /// the floor raised it.
+    /// the floor raised it, and noting the floor's raise for the next tick's descent
+    /// ([`thrust_floored`](Self::thrust_floored)).
     fn altitude_thrust(
         &mut self,
         dt: f32,
@@ -1216,6 +1237,8 @@ impl CopterGuidance {
         );
         // The altitude loop clamps its thrust to [0, 1]; landing on a bound means it clipped.
         self.saturation.thrust = linear_thrust <= 0.0 || linear_thrust >= 1.0;
+        // `<` is false for NaN, and never true with no floor: then nothing changes.
+        self.thrust_floored = linear_thrust < self.config.thrust.min_thrust;
         self.floor_thrust(linear_thrust)
     }
 
