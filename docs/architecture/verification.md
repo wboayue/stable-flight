@@ -65,8 +65,9 @@ adds its check when it lands. Bands cite a datasheet or the part's
 - **RealFlight or X-Plane as the proof.** Not deterministic, not in CI, and a run takes the
   maintainer's simulator: a regression would surface only when someone flies.
 - **Hardware-in-the-loop as the proof.** HIL
-  ([#243](https://github.com/wboayue/stable-flight/issues/243), planned) would check the firmware's wiring and timing against RealFlight; it confirms, like the
-  RealFlight suite, and rests on the same plant.
+  ([#243](https://github.com/wboayue/stable-flight/issues/243), planned) would check the firmware's
+  wiring and timing against RealFlight; it confirms, like the RealFlight suite, and rests on the
+  same plant.
 - **Fitting a whole plant to one RealFlight model**
   ([#365](https://github.com/wboayue/stable-flight/issues/365)):
   [sim design](simulators.md#in-repo-simulator).
