@@ -113,6 +113,10 @@ link-pilot *ARGS:
 bridge *ARGS:
     cargo run -p stable-flight-bridge -- {{ARGS}}
 
+# The flight controller's diagnostics through `just bridge`: health, crash, reboot, dfu (`--json`: as data); e.g. `just fc-diag health`
+fc-diag *ARGS:
+    cargo run --bin fc_diag -- {{ARGS}}
+
 # Scripted figure-eight in RealFlight; args: [script.csv] [--host host:port] [--end hold|loop|land]
 fly-auto *ARGS:
     cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- {{ARGS}}
