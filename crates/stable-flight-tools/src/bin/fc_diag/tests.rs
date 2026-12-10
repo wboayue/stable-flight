@@ -1,0 +1,376 @@
+use std::net::TcpListener;
+use std::thread;
+
+use assert2::check;
+use stable_flight_link::diagnostics::{
+    BusId, CrashReport, LinkHealth, PanicLocation, ResetCause, TaskId,
+};
+use stable_flight_link::stable_flight::commanders::ArmBlocker;
+use stable_flight_link::stable_flight::estimation::{SensorStats, SensorStatsConfig};
+
+use super::*;
+
+/// A healthy sensor row the vehicle is built with.
+fn healthy() -> SensorStatus {
+    SensorStatus {
+        present: true,
+        enabled: true,
+        healthy: true,
+        samples: 2_500,
+        unusable: 0,
+        since_last_ms: Some(4),
+        rate_hz: 250,
+    }
+}
+
+/// A report with IMU, baro, and mag healthy, GNSS and RC not fitted, and one task and bus.
+fn report() -> HealthReport {
+    let mut report = HealthReport {
+        uptime_ms: 12_345,
+        firmware_version: "0123456789".try_into().expect("fits"),
+        sensors: SensorStats::new(SensorStatsConfig::default())
+            .expect("valid")
+            .report(),
+        link: LinkHealth {
+            frames_in: 10,
+            decode_errors: 1,
+            dropped_in: 2,
+            frames_out: 500,
+            send_errors: 3,
+        },
+        ..HealthReport::default()
+    };
+    report.sensors.imu = healthy();
+    report.sensors.baro = healthy();
+    report.sensors.mag = healthy();
+    report
+        .tasks
+        .push(TaskHealth {
+            task: TaskId::FlightLoop,
+            runs: 3_000,
+            target_rate_hz: 250,
+            rate_hz: 249.81,
+            max_run_us: 950,
+            overruns: 4,
+            slips: 1,
+        })
+        .expect("room");
+    report
+        .buses
+        .push(BusHealth {
+            bus: BusId::Spi(1),
+            transactions: 100,
+            errors: 2,
+        })
+        .expect("room");
+    report
+}
+
+#[test]
+fn unhealthy_means_a_sensor_built_in_that_isnt_healthy() {
+    let stale = SensorStatus {
+        healthy: false,
+        ..healthy()
+    };
+    let missing = SensorStatus {
+        present: false,
+        healthy: false,
+        samples: 0,
+        since_last_ms: None,
+        rate_hz: 0,
+        ..healthy()
+    };
+    // (case, change to the healthy report, unhealthy sensors)
+    let cases: [(
+        &str,
+        fn(&mut HealthReport, SensorStatus, SensorStatus),
+        &[&str],
+    ); 5] = [
+        ("all well", |_, _, _| {}, &[]),
+        (
+            "baro stale",
+            |r, stale, _| r.sensors.baro = stale,
+            &["baro"],
+        ),
+        (
+            "GNSS required, missing",
+            |r, _, missing| r.sensors.gnss = missing,
+            &["gnss"],
+        ),
+        (
+            "GNSS missing, not required",
+            |r, _, missing| {
+                r.sensors.gnss = SensorStatus {
+                    enabled: false,
+                    ..missing
+                }
+            },
+            &[],
+        ),
+        (
+            "every built-in one",
+            |r, stale, missing| {
+                r.sensors.imu = stale;
+                r.sensors.mag = missing;
+                r.sensors.rc = missing;
+            },
+            &["imu", "mag", "rc"],
+        ),
+    ];
+    for (case, change, expected) in cases {
+        let mut report = report();
+        change(&mut report, stale, missing);
+        check!(unhealthy_sensors(&report) == expected, "{case}");
+        let (_, status) = answer(&DiagnosticsReply::Health(report), false);
+        let expected_status = if expected.is_empty() {
+            ANSWERED
+        } else {
+            ANSWERED_NO
+        };
+        check!(status == expected_status, "{case}");
+    }
+}
+
+#[test]
+fn arm_blockers_and_the_estimate_are_shown_not_judged() {
+    let mut report = report();
+    report.arm_blockers = ArmBlocker::ALL.into_iter().collect();
+    let (text, status) = answer(&DiagnosticsReply::Health(report), false);
+    check!(status == ANSWERED);
+    check!(text.contains(
+        "arm blockers: EstimatorTilt, EstimatorHeading, EstimatorVertical, EstimatorHorizontal"
+    ));
+    check!(text.contains("estimate trusted: tilt no, heading no, vertical no, horizontal no"));
+}
+
+#[test]
+fn health_prints_every_table_and_the_verdict() {
+    let mut report = report();
+    report.sensors.baro.healthy = false;
+    let (text, _) = answer(&DiagnosticsReply::Health(report), false);
+    for line in [
+        "uptime 12.3 s, firmware 0123456789, protocol 17",
+        "arm blockers: none",
+        "| imu | yes | yes | yes | 2500 | 0 | 4 | 250 |",
+        "| gnss | no | no | no | 0 | 0 | — | 0 |",
+        "| FlightLoop | 3000 | 250 | 249.81 | 950 | 4 | 1 |",
+        "| Spi(1) | 100 | 2 |",
+        "link: 10 frames in (1 undecoded, 2 dropped), 500 out (3 send errors)",
+    ] {
+        check!(text.contains(line), "{line}\n{text}");
+    }
+    check!(text.ends_with("UNHEALTHY: baro"));
+}
+
+#[test]
+fn health_without_tasks_or_buses_skips_their_tables() {
+    let mut report = report();
+    report.tasks.clear();
+    report.buses.clear();
+    let (text, status) = answer(&DiagnosticsReply::Health(report), false);
+    check!(status == ANSWERED);
+    check!(!text.contains("| Task |"));
+    check!(!text.contains("| Bus |"));
+    check!(text.ends_with("healthy"));
+}
+
+#[test]
+fn health_as_json_carries_the_verdict_and_the_report() {
+    let mut report = report();
+    report.sensors.gnss.enabled = true;
+    report.arm_blockers = [ArmBlocker::EstimatorHeading].into_iter().collect();
+    let (text, status) = answer(&DiagnosticsReply::Health(report.clone()), true);
+    check!(status == ANSWERED_NO);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["healthy"] == false);
+    check!(json["unhealthy"] == json!(["gnss"]));
+    check!(json["report"]["arm_blockers"] == json!(["EstimatorHeading"]));
+    let read: HealthReport = serde_json::from_value(json["report"].clone()).expect("a report");
+    check!(read == report);
+}
+
+#[test]
+fn crash_and_reboot_answers() {
+    let panicked = CrashReport {
+        panic: Some(PanicLocation::new("src/main.rs", 42, 7)),
+        reset_cause: ResetCause::Software,
+    };
+    let watchdog = CrashReport {
+        panic: None,
+        reset_cause: ResetCause::Watchdog,
+    };
+    // (case, reply, table text, JSON, status)
+    let cases = [
+        (
+            "no crash report",
+            DiagnosticsReply::CrashReport(None),
+            "crash report: none kept",
+            json!({ "crash": null }),
+            ANSWERED,
+        ),
+        (
+            "a panic",
+            DiagnosticsReply::CrashReport(Some(panicked)),
+            "reset: Software, after a panic at src/main.rs:42:7",
+            json!({ "crash": { "panic": { "file": "src/main.rs", "line": 42, "column": 7 }, "reset_cause": "Software" } }),
+            ANSWERED,
+        ),
+        (
+            "a watchdog",
+            DiagnosticsReply::CrashReport(Some(watchdog)),
+            "reset: Watchdog, no panic",
+            json!({ "crash": { "panic": null, "reset_cause": "Watchdog" } }),
+            ANSWERED,
+        ),
+        (
+            "reboot accepted",
+            DiagnosticsReply::Reboot(RebootReply::Accepted),
+            "reboot: Accepted",
+            json!({ "reboot": "Accepted", "accepted": true }),
+            ANSWERED,
+        ),
+        (
+            "reboot refused",
+            DiagnosticsReply::Reboot(RebootReply::RefusedArmed),
+            "reboot: RefusedArmed",
+            json!({ "reboot": "RefusedArmed", "accepted": false }),
+            ANSWERED_NO,
+        ),
+        (
+            "reboot unsupported",
+            DiagnosticsReply::Reboot(RebootReply::Unsupported),
+            "reboot: Unsupported",
+            json!({ "reboot": "Unsupported", "accepted": false }),
+            ANSWERED_NO,
+        ),
+    ];
+    for (case, reply, text, as_json, status) in cases {
+        check!(answer(&reply, false) == (text.to_owned(), status), "{case}");
+        let (printed, json_status) = answer(&reply, true);
+        let printed: Value = serde_json::from_str(&printed).expect("JSON");
+        check!(printed == as_json, "{case}");
+        check!(json_status == status, "{case}");
+    }
+}
+
+#[test]
+fn reads_a_reply_or_the_error_from_a_response() {
+    let ok = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}",
+        r#"{"Reboot":"Unsupported"}"#
+    );
+    check!(
+        parse_response(&ok).expect("a reply") == DiagnosticsReply::Reboot(RebootReply::Unsupported)
+    );
+
+    // (case, response, expected error)
+    let cases = [
+        (
+            "no flight controller",
+            "HTTP/1.1 503 Service Unavailable\r\n\r\n{\"error\":\"no flight controller on the link\"}",
+            "HTTP 503: no flight controller on the link",
+        ),
+        (
+            "no reason",
+            "HTTP/1.1 405 Method Not Allowed\r\n\r\n",
+            "HTTP 405: no reason given",
+        ),
+        (
+            "cut off",
+            "HTTP/1.1 200 OK\r\n",
+            "bad response from the bridge: no end to the head",
+        ),
+        (
+            "no status",
+            "garbage\r\n\r\n",
+            "bad response from the bridge: no status code",
+        ),
+        (
+            "not a reply",
+            "HTTP/1.1 200 OK\r\n\r\n{\"other\":1}",
+            "bad response from the bridge: ",
+        ),
+    ];
+    for (case, response, error) in cases {
+        let got = parse_response(response).expect_err(case).to_string();
+        check!(got.starts_with(error), "{case}: {got}");
+    }
+}
+
+#[test]
+fn a_failed_request_exits_3_with_why() {
+    let http = AskError::Http {
+        status: 504,
+        why: "the flight controller didn't reply within 2000 ms".to_owned(),
+    };
+    check!(
+        failure(&http, false)
+            == (
+                "fc_diag: HTTP 504: the flight controller didn't reply within 2000 ms".to_owned(),
+                NO_ANSWER
+            )
+    );
+    let (text, status) = failure(&http, true);
+    check!(status == NO_ANSWER);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["http_status"] == 504);
+    check!(json["error"] == "HTTP 504: the flight controller didn't reply within 2000 ms");
+
+    let bad = AskError::BadResponse("x".to_owned());
+    let (text, _) = failure(&bad, true);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["http_status"] == Value::Null);
+}
+
+/// A one-shot server answering `response`; returns its address and the request it got.
+fn bridge(response: &'static str) -> (String, thread::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    let served = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a client");
+        let mut request = Vec::new();
+        let mut byte = [0u8; 1];
+        while !request.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).expect("a request");
+            request.push(byte[0]);
+        }
+        stream.write_all(response.as_bytes()).expect("answers");
+        String::from_utf8_lossy(&request).into_owned()
+    });
+    (addr, served)
+}
+
+#[test]
+fn asks_the_bridge_on_each_route() {
+    let timeout = Duration::from_secs(2);
+    // (request, expected request line)
+    let cases = [
+        (Request::Health, "GET /diagnostics/health HTTP/1.1"),
+        (Request::Crash, "GET /diagnostics/crash HTTP/1.1"),
+        (Request::Reboot, "POST /diagnostics/reboot HTTP/1.1"),
+        (Request::Dfu, "POST /diagnostics/dfu HTTP/1.1"),
+    ];
+    for (request, line) in cases {
+        let (addr, served) = bridge("HTTP/1.1 200 OK\r\n\r\n{\"CrashReport\":null}");
+        check!(ask(&addr, request, timeout).ok() == Some(DiagnosticsReply::CrashReport(None)));
+        let got = served.join().expect("server");
+        check!(got.starts_with(line), "{request:?}: {got}");
+    }
+}
+
+#[test]
+fn an_unreachable_bridge_is_an_io_error() {
+    // Bound, then closed: nothing listens there.
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .expect("binds")
+        .local_addr()
+        .expect("bound")
+        .to_string();
+    let error = ask(&addr, Request::Health, Duration::from_secs(2)).expect_err("refused");
+    check!(matches!(error, AskError::Io { .. }));
+    check!(
+        error
+            .to_string()
+            .starts_with(&format!("bridge at {addr}: "))
+    );
+}
