@@ -33,3 +33,11 @@ fn rejects_an_out_of_range_origin() {
         }
     }
 }
+
+#[test]
+fn the_synthetic_receiver_places_the_origin_where_the_bridge_does() {
+    let receiver = stable_flight::estimation::synthetic::DEFAULT_GNSS_ORIGIN;
+    assert_eq!(receiver.latitude_deg, DEFAULT_ORIGIN.latitude_deg);
+    assert_eq!(receiver.longitude_deg, DEFAULT_ORIGIN.longitude_deg);
+    assert_eq!(f64::from(receiver.height_m), DEFAULT_ORIGIN.altitude_m);
+}

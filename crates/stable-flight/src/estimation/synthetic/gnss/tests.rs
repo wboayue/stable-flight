@@ -384,8 +384,35 @@ fn each_fault_changes_the_solutions_only_while_it_lasts() {
                     check!(faulty.horizontal_accuracy_m == scale * clean.horizontal_accuracy_m);
                     check!(faulty.vertical_accuracy_m == scale * clean.vertical_accuracy_m);
                     check!(faulty.speed_accuracy_mps == scale * clean.speed_accuracy_mps);
-                    check!(faulty.latitude_deg != clean.latitude_deg, "{row}");
                     check!(faulty.is_usable(), "{row}");
+                    // Each error, from the solution's measured truth, grows by the scale.
+                    let measured_s = (elapsed - clean.age).as_secs_f32();
+                    let truth_north_m = 2.0 * measured_s;
+                    let (m_per_deg_latitude, m_per_deg_longitude) =
+                        config.origin.meters_per_degree();
+                    let origin = config.origin;
+                    let north_m = |sample: &GnssSample| {
+                        ((sample.latitude_deg - origin.latitude_deg) * m_per_deg_latitude) as f32
+                            - truth_north_m
+                    };
+                    let east_m = |sample: &GnssSample| {
+                        ((sample.longitude_deg - origin.longitude_deg) * m_per_deg_longitude) as f32
+                    };
+                    let up_m = |sample: &GnssSample| sample.height_m - origin.height_m - 5.0;
+                    let speed_mps = |sample: &GnssSample| sample.velocity_ned_mps.x - 2.0;
+                    for (what, error) in [
+                        ("north", &north_m as &dyn Fn(&GnssSample) -> f32),
+                        ("east", &east_m),
+                        ("up", &up_m),
+                        ("north speed", &speed_mps),
+                    ] {
+                        let expected = scale * error(&clean);
+                        check!(
+                            (error(&faulty) - expected).abs() < 1e-3,
+                            "{row} {what}: {} against {expected}",
+                            error(&faulty)
+                        );
+                    }
                 }
                 GnssFaultKind::Jump { offset_ned_m } => {
                     assert!(let Some(faulty) = faulty);
