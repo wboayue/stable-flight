@@ -53,9 +53,11 @@ const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 4] = [
 ///   wait for the reply: `200` with the reply (`DiagnosticsReply` as JSON, e.g.
 ///   `{"Reboot":"Unsupported"}`); `503` with no flight controller on the link, or the bridge
 ///   not taking requests; `409` with another request in flight; `504` when the flight
-///   controller doesn't reply in time. An error's body is `{"error": "<why>"}`. Serving one
-///   connection at a time keeps one request in flight from here.
+///   controller doesn't reply in time. Serving one connection at a time keeps one request in
+///   flight from here.
 /// - Any other path is `404`, and a listed path with another method `405`.
+///
+/// Every error's body is `{"error": "<why>"}`.
 pub(crate) fn serve(
     listener: TcpListener,
     files: Files,
@@ -121,17 +123,28 @@ fn route(
         && let Some(&(_, takes, request)) = DIAGNOSTICS_ROUTES.iter().find(|r| r.0 == path)
     {
         if method != takes {
-            return ("405 Method Not Allowed", Vec::new());
+            return method_not_allowed(takes);
         }
         return diagnostics_response(client.ask(request));
     }
     if method != "GET" {
-        return ("405 Method Not Allowed", Vec::new());
+        return method_not_allowed("GET");
     }
     match files.iter().find(|(p, _)| p == path) {
         Some((_, body)) => ("200 OK", body.clone()),
-        None => ("404 Not Found", Vec::new()),
+        None => ("404 Not Found", error_body(&format!("no {path} here"))),
     }
+}
+
+/// `405`, saying which method the path takes.
+fn method_not_allowed(takes: &str) -> (&'static str, Vec<u8>) {
+    let why = format!("this path takes {takes}");
+    ("405 Method Not Allowed", error_body(&why))
+}
+
+/// `{"error": "<why>"}`.
+fn error_body(why: &str) -> Vec<u8> {
+    serde_json::json!({ "error": why }).to_string().into_bytes()
 }
 
 /// The status line and JSON body for a diagnostics answer.
@@ -148,6 +161,5 @@ fn diagnostics_response(answer: DiagnosticsAnswer) -> (&'static str, Vec<u8>) {
         DiagnosticsError::Busy => "409 Conflict",
         DiagnosticsError::Timeout(_) => "504 Gateway Timeout",
     };
-    let body = serde_json::json!({ "error": error.to_string() });
-    (status, body.to_string().into_bytes())
+    (status, error_body(&error.to_string()))
 }
