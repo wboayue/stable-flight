@@ -12,8 +12,9 @@ release itself.
 1. The RealFlight suite passes on `main` for each airframe
    ([verification](../../../docs/architecture/verification.md);
    [#819](https://github.com/wboayue/stable-flight/issues/819), planned: until then, a
-   flight-check of each airframe's main script), on the maintainer's go. A release with
-   firmware changes also passes the board suite
+   flight-check of `hover.csv` and `figure_eight.csv` on the QuadCopterX,
+   `explora_transition_lap.csv` on the eXplora, and `cobra_transition_lap.csv` on the Titan
+   Cobra), on the maintainer's go. A release with firmware changes also passes the board suite
    ([#820](https://github.com/wboayue/stable-flight/issues/820), planned).
 2. `cargo publish --workspace --dry-run --locked`.
 3. A `Release x.y.z` PR: each changelog's `[Unreleased]` becomes `## [x.y.z] - YYYY-MM-DD`

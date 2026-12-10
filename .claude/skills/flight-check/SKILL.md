@@ -18,11 +18,10 @@ Read the file for the simulator before a run:
 
 ## Rules
 
-- **A flight confirms; the sim test proves.** A simulator run checks behavior the automated
-  tests already cover ([verification](../../../docs/architecture/verification.md)). A failure
-  is reproduced on `stable-flight-sim` before it's fixed; one the sim can't reproduce is a sim
-  gap to model or list in its README's **Limits**. A PR's flights are the RealFlight suite's
-  that cover the change ([#819](https://github.com/wboayue/stable-flight/issues/819), planned).
+- **Which flights:** a PR's are the RealFlight suite's that cover the change
+  ([#819](https://github.com/wboayue/stable-flight/issues/819), planned); a failure is
+  reproduced on `stable-flight-sim` before it's fixed
+  ([verification](../../../docs/architecture/verification.md)).
 - **Launch only on the go** of whoever is at the simulator: a run takes over their sim. A
   batch go covers back-to-back runs. When asking, say whether the run needs them at the
   sticks: a joystick example launched as if scripted sits unarmed until someone flies it.
