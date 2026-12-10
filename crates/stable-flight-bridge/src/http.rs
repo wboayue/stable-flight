@@ -52,7 +52,8 @@ const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 4] = [
 ///   `POST /diagnostics/reboot`, `POST /diagnostics/dfu`) send their request over the link and
 ///   wait for the reply: `200` with the reply (`DiagnosticsReply` as JSON, e.g.
 ///   `{"Reboot":"Unsupported"}`); `503` with no flight controller on the link, or the bridge
-///   not taking requests; `409` with another request in flight; `504` when the flight
+///   not taking requests; `409` with another request in flight, or one of the same kind just
+///   timed out (its late reply could answer this one); `504` when the flight
 ///   controller doesn't reply in time. Serving one connection at a time keeps one request in
 ///   flight from here.
 /// - Any other path is `404`, and a listed path with another method `405`.
@@ -158,7 +159,7 @@ fn diagnostics_response(answer: DiagnosticsAnswer) -> (&'static str, Vec<u8>) {
         DiagnosticsError::NoFlightController | DiagnosticsError::BridgeStopped => {
             "503 Service Unavailable"
         }
-        DiagnosticsError::Busy => "409 Conflict",
+        DiagnosticsError::Busy | DiagnosticsError::RecentTimeout => "409 Conflict",
         DiagnosticsError::Timeout(_) => "504 Gateway Timeout",
     };
     (status, error_body(&error.to_string()))
