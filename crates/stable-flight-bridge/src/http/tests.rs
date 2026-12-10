@@ -41,15 +41,20 @@ fn serves_listed_paths_and_refuses_everything_else() {
             "another CRC's path",
             "GET /2/a.json HTTP/1.1\r\n\r\n",
             "HTTP/1.1 404 Not Found",
-            "",
+            r#"{"error":"no /2/a.json here"}"#,
         ),
         (
             "not GET",
             "POST /1/a.json HTTP/1.1\r\n\r\n",
             "HTTP/1.1 405 Method Not Allowed",
-            "",
+            r#"{"error":"this path takes GET"}"#,
         ),
-        ("garbage", "\r\n\r\n", "HTTP/1.1 405 Method Not Allowed", ""),
+        (
+            "garbage",
+            "\r\n\r\n",
+            "HTTP/1.1 405 Method Not Allowed",
+            r#"{"error":"this path takes GET"}"#,
+        ),
     ];
     // One server for every row: it keeps answering after each response closes.
     for (case, request, status, body) in cases {
@@ -139,19 +144,19 @@ fn serves_each_diagnostics_route_with_its_request_and_method() {
             "health posted",
             "POST /diagnostics/health HTTP/1.1\r\n\r\n",
             "HTTP/1.1 405 Method Not Allowed",
-            "",
+            r#"{"error":"this path takes GET"}"#,
         ),
         (
             "reboot fetched",
             "GET /diagnostics/reboot HTTP/1.1\r\n\r\n",
             "HTTP/1.1 405 Method Not Allowed",
-            "",
+            r#"{"error":"this path takes POST"}"#,
         ),
         (
             "unknown diagnostics",
             "GET /diagnostics/other HTTP/1.1\r\n\r\n",
             "HTTP/1.1 404 Not Found",
-            "",
+            r#"{"error":"no /diagnostics/other here"}"#,
         ),
     ];
     for (case, request, status, body) in cases {
