@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::f32::consts::SQRT_2;
 use std::time::Duration;
 
 use assert2::check;
@@ -15,7 +16,8 @@ use stable_flight::commanders::{
 use stable_flight::estimation::complementary::{ComplementaryFilter, DEFAULT_ALIGN_S};
 use stable_flight::estimation::fusion_nav::FusionNav;
 use stable_flight::estimation::synthetic::{
-    GnssFault, GnssFaultKind, GnssFaults, GnssModelConfig, SensorModel, SensorModelConfig,
+    DEFAULT_GNSS_HORIZONTAL_ERROR_M, GnssFault, GnssFaultKind, GnssFaults, GnssModelConfig,
+    SensorModel, SensorModelConfig,
 };
 use stable_flight::estimation::{Estimator, EstimatorHealth, SensorFrame};
 use stable_flight::guidance::copter::{CopterGuidance, DEFAULT_DESCEND_SPEED_MPS};
@@ -1084,6 +1086,13 @@ fn flies_a_waypoint_route_on_gnss() {
     /// start-relative error alone is its error now less its error at the first fix, 1.3 m σ on
     /// each axis.
     const NOISY_ESTIMATE_M: f32 = 4.5;
+    /// How far the truth may be from a leg's line or the route's end on the noisy receiver, in
+    /// m. It is wider than the waypoint radius because guidance holds the estimate within the
+    /// radius, and the estimate sits off the truth by the receiver's error now less its error at
+    /// the first fix: √2 × the 0.9 m `eph` ([`DEFAULT_GNSS_HORIZONTAL_ERROR_M`]), 1.27 m σ on
+    /// each axis. Radius plus 2σ: 4.55 m, 1.29 m over the worst of seeds 0–19 (3.26 m off a leg,
+    /// seed 6; 2.96 m from the end, seed 2) (#809).
+    const NOISY_TRUTH_M: f32 = WPNAV_RADIUS_M + 2.0 * SQRT_2 * DEFAULT_GNSS_HORIZONTAL_ERROR_M;
 
     let noise_free = SensorModelConfig::noise_free();
     let noisy = |seed| SensorModelConfig {
@@ -1092,9 +1101,9 @@ fn flies_a_waypoint_route_on_gnss() {
     };
     let rows = [("noise-free", noise_free)]
         .into_iter()
-        // The worst of seeds 0–19 for the estimate's error (4, 12) and its distance from the end
-        // (19, 1.34 m).
-        .chain([4, 12, 19].map(|seed| ("noisy", noisy(seed))));
+        // The worst of seeds 0–19 for the estimate's error (4, 12), its distance from the end
+        // (19, 1.34 m), and the truth's off a leg (6) and from the end (2).
+        .chain([4, 12, 19, 6, 2].map(|seed| ("noisy", noisy(seed))));
     for (what, sensors) in rows {
         let flown = fly_square_on_gnss(sensors);
         let row = format!("{what}, seed {}: {flown:?}", sensors.seed);
@@ -1111,6 +1120,8 @@ fn flies_a_waypoint_route_on_gnss() {
             check!(flown.truth_from_end_m < WPNAV_RADIUS_M, "{row}");
         } else {
             check!(flown.estimate_error_m < NOISY_ESTIMATE_M, "{row}");
+            check!(flown.true_off_track_m < NOISY_TRUTH_M, "{row}");
+            check!(flown.truth_from_end_m < NOISY_TRUTH_M, "{row}");
         }
     }
 }
