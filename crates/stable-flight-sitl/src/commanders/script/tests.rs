@@ -421,28 +421,65 @@ fn holding_route(holds: &[(f32, f32)]) -> Vec<Leg> {
         .collect()
 }
 
-/// A reached waypoint with a hold keeps being commanded for its hold, without the leg's
-/// fly-through velocity, while the follower waits on the next waypoint; then the next is
-/// flown. 0.35 s of 0.1 s ticks: the reaching tick and three more.
+/// A copter leg to a waypoint with a hold stops on it (zero fly-through velocity); reached,
+/// the waypoint keeps being commanded for its hold while the follower waits on the next
+/// waypoint; then the next leg, without a hold ahead, flies through at cruise speed. 0.35 s
+/// of 0.1 s ticks: the reaching tick and three more.
 #[test]
 fn holds_a_reached_waypoint_for_its_hold() {
-    let mut commander =
-        ScriptCommander::from_legs(holding_route(&[(0.0, 0.0), (0.35, 1.0), (0.0, 2.0)]))
-            .expect("non-empty");
-    // Reaches the first, then flies the leg to the second with its velocity.
+    let mut commander = ScriptCommander::from_legs(holding_route(&[
+        (0.0, 0.0),
+        (0.35, 1.0),
+        (0.0, 2.0),
+        (0.0, 3.0),
+    ]))
+    .expect("non-empty");
+    // Reaches the first, then flies the leg to the second, stopping on it.
     commander.next_command(0.1, &state_at(0.0, 0.0));
     let on_leg = waypoint(commander.next_command(0.1, &state_at(25.0, 0.0)));
-    check!(on_leg.velocity_mps == Some(Vec2::new(5.0, 0.0)));
+    check!(on_leg.velocity_mps == Some(Vec2::zeros()));
 
     let mut targets = Vec::new();
     for _ in 0..5 {
         let target = waypoint(commander.next_command(0.1, &state_at(50.0, 0.0)));
         targets.push((target.position_m.x, target.velocity_mps, target.heading_rad));
     }
-    let held = (50.0, None, Some(1.0));
+    let held = (50.0, Some(Vec2::zeros()), Some(1.0));
     let next = (100.0, Some(Vec2::new(5.0, 0.0)), Some(2.0));
     check!(targets == [held, held, held, held, next]);
     check!(commander.follower().current_index() == 2);
+}
+
+/// A copter leg to a held waypoint stops on it; a plane leg keeps its track, a row with its own
+/// velocity keeps it, and a waypoint without a hold is left to the follower's leg velocity.
+#[test]
+fn a_held_copter_waypoint_is_flown_to_a_stop() {
+    let own = Some(Vec2::new(1.0, 2.0));
+    // (regime, hold_s, row's velocity, expected flown velocity)
+    let cases = [
+        (FlightRegime::Copter, 5.0, None, Some(Vec2::zeros())),
+        (FlightRegime::Copter, 0.0, None, None),
+        (FlightRegime::Copter, 5.0, own, own),
+        (FlightRegime::Plane, 5.0, None, None),
+    ];
+    for (regime, hold_s, velocity_mps, expected) in cases {
+        let leg = Leg {
+            waypoint: WaypointCommand {
+                velocity_mps,
+                ..wp(10.0, 0.0)
+            },
+            regime,
+            actions: RowActions {
+                maneuver: None,
+                hold_s,
+            },
+        };
+        check!(
+            leg.flown_waypoint().velocity_mps == expected,
+            "{regime:?} {hold_s}"
+        );
+        check!(leg.flown_waypoint().position_m == leg.waypoint.position_m);
+    }
 }
 
 /// A hold on the last waypoint of a route that lands is flown before the land.
@@ -454,7 +491,7 @@ fn holds_the_last_waypoint_before_the_land() {
     let inputs: Vec<_> = (0..5)
         .map(|_| commander.next_command(0.1, &state_at(0.0, 0.0)).input)
         .collect();
-    let held = ControlInput::Waypoint(holding_route(&[(0.35, 1.0)])[0].waypoint);
+    let held = ControlInput::Waypoint(holding_route(&[(0.35, 1.0)])[0].flown_waypoint());
     check!(inputs[..4] == [held; 4]);
     assert2::assert!(let ControlInput::Land(_) = inputs[4]);
 }
@@ -720,7 +757,7 @@ fn anchored_script_holds_the_moved_waypoint() {
     let held = WaypointCommand {
         position_m: start.xy(),
         altitude_m: start.z,
-        ..holding_route(&[(0.35, 1.0)])[0].waypoint
+        ..holding_route(&[(0.35, 1.0)])[0].flown_waypoint()
     };
     let inputs: Vec<_> = (0..3)
         .map(|_| commander.next_command(0.1, &on_start).input)

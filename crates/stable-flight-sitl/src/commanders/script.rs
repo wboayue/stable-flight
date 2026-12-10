@@ -19,7 +19,8 @@
 //! - `heading`: degrees from north to face while flying to and holding the waypoint
 //!   ([`WaypointCommand::heading_rad`]); empty leaves the heading to guidance.
 //! - `hold_s`: seconds to keep flying to the waypoint once reached, before the next one (or
-//!   the route's land); empty or `0` moves on at once.
+//!   the route's land); empty or `0` moves on at once. A `copter` leg to a waypoint with a
+//!   hold stops on it, rather than flying through at cruise speed.
 //! - `maneuver`: a [`Maneuver`] flown on reaching the waypoint, before its hold and the next
 //!   leg, on `plane` rows only; `name:argument[:argument]`:
 //!
@@ -157,6 +158,20 @@ struct Leg {
     actions: RowActions,
 }
 
+impl Leg {
+    /// The waypoint as the follower flies it: a copter leg to a waypoint with a hold stops on
+    /// it (a zero fly-through velocity, unless the row has its own), where the follower's leg
+    /// velocity would carry it at cruise speed until the acceptance radius and brake only
+    /// there: 1.8 m past the eXplora's 3 m/s legs (#616). A plane leg keeps its track.
+    fn flown_waypoint(&self) -> WaypointCommand {
+        let stops = self.actions.hold_s > 0.0 && self.regime != FlightRegime::Plane;
+        WaypointCommand {
+            velocity_mps: self.waypoint.velocity_mps.or(stops.then(Vec2::zeros)),
+            ..self.waypoint
+        }
+    }
+}
+
 impl ScriptCommander {
     /// Loads a waypoint script from a CSV file at `path`.
     ///
@@ -234,7 +249,7 @@ impl ScriptCommander {
     /// Builds a commander from script rows.
     fn from_legs(legs: Vec<Leg>) -> Result<Self, ScriptError> {
         Ok(ScriptCommander {
-            follower: WaypointFollower::new(legs.iter().map(|leg| leg.waypoint).collect())?,
+            follower: WaypointFollower::new(legs.iter().map(Leg::flown_waypoint).collect())?,
             regimes: legs.iter().map(|leg| leg.regime).collect(),
             copter_altitude_acceptance_m: DEFAULT_ALTITUDE_ACCEPTANCE_M,
             plane_altitude_acceptance_m: DEFAULT_PLANE_ALTITUDE_ACCEPTANCE_M,
