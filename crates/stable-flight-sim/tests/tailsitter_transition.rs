@@ -227,8 +227,9 @@ fn on_fast_back_ramp(mut airframe: TailsitterAirframe) -> TailsitterAirframe {
 
 /// A hover handed over still climbing, on the fast back ramp, descends to its point no faster
 /// than `max_descent_mps` plus [`DESCENT_MARGIN_MPS`]: its altitude target doesn't run ahead of
-/// the climb (#400). The eXplora's thrust floor (0.65 of its 0.87 hover) isn't flown here: this
-/// descent holds at least 0.86 of hover thrust, so a floor below that never binds.
+/// the climb (#400). The eXplora's thrust floor (0.65 of its 0.87 hover) isn't flown here: a
+/// floor up to 0.86 of hover thrust binds only in the thrust handoff and leaves this descent
+/// unchanged. A higher floor sinks faster (#814).
 #[test]
 fn hover_after_a_climbing_handover_descends_at_the_limit() {
     let airframe = on_fast_back_ramp(airframes::tailsitter());
