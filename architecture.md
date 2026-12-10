@@ -68,6 +68,10 @@ program as well as a person:
   sit beside the recording as JSON (sitl's sidecars), and `lap_stats` and `estimator_stats`
   print CSV or JSON (`--format`).
 * **The in-repo simulator is deterministic,** so a sim experiment reruns to the same numbers.
+* **Automated tests are the proof.** Core flight logic is verified by unit tests and closed-loop
+  flights on the deterministic in-repo sim, in CI; the RealFlight suite and the board suite
+  confirm it on a richer plant and on hardware, and never replace it
+  ([verification](#verification)).
 
 ## Crate Boundaries
 
@@ -232,6 +236,14 @@ Details: [`simulators.md#x-plane`](docs/architecture/simulators.md#x-plane).
 copter, plane, tailsitter, and quadplane models whose geometry comes from the mixer, held to spec
 bands across swept perturbations. Details:
 [`simulators.md#in-repo-simulator`](docs/architecture/simulators.md#in-repo-simulator).
+
+## Verification
+
+Three tiers: automated tests on the deterministic sim prove core flight logic in CI; a
+scripted RealFlight suite per airframe confirms it on a richer plant; a board suite checks the
+board, its sensors, and its outputs. The sim is kept deterministic, tested, and extended from
+measured evidence, with its gaps listed. Details:
+[`verification.md`](docs/architecture/verification.md).
 
 ## Autotune
 

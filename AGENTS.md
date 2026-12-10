@@ -246,6 +246,18 @@ Related code sits together, so a reviewer reads one behavior in one place.
 
 ## Testing
 
+Three tiers ([verification](docs/architecture/verification.md)): automated tests prove core
+flight logic; the RealFlight suite and the board suite confirm it and never replace it.
+
+- **Core flight logic is verified by automated tests** on the host and the deterministic
+  `stable-flight-sim`, in CI. A behavior only a simulator flight or the board has shown isn't
+  verified: reproduce it on the sim and land the test with the change.
+- **Keep the sim trustworthy and grow it as needed.** It stays deterministic (a flaky test is a
+  bug, never a rerun), its physics has its own tests, and it stays finite on extreme states.
+  When a flight shows a behavior the sim can't reproduce and flight logic depends on it, extend
+  the model from the measured data (in `docs/findings/`) with the test that needed it; a gap not
+  modeled yet goes in the sim README's **Limits** with an issue. A PR that closes or finds a gap
+  updates **Limits**.
 - Unit tests sit next to the code in `mod tests;` files (e.g. core `src/flight_loop/tests.rs`,
   `src/mixers/table/tests.rs`; sitl-realflight `src/vehicle/tests.rs`). Simulator-dependent
   checks are examples, not tests; closed-loop checks that need no realism fly `stable-flight-sim`
@@ -318,7 +330,13 @@ file takes the level of its row; a new file takes its module's.
 - Each backend crate's README owns its setup and usage. A backend meets the frame and timing
   contracts and covers every conformance scenario with `stable_flight::conformance_tests!`;
   known gaps stay `#[ignore]`d with a reason linking an issue.
-- PRs that change flight behavior, the link, or the bridge end with a RealFlight check.
+- PRs that change flight behavior, the link, or the bridge end with a RealFlight check: the
+  RealFlight suite's flights that cover the change
+  ([#819](https://github.com/wboayue/stable-flight/issues/819), planned; until then the
+  flight-check skill). The check confirms the sim tests; it doesn't replace them.
+- Firmware and driver PRs run the board suite on the board (`just board-check`,
+  [#820](https://github.com/wboayue/stable-flight/issues/820), planned); a new driver adds its
+  check to it.
 - **Before any simulator run, or reading one's CSV or log, follow
   [`.claude/skills/flight-check`](.claude/skills/flight-check/SKILL.md):** scripted runs,
   tick-rate screening, comparable runs, stopping, and per-simulator setup. The measured facts
@@ -371,7 +389,7 @@ file takes the level of its row; a new file takes its module's.
   - `architecture.md`: design principles, crate boundaries, dependency rules, the input
     policy, and a few lines per subsystem linking its doc;
   - `docs/architecture/`: one doc per subsystem (flight loop, config, flight regimes, link,
-    simulators, autotune): its design, the rationale for its contracts, and rejected
+    simulators, autotune, verification): its design, the rationale for its contracts, and rejected
     alternatives;
   - `docs/glossary.md`: control and airframe terms, one definition each;
   - `docs/tuning/`: how to tune an airframe type (order, knobs and params, symptoms, a worked
@@ -475,6 +493,8 @@ on it, and builds the firmware (no test runs it).
 - [ ] `cargo fmt --all` clean; `just lint` passes (CI fails on any warning).
 - [ ] New fallible APIs return `thiserror` types; no new panics, `.unwrap()`, or `.expect()` under `src/`.
 - [ ] New control math (PID, quaternion, transforms) has table-driven tests.
+- [ ] New or changed flight behavior has a sim or unit test; a sim gap it found is in **Limits**.
+- [ ] Firmware or driver change: the board suite passes on the board.
 - [ ] Public API has rustdoc with at least one example.
 - [ ] Hot-path code allocates nothing per tick.
 - [ ] Coverage stays at or moves toward 90%+.
