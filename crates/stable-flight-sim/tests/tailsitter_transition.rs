@@ -230,7 +230,7 @@ fn on_fast_back_ramp(mut airframe: TailsitterAirframe) -> TailsitterAirframe {
 /// to hold it up through the climb after the handover and into the descent: its altitude
 /// target doesn't run ahead of the climb (#400), nor does its descent speed up while the floor
 /// holds the vehicle up (#814). A floor up to 0.86 of hover thrust binds only in the first 2 s
-/// after the handover, while thrust recovers from the handoff, and leaves this descent
+/// after the handover, while the altitude loop brakes the climb, and leaves this descent
 /// unchanged; the eXplora's (0.65 of its 0.87 hover) is below that.
 #[test]
 fn hover_after_a_climbing_handover_descends_at_the_limit() {
