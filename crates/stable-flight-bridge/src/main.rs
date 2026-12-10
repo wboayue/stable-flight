@@ -14,7 +14,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use clap::Parser;
 use env_logger::Builder;
@@ -30,6 +30,7 @@ mod bridge;
 mod cli;
 mod commands;
 mod connect;
+mod diagnostics;
 mod encode;
 mod http;
 mod idle;
@@ -46,11 +47,17 @@ mod vehicle;
 
 use bridge::{Bridge, BridgeConfig};
 use cli::{parse_origin, parse_speed};
+use diagnostics::DiagnosticsClient;
 use idle::IdleBackoff;
 use metadata::{ComponentMetadata, MetadataFiles, base_url, copter_params};
 use pump::Pump;
 use setpoints::ThrottleMode;
 use vehicle::VehicleKind;
+
+/// How long the HTTP server waits for the pump's answer to a diagnostics request: past the
+/// bridge's own reply timeout, so a slow flight controller reads as a timeout, not a stalled
+/// bridge.
+const DIAGNOSTICS_WAIT: Duration = Duration::from_secs(3);
 
 /// Bridges a flight controller's native link to a MAVLink ground station.
 #[derive(Parser)]
@@ -72,8 +79,8 @@ struct Args {
     /// Send no global position or home.
     #[arg(long, conflicts_with = "origin")]
     no_origin: bool,
-    /// Local address the param metadata HTTP server listens on (0.0.0.0:14580 for QGC on another
-    /// machine).
+    /// Local address the HTTP server (param metadata, diagnostics) listens on (0.0.0.0:14580 for
+    /// QGC on another machine).
     #[arg(long, default_value = "127.0.0.1:14580")]
     http_bind: String,
     /// Base URL QGC fetches the param metadata from, as QGC reaches this machine; required with
@@ -132,12 +139,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.link_bind, args.link_peer, args.gcs
     );
 
-    let metadata = if args.no_metadata {
-        None
+    let (metadata, files) = if args.no_metadata {
+        (None, Vec::new())
     } else {
         let url = base_url(&args.http_bind, args.http_url.as_deref()).map_err(|e| e.to_string())?;
-        Some(serve_metadata(&args.http_bind, &url)?)
+        let (metadata, files) = metadata_files(&url)?;
+        (Some(metadata), files)
     };
+    let (diagnostics, diagnostics_calls) = DiagnosticsClient::new(DIAGNOSTICS_WAIT);
+    let listener = TcpListener::bind(&args.http_bind)
+        .map_err(|e| format!("failed to open HTTP server on {}: {e}", args.http_bind))?;
+    http::serve(listener, files, Some(diagnostics))?;
+    info!(
+        "serving diagnostics at http://{}/diagnostics/",
+        args.http_bind
+    );
 
     let pump = Pump::new(
         link_rx,
@@ -151,7 +167,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             throttle: args.throttle,
             ..BridgeConfig::default()
         }),
-    );
+    )
+    .with_diagnostics(diagnostics_calls);
     let mut pump = match &args.log {
         Some(path) => {
             let file = File::create(path)
@@ -174,20 +191,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-/// Builds the copter's param metadata with URIs under `url`, serves it over HTTP on `bind`, and
-/// returns what `COMPONENT_METADATA` points QGC to.
-fn serve_metadata(bind: &str, url: &str) -> Result<ComponentMetadata, Box<dyn std::error::Error>> {
+/// Builds the copter's param metadata with URIs under `url`: what `COMPONENT_METADATA` points
+/// QGC to, and the files for the HTTP server.
+fn metadata_files(
+    url: &str,
+) -> Result<(ComponentMetadata, http::Files), Box<dyn std::error::Error>> {
     let files = MetadataFiles::build(url, copter_params())?;
-    let listener = TcpListener::bind(bind)
-        .map_err(|e| format!("failed to open metadata server on {bind}: {e}"))?;
     let metadata = files.component_metadata();
     info!("serving param metadata at {}", files.general_uri);
-    http::serve(
-        listener,
+    Ok((
+        metadata,
         vec![
             (files.general.path, files.general.bytes),
             (files.parameters.path, files.parameters.bytes),
         ],
-    )?;
-    Ok(metadata)
+    ))
 }

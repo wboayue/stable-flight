@@ -22,6 +22,7 @@ log.workspace = true
 env_logger = "0.11.6"
 crc.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 # The flight-controller side of the link, for end-to-end tests.

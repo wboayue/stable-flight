@@ -1495,6 +1495,7 @@ dependencies = [
  "stable-flight",
  "stable-flight-link",
  "stable-flight-mavlink",
+ "thiserror",
 ]
 
 [[package]]
