@@ -16,6 +16,13 @@
 //!   degrees.
 //! - **Height / climb:** estimated minus true altitude (m) and vertical speed (m/s), RMS and
 //!   worst |error|.
+//! - **Horizontal:** the distance between the estimated and true horizontal positions, RMS and
+//!   worst, in m, each taken relative to its own value on the first row the estimate has one
+//!   (`est_north_m`, `est_east_m` finite): an estimate is placed relative to where its estimator
+//!   started (`FusionNav`: under itself at the first GNSS fix), the truth to the simulator's
+//!   origin. So it reads the error's change since then, as the route flown on the estimate
+//!   does. NaN without an estimated position (the reference filter, or a recording without the
+//!   columns).
 //! - **Health:** each `est_*_ok` flag's share of the airborne rows, and in brackets how many
 //!   times it switched over the whole run.
 //!
@@ -24,7 +31,7 @@
 //! CSV and JSON (`stable_flight_tools::report`) name them `run` (the file stem), `airborne_s`,
 //! `worst_second_ticks` (empty or `null` for none), `tilt_rms_deg`, `tilt_worst_deg`,
 //! `heading_rms_deg`, `heading_worst_deg`, `height_rms_m`, `height_worst_m`, `climb_rms_mps`,
-//! `climb_worst_mps`, then per health flag `<flag>_share` (0 to 1) and `<flag>_switches`
+//! `climb_worst_mps`, `horizontal_rms_m`, `horizontal_worst_m`, then per health flag `<flag>_share` (0 to 1) and `<flag>_switches`
 //! (`est_tilt_ok_share`, `est_tilt_ok_switches`, ...). A non-finite figure (markdown's `NaN`)
 //! is also empty or `null`.
 //!
@@ -119,10 +126,10 @@ fn table_header() -> String {
         .iter()
         .map(|(_, title)| format!(" {title} |"))
         .collect();
-    let separator = "---|".repeat(7 + HEALTH.len());
+    let separator = "---|".repeat(8 + HEALTH.len());
     format!(
         "| Run | Airborne | Worst second | Tilt RMS / worst | Heading RMS / worst | \
-         Height RMS / worst | Climb RMS / worst |{health}\n|{separator}"
+         Height RMS / worst | Climb RMS / worst | Horizontal RMS / worst |{health}\n|{separator}"
     )
 }
 
@@ -138,7 +145,7 @@ fn table_row(name: &str, stats: &EstimatorStats) -> String {
         .map_or_else(|| "—".to_owned(), |ticks| format!("{ticks} ticks"));
     format!(
         "| {name} | {:.1} s | {worst_second} | {:.2}° / {:.2}° | {:.2}° / {:.2}° | \
-         {:.2} / {:.2} m | {:.2} / {:.2} m/s |{health}",
+         {:.2} / {:.2} m | {:.2} / {:.2} m/s | {:.2} / {:.2} m |{health}",
         stats.airborne_s,
         stats.tilt_deg.rms,
         stats.tilt_deg.worst,
@@ -148,6 +155,8 @@ fn table_row(name: &str, stats: &EstimatorStats) -> String {
         stats.height_m.worst,
         stats.climb_mps.rms,
         stats.climb_mps.worst,
+        stats.horizontal_m.rms,
+        stats.horizontal_m.worst,
     )
 }
 
@@ -160,6 +169,7 @@ struct EstimatorStats {
     heading_deg: ErrorStats,
     height_m: ErrorStats,
     climb_mps: ErrorStats,
+    horizontal_m: ErrorStats,
     health: [HealthStats; HEALTH.len()],
 }
 
@@ -171,6 +181,12 @@ struct ErrorStats {
 }
 
 impl ErrorStats {
+    /// No error measured: NaN for both.
+    const NONE: Self = Self {
+        rms: f32::NAN,
+        worst: f32::NAN,
+    };
+
     fn of(errors: impl Iterator<Item = f32> + Clone) -> Self {
         let finite = errors.filter(|error| error.is_finite());
         Self {
@@ -210,6 +226,9 @@ impl EstimatorStats {
             heading_deg: ErrorStats::of(heading_errors_deg),
             height_m: ErrorStats::of(difference(columns.est_altitude, columns.true_altitude)),
             climb_mps: ErrorStats::of(difference(columns.est_climb, columns.true_climb)),
+            horizontal_m: columns.horizontal.map_or(ErrorStats::NONE, |horizontal| {
+                horizontal_error_stats(rows, &airborne, horizontal)
+            }),
             health: columns.health.map(|flag| HealthStats {
                 airborne_share: airborne.iter().filter(|row| row[flag] == 1.0).count() as f32
                     / airborne.len() as f32,
@@ -242,6 +261,8 @@ impl EstimatorStats {
         fields.push(field("height_worst_m".into(), self.height_m.worst));
         fields.push(field("climb_rms_mps".into(), self.climb_mps.rms));
         fields.push(field("climb_worst_mps".into(), self.climb_mps.worst));
+        fields.push(field("horizontal_rms_m".into(), self.horizontal_m.rms));
+        fields.push(field("horizontal_worst_m".into(), self.horizontal_m.worst));
         for ((column, _), flag) in HEALTH.iter().zip(&self.health) {
             fields.push(field(format!("{column}_share"), flag.airborne_share));
             fields.push((format!("{column}_switches"), flag.switches.into()));
@@ -260,7 +281,18 @@ struct Columns {
     true_heading: usize,
     est_heading: usize,
     tilt_error: usize,
+    /// `None` for a recording without both positions.
+    horizontal: Option<HorizontalColumns>,
     health: [usize; HEALTH.len()],
+}
+
+/// The true and estimated horizontal positions' columns.
+#[derive(Clone, Copy)]
+struct HorizontalColumns {
+    true_north: usize,
+    true_east: usize,
+    est_north: usize,
+    est_east: usize,
 }
 
 impl Columns {
@@ -279,9 +311,50 @@ impl Columns {
             true_heading: column("true_heading")?,
             est_heading: column("est_heading")?,
             tilt_error: column("tilt_error_deg")?,
+            horizontal: HorizontalColumns::of(recording),
             health,
         })
     }
+}
+
+impl HorizontalColumns {
+    fn of(recording: &Recording) -> Option<Self> {
+        let column = |name| recording.column(name);
+        Some(Self {
+            true_north: column("true_north_m")?,
+            true_east: column("true_east_m")?,
+            est_north: column("est_north_m")?,
+            est_east: column("est_east_m")?,
+        })
+    }
+}
+
+/// The horizontal error over the `airborne` rows: the estimate's and the truth's positions each
+/// relative to their own on the first of `rows` with an estimated position, then the distance
+/// between them, in m. [`ErrorStats::NONE`] without an estimated position.
+fn horizontal_error_stats(
+    rows: &[Vec<f32>],
+    airborne: &[&Vec<f32>],
+    columns: HorizontalColumns,
+) -> ErrorStats {
+    let position = |row: &Vec<f32>, north: usize, east: usize| (row[north], row[east]);
+    let estimate = |row: &Vec<f32>| position(row, columns.est_north, columns.est_east);
+    let truth = |row: &Vec<f32>| position(row, columns.true_north, columns.true_east);
+    let Some(start) = rows.iter().find(|row| {
+        let (north_m, east_m) = estimate(row);
+        north_m.is_finite() && east_m.is_finite()
+    }) else {
+        return ErrorStats::NONE;
+    };
+    let (estimate_start, truth_start) = (estimate(start), truth(start));
+    let errors_m = airborne.iter().map(|row| {
+        let (est_north_m, est_east_m) = estimate(row);
+        let (true_north_m, true_east_m) = truth(row);
+        let north_error_m = (est_north_m - estimate_start.0) - (true_north_m - truth_start.0);
+        let east_error_m = (est_east_m - estimate_start.1) - (true_east_m - truth_start.1);
+        north_error_m.hypot(east_error_m)
+    });
+    ErrorStats::of(errors_m)
 }
 
 /// Time between consecutive rows that are both airborne, summed, in s: a landing and a second
