@@ -790,3 +790,31 @@ fn starts_an_autotune_and_relays_its_reports() {
     );
     check!(text.text.to_str().ok() == Some("AutoTune: started, 9 stages"));
 }
+
+/// A diagnostics request needs a live flight controller, and one it never answers times out on
+/// a poll; even after the flight controller goes quiet.
+#[test]
+fn diagnostics_requests_need_a_live_flight_controller_and_time_out() {
+    use stable_flight_link::diagnostics::DiagnosticsRequest;
+
+    let config = BridgeConfig::default();
+    let start = Instant::now();
+    let mut bridge = Bridge::new(config);
+    let mut out = Outbox::default();
+    let health = DiagnosticsRequest::Health;
+    check!(
+        bridge.request_diagnostics(health, start, &mut out)
+            == Err(DiagnosticsError::NoFlightController)
+    );
+
+    bridge.on_downlink(&heartbeat(false), start, &mut out);
+    check!(bridge.request_diagnostics(health, start, &mut out) == Ok(()));
+    check!(out.to_fc.contains(&Uplink::Diagnostics(health)));
+    let late = start + config.diagnostics_timeout.max(config.fc_timeout);
+    bridge.poll(late, &mut out);
+    check!(out.diagnostics == [Err(DiagnosticsError::Timeout(config.diagnostics_timeout))]);
+    check!(
+        bridge.request_diagnostics(health, late, &mut out)
+            == Err(DiagnosticsError::NoFlightController)
+    );
+}

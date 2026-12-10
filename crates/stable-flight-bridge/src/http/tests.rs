@@ -6,7 +6,12 @@ use super::*;
 fn server() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let addr = listener.local_addr().expect("bound").to_string();
-    serve(listener, vec![("/1/a.json".into(), br#"{"a":1}"#.to_vec())]).expect("spawns");
+    serve(
+        listener,
+        vec![("/1/a.json".into(), br#"{"a":1}"#.to_vec())],
+        None,
+    )
+    .expect("spawns");
     addr
 }
 
@@ -58,4 +63,134 @@ fn serves_listed_paths_and_refuses_everything_else() {
         check!(head.contains("Connection: close"), "{case}");
         check!(got_body == body, "{case}");
     }
+}
+
+/// A server with no files and a diagnostics client whose pump answers each request with
+/// `answer`; returns its address.
+fn diagnostics_server(
+    answer: impl Fn(DiagnosticsRequest) -> DiagnosticsAnswer + Send + 'static,
+) -> String {
+    let (client, calls) = DiagnosticsClient::new(Duration::from_secs(2));
+    thread::spawn(move || {
+        for call in calls {
+            let _ = call.answer.send(answer(call.request));
+        }
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    serve(listener, Vec::new(), Some(client)).expect("spawns");
+    addr
+}
+
+/// The status line and body of `request`'s response.
+fn status_and_body(addr: &str, request: &str) -> (String, String) {
+    let response = exchange(addr, request);
+    let (head, body) = response.split_once("\r\n\r\n").expect("a head");
+    let status = head.lines().next().unwrap_or_default().to_owned();
+    check!(head.contains("Content-Type: application/json"));
+    (status, body.to_owned())
+}
+
+#[test]
+fn serves_each_diagnostics_route_with_its_request_and_method() {
+    use stable_flight_link::diagnostics::{DiagnosticsReply, RebootReply};
+
+    // The pump echoes the request it got, so each route shows which it sent.
+    let addr = diagnostics_server(|request| {
+        Ok(match request {
+            DiagnosticsRequest::Health => DiagnosticsReply::CrashReport(None),
+            DiagnosticsRequest::CrashReport => DiagnosticsReply::Reboot(RebootReply::Accepted),
+            DiagnosticsRequest::Reboot { to_bootloader } => {
+                DiagnosticsReply::Reboot(if to_bootloader {
+                    RebootReply::Unsupported
+                } else {
+                    RebootReply::RefusedArmed
+                })
+            }
+        })
+    });
+    // (case, request, expected status line, expected body)
+    let cases = [
+        (
+            "health",
+            "GET /diagnostics/health HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"CrashReport":null}"#,
+        ),
+        (
+            "crash",
+            "GET /diagnostics/crash HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"Reboot":"Accepted"}"#,
+        ),
+        (
+            "reboot",
+            "POST /diagnostics/reboot HTTP/1.1\r\nContent-Length: 0\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"Reboot":"RefusedArmed"}"#,
+        ),
+        (
+            "dfu",
+            "POST /diagnostics/dfu HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"Reboot":"Unsupported"}"#,
+        ),
+        (
+            "health posted",
+            "POST /diagnostics/health HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 405 Method Not Allowed",
+            "",
+        ),
+        (
+            "reboot fetched",
+            "GET /diagnostics/reboot HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 405 Method Not Allowed",
+            "",
+        ),
+        (
+            "unknown diagnostics",
+            "GET /diagnostics/other HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 404 Not Found",
+            "",
+        ),
+    ];
+    for (case, request, status, body) in cases {
+        let (got_status, got_body) = status_and_body(&addr, request);
+        check!(got_status == status, "{case}");
+        check!(got_body == body, "{case}");
+    }
+}
+
+#[test]
+fn diagnostics_errors_are_http_errors_with_why() {
+    // (error, expected status line)
+    let cases = [
+        (
+            DiagnosticsError::NoFlightController,
+            "HTTP/1.1 503 Service Unavailable",
+        ),
+        (
+            DiagnosticsError::BridgeStopped,
+            "HTTP/1.1 503 Service Unavailable",
+        ),
+        (DiagnosticsError::Busy, "HTTP/1.1 409 Conflict"),
+        (
+            DiagnosticsError::Timeout(Duration::from_secs(2)),
+            "HTTP/1.1 504 Gateway Timeout",
+        ),
+    ];
+    for (error, status) in cases {
+        let addr = diagnostics_server(move |_| Err(error));
+        let (got_status, body) = status_and_body(&addr, "GET /diagnostics/health HTTP/1.1\r\n\r\n");
+        check!(got_status == status, "{error:?}");
+        let json: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+        check!(json["error"] == error.to_string(), "{error:?}");
+    }
+}
+
+#[test]
+fn without_diagnostics_their_paths_are_not_found() {
+    let addr = server();
+    let (status, _) = status_and_body(&addr, "GET /diagnostics/health HTTP/1.1\r\n\r\n");
+    check!(status == "HTTP/1.1 404 Not Found");
 }

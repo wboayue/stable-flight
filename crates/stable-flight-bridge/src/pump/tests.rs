@@ -318,3 +318,60 @@ fn logs_every_link_message_it_receives() {
     pump.step(Instant::now());
     check!(buf.0.borrow().flushes == 1, "an idle pass flushes nothing");
 }
+
+/// A diagnostics request from the HTTP side reaches the flight controller, and its reply
+/// comes back to the asker; with no flight controller the asker hears so at once.
+#[test]
+fn carries_a_diagnostics_request_and_its_reply() {
+    use std::sync::mpsc;
+
+    use stable_flight_link::diagnostics::{DiagnosticsReply, DiagnosticsRequest, RebootReply};
+
+    use crate::diagnostics::{DiagnosticsCall, DiagnosticsError};
+
+    let loopback = Loopback::new();
+    let (pump, mut fc) = pump(&loopback, MockConnection::default());
+    let (calls_tx, calls) = mpsc::channel();
+    let mut pump = pump.with_diagnostics(calls);
+    let reboot = DiagnosticsRequest::Reboot {
+        to_bootloader: false,
+    };
+    let call = |request| {
+        let (answer, answered) = mpsc::sync_channel(1);
+        calls_tx
+            .send(DiagnosticsCall { request, answer })
+            .expect("pump listens");
+        answered
+    };
+
+    let answered = call(reboot);
+    pump.step(Instant::now());
+    check!(answered.try_recv() == Ok(Err(DiagnosticsError::NoFlightController)));
+
+    send(&mut fc, &heartbeat(false));
+    let answered = call(reboot);
+    pump.step(Instant::now());
+    check!(uplinks(&mut fc).contains(&Uplink::Diagnostics(reboot)));
+    check!(answered.try_recv().is_err(), "waiting for the reply");
+
+    let busy = call(DiagnosticsRequest::Health);
+    pump.step(Instant::now());
+    check!(busy.try_recv() == Ok(Err(DiagnosticsError::Busy)));
+
+    let reply = DiagnosticsReply::Reboot(RebootReply::Unsupported);
+    send(&mut fc, &Downlink::Diagnostics(reply.clone()));
+    pump.step(Instant::now());
+    check!(answered.try_recv() == Ok(Ok(reply)));
+}
+
+/// An answer with no asker (a pump without the HTTP side) is dropped.
+#[test]
+fn drops_a_diagnostics_answer_nobody_waits_for() {
+    let loopback = Loopback::new();
+    let (mut pump, _fc) = pump(&loopback, MockConnection::default());
+    pump.out.diagnostics.push(Ok(
+        stable_flight_link::diagnostics::DiagnosticsReply::CrashReport(None),
+    ));
+    pump.step(Instant::now());
+    check!(pump.out.diagnostics.is_empty());
+}

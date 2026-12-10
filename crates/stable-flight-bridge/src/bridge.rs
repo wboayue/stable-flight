@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use mavlink::MavHeader;
 use mavlink::common::*;
+use stable_flight_link::diagnostics::DiagnosticsRequest;
 use stable_flight_link::stable_flight::home::Home;
 use stable_flight_link::stable_flight::{ControlMode, FlightModeReport};
 use stable_flight_link::{Control, Downlink, Uplink};
@@ -14,6 +15,7 @@ use stable_flight_mavlink::FlatEarth;
 use crate::autotune;
 use crate::commands::{CommandService, FcView};
 use crate::connect::ConnectService;
+use crate::diagnostics::{DiagnosticsError, DiagnosticsService};
 use crate::encode;
 use crate::interval::Interval;
 use crate::metadata::ComponentMetadata;
@@ -60,13 +62,16 @@ pub(crate) struct BridgeConfig {
     pub(crate) offboard_speed_mps: f32,
     /// What the joystick's throttle means.
     pub(crate) throttle: ThrottleMode,
+    /// How long a diagnostics request may wait for the flight controller's reply.
+    pub(crate) diagnostics_timeout: Duration,
 }
 
 impl Default for BridgeConfig {
     /// System and component id 1 (the autopilot, which QGC requires), a quadrotor, a 3 s
     /// timeout, 1 Hz heartbeats, no origin, state at 10 Hz, home and landed state at 1 Hz, no
     /// param metadata, a 3 s ground-station timeout, 5 Hz link heartbeats, a 1 s arm ack
-    /// timeout, and position targets flown at most 5 m/s.
+    /// timeout, position targets flown at most 5 m/s, and a 2 s wait for a diagnostics reply
+    /// (a flight controller answers between ticks, within milliseconds).
     fn default() -> Self {
         Self {
             system_id: 1,
@@ -83,6 +88,7 @@ impl Default for BridgeConfig {
             arm_ack_timeout: Duration::from_secs(1),
             offboard_speed_mps: 5.0,
             throttle: ThrottleMode::default(),
+            diagnostics_timeout: Duration::from_secs(2),
         }
     }
 }
@@ -106,7 +112,9 @@ struct FcStatus {
 /// message is for the flight controller (its system and component, or broadcast), and routes
 /// each message to the service that handles it: [`ParamService`], [`ConnectService`],
 /// [`CommandService`], [`SetpointService`], or [`StateService`]. A `COMMAND_LONG` no service handles is acked
-/// `UNSUPPORTED`, so the ground station moves on without retrying.
+/// `UNSUPPORTED`, so the ground station moves on without retrying. Diagnostics requests come
+/// from the HTTP server instead ([`request_diagnostics`](Self::request_diagnostics)), through
+/// the [`DiagnosticsService`].
 ///
 /// When the flight controller appears or comes back after a timeout, every service is told;
 /// state is taken, and the heartbeat and state are sent, only while it is alive, so the ground
@@ -128,6 +136,7 @@ pub(crate) struct Bridge {
     commands: CommandService,
     setpoints: SetpointService,
     state: StateService,
+    diagnostics: DiagnosticsService,
 }
 
 impl Bridge {
@@ -154,6 +163,7 @@ impl Bridge {
                 config.state_interval,
                 config.slow_interval,
             ),
+            diagnostics: DiagnosticsService::new(config.diagnostics_timeout),
         }
     }
 
@@ -216,6 +226,7 @@ impl Bridge {
                 out.to_gcs
                     .push(MavMessage::STATUSTEXT(encode::statustext(text.as_str())));
             }
+            Downlink::Diagnostics(reply) => self.diagnostics.on_reply(reply, out),
             Downlink::Autotune(report) => {
                 self.commands.on_autotune(report.progress, out);
                 out.to_gcs
@@ -277,10 +288,11 @@ impl Bridge {
     }
 
     /// Sends what is due at `now`: while the flight controller is alive, the heartbeat and state,
-    /// and while the ground station is too, the link heartbeat; and fails an arm request the
-    /// flight controller never confirmed.
+    /// and while the ground station is too, the link heartbeat; and fails an arm request, or a
+    /// diagnostics request, the flight controller never answered.
     pub(crate) fn poll(&mut self, now: Instant, out: &mut Outbox) {
         self.commands.poll(now, out);
+        self.diagnostics.poll(now, out);
         let Some(fc) = self.alive_fc(now) else {
             return;
         };
@@ -291,6 +303,19 @@ impl Bridge {
         if self.gcs_alive(now) && self.link_heartbeat.due(now) {
             out.to_fc.push(Uplink::Control(Control::Heartbeat));
         }
+    }
+
+    /// Sends a diagnostics request from an HTTP client at `now`; its answer comes in
+    /// [`Outbox::diagnostics`] on a later call. Refused with no flight controller alive or a
+    /// request already in flight.
+    pub(crate) fn request_diagnostics(
+        &mut self,
+        request: DiagnosticsRequest,
+        now: Instant,
+        out: &mut Outbox,
+    ) -> Result<(), DiagnosticsError> {
+        let fc_alive = self.alive_fc(now).is_some();
+        self.diagnostics.request(request, fc_alive, now, out)
     }
 
     /// Whether the ground station was heard from within `gcs_timeout` of `now`.

@@ -2,6 +2,7 @@
 
 use std::fmt::{self, Display};
 use std::io::ErrorKind;
+use std::sync::mpsc::{Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
 use log::{debug, warn};
@@ -14,6 +15,7 @@ use stable_flight_link::{
 };
 
 use crate::bridge::Bridge;
+use crate::diagnostics::{DiagnosticsAnswer, DiagnosticsCall};
 use crate::outbox::Outbox;
 
 #[cfg(test)]
@@ -58,9 +60,12 @@ impl Activity {
 ///    a transport error ends the link's reads for this pass;
 /// 2. reads up to as many MAVLink messages: `WouldBlock` ends them, a message that doesn't
 ///    parse (another dialect, a bad CRC) is skipped, another error ends them;
-/// 3. polls the bridge for what is due;
-/// 4. sends everything queued, the MAVLink as the flight controller ([`Bridge::header`]); a
-///    failed send is dropped.
+/// 3. takes the diagnostics requests waiting from the HTTP server
+///    ([`with_diagnostics`](Self::with_diagnostics)): each goes to the bridge, or is answered at
+///    once with why it can't;
+/// 4. polls the bridge for what is due;
+/// 5. sends everything queued, the MAVLink as the flight controller ([`Bridge::header`]); a
+///    failed send is dropped. A diagnostics answer goes to the request waiting for it.
 ///
 /// With a flight log ([`with_log`](Self::with_log)), every link message received is appended to
 /// it, and the log is flushed after a pass that received any, so stopping the bridge loses at
@@ -79,6 +84,14 @@ pub(crate) struct Pump<R, T> {
     gcs_errors: ErrorReport,
     log: Option<FlightLog>,
     log_errors: ErrorReport,
+    diagnostics: Option<DiagnosticsPort>,
+}
+
+/// The pump's end of the HTTP server's diagnostics channel.
+struct DiagnosticsPort {
+    calls: Receiver<DiagnosticsCall>,
+    /// Where the answer to the request in flight goes.
+    waiting: Option<SyncSender<DiagnosticsAnswer>>,
 }
 
 impl<R, T> Pump<R, T>
@@ -100,6 +113,19 @@ where
             gcs_errors: ErrorReport::default(),
             log: None,
             log_errors: ErrorReport::default(),
+            diagnostics: None,
+        }
+    }
+
+    /// The same pump, also taking diagnostics requests from `calls` (the HTTP server's
+    /// [`DiagnosticsClient`](crate::diagnostics::DiagnosticsClient)).
+    pub(crate) fn with_diagnostics(self, calls: Receiver<DiagnosticsCall>) -> Self {
+        Self {
+            diagnostics: Some(DiagnosticsPort {
+                calls,
+                waiting: None,
+            }),
+            ..self
         }
     }
 
@@ -116,6 +142,7 @@ where
         let mut activity = Activity::default();
         self.read_link(now, &mut activity);
         self.read_gcs(now, &mut activity);
+        self.take_diagnostics(now);
         self.bridge.poll(now, &mut self.out);
         self.flush(now, &mut activity);
         if activity.downlinks > 0
@@ -180,7 +207,35 @@ where
         }
     }
 
+    fn take_diagnostics(&mut self, now: Instant) {
+        let Some(port) = &mut self.diagnostics else {
+            return;
+        };
+        while let Ok(call) = port.calls.try_recv() {
+            match self
+                .bridge
+                .request_diagnostics(call.request, now, &mut self.out)
+            {
+                Ok(()) => port.waiting = Some(call.answer),
+                // The asker may have given up: nothing to do if it has.
+                Err(e) => {
+                    let _ = call.answer.try_send(Err(e));
+                }
+            }
+        }
+    }
+
     fn flush(&mut self, now: Instant, activity: &mut Activity) {
+        for answer in self.out.diagnostics.drain(..) {
+            let waiting = self
+                .diagnostics
+                .as_mut()
+                .and_then(|port| port.waiting.take());
+            if let Some(waiting) = waiting {
+                // The asker may have given up: nothing to do if it has.
+                let _ = waiting.try_send(answer);
+            }
+        }
         for msg in self.out.to_fc.drain(..) {
             if let Err(e) = self.link_tx.send_message(&msg, &mut self.buf) {
                 activity.failures += 1;
