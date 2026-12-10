@@ -6,6 +6,7 @@ mod tests;
 /// One reason an arm request is refused, as ArduPilot's `AP_Arming::pre_arm_checks` and PX4's
 /// `HealthAndArmingChecks` report one per failed check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum ArmBlocker {
     /// The estimate's tilt isn't trusted ([`EstimatorHealth::tilt`](crate::estimation::EstimatorHealth::tilt)).
@@ -39,6 +40,9 @@ impl ArmBlocker {
 /// The reasons an arm request would be refused now; empty when the vehicle may arm. A
 /// fixed-size set, so a board reports it without allocating.
 ///
+/// With the `serde` feature it is a list of [`ArmBlocker`] names in a human-readable format
+/// (JSON: `["EstimatorTilt"]`), and its bits in a compact one (postcard, on the link).
+///
 /// # Examples
 ///
 /// ```
@@ -51,7 +55,6 @@ impl ArmBlocker {
 /// assert_eq!(blockers.iter().collect::<Vec<_>>(), [ArmBlocker::EstimatorHeading]);
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ArmBlockers {
     /// One bit per [`ArmBlocker`], at its position in [`ArmBlocker::ALL`].
     bits: u16,
@@ -88,5 +91,61 @@ impl FromIterator<ArmBlocker> for ArmBlockers {
             blockers.insert(blocker);
         }
         blockers
+    }
+}
+
+#[cfg(feature = "serde")]
+mod serde_impl {
+    use core::fmt;
+
+    use serde::de::{SeqAccess, Visitor};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{ArmBlocker, ArmBlockers};
+
+    /// The compact form: the bits, shaped as a derive on [`ArmBlockers`] would write them.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename = "ArmBlockers")]
+    struct Bits {
+        bits: u16,
+    }
+
+    impl Serialize for ArmBlockers {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            if serializer.is_human_readable() {
+                serializer.collect_seq(self.iter())
+            } else {
+                Bits { bits: self.bits }.serialize(serializer)
+            }
+        }
+    }
+
+    impl<'de> Deserialize<'de> for ArmBlockers {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            if deserializer.is_human_readable() {
+                deserializer.deserialize_seq(Names)
+            } else {
+                Bits::deserialize(deserializer).map(|Bits { bits }| ArmBlockers { bits })
+            }
+        }
+    }
+
+    /// Reads a list of [`ArmBlocker`] names.
+    struct Names;
+
+    impl<'de> Visitor<'de> for Names {
+        type Value = ArmBlockers;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a list of arm blockers")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<ArmBlockers, A::Error> {
+            let mut blockers = ArmBlockers::default();
+            while let Some(blocker) = seq.next_element::<ArmBlocker>()? {
+                blockers.insert(blocker);
+            }
+            Ok(blockers)
+        }
     }
 }

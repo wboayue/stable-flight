@@ -31,6 +31,8 @@ testing = []
 stable-flight-link = { path = ".", features = ["testing", "std"] }
 stable-flight = { path = "../stable-flight", features = ["serde", "testing"] }
 assert2.workspace = true
+# The diagnostics replies as JSON, as the bridge serves them.
+serde_json.workspace = true
 
 [package.metadata.docs.rs]
 all-features = true

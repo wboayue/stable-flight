@@ -214,6 +214,64 @@ fn the_largest_replies_fit_one_frame() {
     check!(crash <= MAX_FRAME_LEN);
 }
 
+/// Every reply reads back from JSON, as the bridge serves it, with the arm blockers by name.
+#[test]
+fn every_reply_round_trips_through_json() {
+    let replies = [
+        DiagnosticsReply::Health(largest_report()),
+        DiagnosticsReply::Health(smallest_report()),
+        DiagnosticsReply::CrashReport(Some(largest_crash_report())),
+        DiagnosticsReply::CrashReport(None),
+        DiagnosticsReply::Reboot(RebootReply::Unsupported),
+    ];
+    for reply in replies {
+        let json = serde_json::to_string(&reply).expect("serializes");
+        let read: DiagnosticsReply = serde_json::from_str(&json).expect("deserializes");
+        check!(read == reply, "{json}");
+    }
+}
+
+/// JSON lists the blockers by name; postcard keeps the bits a derive wrote (one varint byte),
+/// so the wire is unchanged.
+#[test]
+fn arm_blockers_read_as_names_in_json_and_bits_on_the_wire() {
+    // (case, blockers, JSON, postcard bytes)
+    let cases: [(&str, &[ArmBlocker], &str, &[u8]); 3] = [
+        ("none", &[], "[]", &[0]),
+        (
+            "tilt",
+            &[ArmBlocker::EstimatorTilt],
+            r#"["EstimatorTilt"]"#,
+            &[1],
+        ),
+        (
+            "every one",
+            &ArmBlocker::ALL,
+            r#"["EstimatorTilt","EstimatorHeading","EstimatorVertical","EstimatorHorizontal"]"#,
+            &[0b1111],
+        ),
+    ];
+    for (case, list, json, wire) in cases {
+        let blockers: ArmBlockers = list.iter().copied().collect();
+        check!(
+            serde_json::to_string(&blockers).expect("serializes") == json,
+            "{case}"
+        );
+        let read: ArmBlockers = serde_json::from_str(json).expect("deserializes");
+        check!(read == blockers, "{case}");
+
+        let mut buf = [0u8; 4];
+        let bytes = postcard::to_slice(&blockers, &mut buf).expect("encodes");
+        check!(&bytes[..] == wire, "{case}");
+        check!(
+            postcard::from_bytes::<ArmBlockers>(wire) == Ok(blockers),
+            "{case}"
+        );
+    }
+    check!(serde_json::from_str::<ArmBlockers>(r#"["Unknown"]"#).is_err());
+    check!(serde_json::from_str::<ArmBlockers>("3").is_err());
+}
+
 #[test]
 fn a_new_report_speaks_this_protocol_and_knows_nothing() {
     let report = HealthReport::default();
