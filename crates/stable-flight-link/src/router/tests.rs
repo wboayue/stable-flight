@@ -216,6 +216,45 @@ fn reads_at_most_the_frame_limit_per_poll() {
     check!(frames == [2, 2, 1, 0]);
 }
 
+/// A full control queue stops the poll: the controls behind it wait in the transport, in
+/// order, until the commander drains the queue, rather than being dropped (#808).
+#[test]
+fn full_control_queue_leaves_the_rest_for_the_next_poll() {
+    let loopback = Loopback::<16>::new();
+    let (mut companion, fc) = loopback.split();
+    let mut params = Queue::<ParamRequest, 8>::new();
+    let mut control = Queue::<Control, 4>::new(); // holds 3
+    let (to_server, mut server) = params.split();
+    let (to_commander, mut commander) = control.split();
+    let mut router = UplinkRouter::new(fc, 16)
+        .with_params(to_server)
+        .with_control(to_commander);
+    let controls = [
+        Control::Heartbeat,
+        Control::Arm(true),
+        Control::Command(hover()),
+        Control::Regime(stable_flight::FlightRegime::Plane),
+        Control::Arm(false),
+    ];
+    let mut msgs: Vec<_> = controls.iter().cloned().map(Uplink::Control).collect();
+    msgs.insert(1, list());
+    send_all(&mut companion, &msgs);
+
+    // (frames read, dropped) per poll: the queue fills on the third control, a poll without a
+    // drain reads nothing, and the one after the drain reads the rest.
+    let first = router.poll().map(|stats| (stats.frames, stats.dropped));
+    let undrained = router.poll().map(|stats| (stats.frames, stats.dropped));
+    let mut routed: Vec<_> = core::iter::from_fn(|| commander.dequeue()).collect();
+    let drained = router.poll().map(|stats| (stats.frames, stats.dropped));
+    routed.extend(core::iter::from_fn(|| commander.dequeue()));
+
+    check!(first == Ok((4, 0)));
+    check!(undrained == Ok((0, 0)));
+    check!(drained == Ok((2, 0)));
+    check!(routed == controls);
+    check!(server.dequeue() == Some(ParamRequest::List));
+}
+
 #[test]
 fn transport_failure_is_returned() {
     let mut router = UplinkRouter::new(FailingLink, 4);

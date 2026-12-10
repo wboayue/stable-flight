@@ -45,7 +45,8 @@ use crate::{Control, LinkRx, LinkTx, ParamRequest, ParamValue};
 pub struct FcLinkConfig {
     /// The publisher's rates.
     pub publisher: LinkPublisherConfig,
-    /// Uplink frames the router decodes per poll; more wait for the next. Must be > 0.
+    /// Uplink frames the router decodes per poll; more wait for the next. Must be > 0, and
+    /// with [`FcLink::wire_linked`] no more than its control queue holds.
     pub max_frames_per_poll: usize,
     /// Param writes the server applies per poll; a ground station's "load from file" bursts
     /// hundreds, so this bounds the time a burst adds to one gap between ticks. Must be > 0.
@@ -74,12 +75,14 @@ const DIAGNOSTICS_QUEUE: usize = 4;
 /// Storage for the flight controller's link queues, sized `REQUESTS` (param requests), `REPLIES`
 /// (param replies), and `CONTROLS` (control messages for a [`LinkCommander`],
 /// [`wire_linked`](Self::wire_linked) only). Each is a `heapless` SPSC queue, which holds one
-/// fewer than its size: an `FcLink<32, 16>` holds 31 requests, 15 replies, and 7 control
-/// messages. It also holds the autotune requests and reports ([`FcPoller::autotune_request`],
+/// fewer than its size: an `FcLink<32, 16>` holds 31 requests, 15 replies, and 15 control
+/// messages. The control queue holds at least a poll's worth
+/// ([`FcLinkConfig::max_frames_per_poll`]): the commander drains it every tick, so a burst of
+/// controls between two ticks, an `Arm` among them, is never dropped. It also holds the autotune requests and reports ([`FcPoller::autotune_request`],
 /// [`FcPoller::report_autotune`]) and the diagnostics requests and replies
 /// ([`FcPoller::diagnostics_request`], [`FcPoller::reply_diagnostics`]). [`wire`](Self::wire)
 /// borrows it to build the stack.
-pub struct FcLink<const REQUESTS: usize, const REPLIES: usize, const CONTROLS: usize = 8> {
+pub struct FcLink<const REQUESTS: usize, const REPLIES: usize, const CONTROLS: usize = 16> {
     requests: Queue<ParamRequest, REQUESTS>,
     replies: Queue<ParamValue, REPLIES>,
     controls: Queue<Control, CONTROLS>,
@@ -168,7 +171,9 @@ impl<const REQUESTS: usize, const REPLIES: usize, const CONTROLS: usize>
     ///
     /// # Panics
     ///
-    /// If either per-poll limit is zero.
+    /// If either per-poll limit is zero, or the control queue holds fewer than
+    /// `config.max_frames_per_poll` messages (`CONTROLS - 1`): one poll could then read more
+    /// controls than it can queue.
     ///
     /// # Examples
     ///
@@ -195,6 +200,12 @@ impl<const REQUESTS: usize, const REPLIES: usize, const CONTROLS: usize>
         tx: T,
         config: FcLinkConfig,
     ) -> (FcPoller<'_, R>, LinkPublisher<'_, T>, LinkCommander<'_>) {
+        let holds = self.controls.capacity();
+        assert!(
+            holds >= config.max_frames_per_poll,
+            "control queue holds {holds}, fewer than max_frames_per_poll ({})",
+            config.max_frames_per_poll
+        );
         let (to_commander, from_router) = self.controls.split();
         let queues = Queues {
             requests: &mut self.requests,
