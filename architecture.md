@@ -204,7 +204,8 @@ flight: [`flight-regimes.md`](docs/architecture/flight-regimes.md).
 a CRC, fixed-size and transport-agnostic. On the companion, the bridge translates to MAVLink and
 never decides. A companion asks for a health report, the crash report, or a reboot; core
 computes the sensor rows and arm blockers, the link's report adds what the host owns (task,
-bus, and link counters). Details: [`link.md`](docs/architecture/link.md).
+bus, and link counters). The bridge serves the requests as HTTP routes, which `fc_diag` reads.
+Details: [`link.md`](docs/architecture/link.md).
 
 ## Link Failsafe
 

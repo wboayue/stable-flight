@@ -31,7 +31,7 @@ A companion asks; nothing is sent unasked. The flight controller's host answers 
 - `CrashReport` → `Option<CrashReport>`: where the firmware last panicked (`PanicLocation`: the file's last 64 bytes, line, column) and the `ResetCause`; `None` where nothing is kept (a simulator).
 - `Reboot { to_bootloader }` → `RebootReply::Accepted` (then the restart), `RefusedArmed`, or `Unsupported` (a simulator).
 
-The largest report fits one frame. Why the report is split between core and the link: [`docs/architecture/link.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/link.md#diagnostics-over-the-link).
+The largest report fits one frame. A SITL host answers through `stable_flight_sitl::diagnostics`; a companion asks through the bridge's `/diagnostics/*` HTTP routes ([`stable-flight-bridge`](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-bridge#diagnostics)), which the `fc_diag` tool reads (`just fc-diag health`). In JSON, `ArmBlockers` is a list of names (`["EstimatorTilt"]`); on the wire, its bits. Why the report is split between core and the link: [`docs/architecture/link.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/link.md#diagnostics-over-the-link).
 
 ## Frames
 

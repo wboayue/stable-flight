@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FlightLoop::telemetry` (#804): the telemetry publisher, to read a link publisher's counters
+  between ticks.
 - `estimation::SensorStats` (#804): each sensor's readings counted for a health report, one
   `SensorStatus` per `SensorKind` (IMU, barometer, magnetometer, satellite navigation, radio
   receiver): present, enabled, healthy (last reading usable and within
@@ -115,6 +117,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `ArmBlockers` serializes as a list of `ArmBlocker` names in a human-readable format (JSON:
+  `["EstimatorTilt"]`, #804), and as its bits in a compact one, so the link's wire is unchanged.
+  `ArmBlocker` gets serde under the `serde` feature.
 - **Breaking (behavior):** a search's result below its start (the start backed off by
   `margin`) may settle slower than the baseline by start ÷ result on top of
   `Acceptance::settling_ratio`, and a complete verify that fails `Acceptance` against a

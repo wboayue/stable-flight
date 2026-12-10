@@ -61,6 +61,26 @@ let telemetry = (telemetry, recorder);
 
 To check an estimator against the truth, wrap the backend in core's `Sensed` and that in `estimation::RecordedSensed`; `vehicle.columns(CopterColumns)` then adds the true state, the estimate, the tilt error, and the estimator's health to the row.
 
+The `diagnostics` module answers the link's diagnostics requests from the `run_with` hook, after the poller's `poll`: `diagnostics::serve` takes each request and replies, building a `HealthReport` only when one is asked for. `HostHealth::report` fills it from the runner's `RunStats` and period (one `FlightLoop` task row: ticks, target rate, the average rate since priming, `max_step`, steps longer than the period, and stalls resynced as slips), the state source's `SensorStats` report, the estimate's health, the arm blockers, and the link's counters, with `BUILD` as the firmware version. A crash report answers `None` and a reboot `Unsupported`:
+
+```rust
+let received = poller.received();
+diagnostics::serve(&mut poller, || {
+    let publisher = &flight_loop.telemetry().0;
+    HostHealth {
+        stats: *stats,
+        period: runner.period(),
+        sensors: flight_loop.vehicle().sensed().sensor_stats().report(),
+        estimator: flight_loop.vehicle().sensed().health(),
+        arm_blockers: flight_loop.commander().inner().arm_blockers(),
+        link: LinkHealth::new(received, publisher.frames_sent(), publisher.send_errors()),
+    }
+    .report()
+});
+```
+
+Wiring: [`copter-companion-realflight`](https://github.com/wboayue/stable-flight/blob/main/crates/stable-flight-sitl-realflight/examples/copter-companion-realflight.rs); `fc_diag` reads the answers through the bridge.
+
 ### Running the Loop
 
 With all components configured, assemble a core `FlightLoop` and drive it with this crate's `RealTimeRunner`, stopping on a `ShutdownSignal`:
@@ -78,7 +98,7 @@ let stats = runner.run(&mut flight_loop, &shutdown);
 runner.summary(&stats).write_beside(args.record.as_deref());
 ```
 
-Before the first tick the runner logs `build <commit>` at `info` (`stable_flight_sitl::BUILD`: the commit, plus `-dirty.` and a hash of any uncommitted changes to the crates, `Cargo.toml`, or `Cargo.lock`), so a run's log names what flew. `run` returns `RunStats` (ticks, elapsed, overruns, the ticks skipped by resyncing after a stall, and the host's slow stretches and time slow), and `RealTimeRunner::summary` turns them into a `RunSummary` to write beside the recording (see **Sidecars** below). `run_with` takes a closure called with `&mut FlightLoop` and the `RunStats` so far before each tick, for changes that must land between ticks (param writes from a link, config swaps) and for reacting to stalls (`skipped_ticks` growing). `run_scaled` also takes a closure reading a scale from the loop before each tick and gives the tick the period times it, for a simulator whose clock runs apart from the host's (the X-Plane examples pass `XPlaneVehicle::clock_ratio`); `RunStats::loop_time` sums the `dt`s given. `TickRate` watches the rate the runner achieves over a sliding window of ticks and reports the host slow from when it falls under one share of nominal until it is back over a higher one: every tick gets the nominal `dt`, so a slow host slows every `dt`-based clock. The runner keeps a `TickRate::standard` (0.5 s, slow under 90% of nominal, keeping time again over 96%), logs each slow stretch at `info` (`host slow at …`, `host keeping time at …`) with the stretches' total at shutdown, and passes the verdict in `RunStats::host_slow` (the totals in `slow_stretches` and `slow_time`), for an autotune to wait out (`Autotune::set_host_slow`). `ShutdownSignal::new()` gives an unconnected flag you can `trigger()` yourself, e.g. in tests. To set params before takeoff from the command line, as the link would, parse `--param NAME=VALUE` arguments with `cli::parse_param` and pass each to the loop's `set_param`. Pacing and shutdown behaviour are described in [`docs/architecture/flight-loop.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/flight-loop.md#real-time-loop-management).
+Before the first tick the runner logs `build <commit>` at `info` (`stable_flight_sitl::BUILD`: the commit, plus `-dirty.` and a hash of any uncommitted changes to the crates, `Cargo.toml`, or `Cargo.lock`), so a run's log names what flew. `run` returns `RunStats` (ticks, elapsed, overruns, the ticks skipped by resyncing after a stall, the longest step and the steps longer than the period, and the host's slow stretches and time slow), and `RealTimeRunner::summary` turns them into a `RunSummary` to write beside the recording (see **Sidecars** below). `run_with` takes a closure called with `&mut FlightLoop` and the `RunStats` so far before each tick, for changes that must land between ticks (param writes from a link, config swaps) and for reacting to stalls (`skipped_ticks` growing). `run_scaled` also takes a closure reading a scale from the loop before each tick and gives the tick the period times it, for a simulator whose clock runs apart from the host's (the X-Plane examples pass `XPlaneVehicle::clock_ratio`); `RunStats::loop_time` sums the `dt`s given. `TickRate` watches the rate the runner achieves over a sliding window of ticks and reports the host slow from when it falls under one share of nominal until it is back over a higher one: every tick gets the nominal `dt`, so a slow host slows every `dt`-based clock. The runner keeps a `TickRate::standard` (0.5 s, slow under 90% of nominal, keeping time again over 96%), logs each slow stretch at `info` (`host slow at …`, `host keeping time at …`) with the stretches' total at shutdown, and passes the verdict in `RunStats::host_slow` (the totals in `slow_stretches` and `slow_time`), for an autotune to wait out (`Autotune::set_host_slow`). `ShutdownSignal::new()` gives an unconnected flag you can `trigger()` yourself, e.g. in tests. To set params before takeoff from the command line, as the link would, parse `--param NAME=VALUE` arguments with `cli::parse_param` and pass each to the loop's `set_param`. Pacing and shutdown behaviour are described in [`docs/architecture/flight-loop.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/flight-loop.md#real-time-loop-management).
 
 ### Sidecars
 
