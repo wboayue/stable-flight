@@ -3,76 +3,69 @@ Part of the [architecture overview](../../architecture.md).
 ## Verification
 
 Flight logic is verified in three tiers. The first proves the code; the other two confirm that
-what was proved holds on a richer plant and on real hardware.
+what was proved holds on a richer plant and on real hardware. The rules are in AGENTS.md
+(**Testing**, **Simulators and flight checks**); this is why they are shaped so.
 
 | Tier | What it shows | Runs | Who |
 |---|---|---|---|
-| **Automated** | Every behavior of core flight logic, on unit tests and the deterministic in-repo sim | `cargo test` on every PR, in CI | CI |
-| **RealFlight suite** | Scripted flights per airframe hold their pass bands on a plant the sim doesn't model | PRs that change flight behavior (the flights that cover the change), settings that depend on a sim gap, releases | maintainer at the simulator |
+| **Automated** | Core flight logic, on unit tests and the deterministic in-repo sim (behaviors still shown only by flights: [#821](https://github.com/wboayue/stable-flight/issues/821)) | `cargo test` on every PR, in CI | CI |
+| **RealFlight suite** | Scripted flights per airframe hold their pass bands on a plant with effects the sim leaves out | PRs that change flight behavior (the flights that cover the change), settings that depend on a sim gap, releases | maintainer at the simulator |
 | **Board suite** | The board, its sensors, and its outputs work as the firmware assumes | Firmware and driver changes, before any flight on hardware | whoever has the board |
 
 ### Automated: the proof
 
 Core flight logic (estimation, controllers, guidance, stabilizers, mixers, commanders,
-failsafes, transitions) is verified by automated tests: unit tests beside the code, and
-closed-loop flights on `stable-flight-sim` in its `tests/`. The sim is deterministic and
-lockstep, so a test reruns to the same numbers and a failure reproduces on any machine.
-
-- A behavior that only a simulator flight or the board has shown isn't verified: reproduce it
-  on the sim and land the test with the fix or the feature.
-- Bands come from cited targets or measured values with stated margins (AGENTS.md
-  **Testing**), so a regression and a tuning gap both fail.
-- A behavior the sim can't show yet waits on a sim change or stays `#[ignore]`d with its issue;
-  it is never left to manual flights alone without the gap being written down.
+failsafes, transitions) is verified by unit tests beside the code and closed-loop flights on
+`stable-flight-sim` in its `tests/`. The sim is deterministic and lockstep, so a test reruns to
+the same numbers and a failure reproduces on any machine; a simulator flight reproduces
+nothing exactly. A behavior the sim can't show yet waits on a sim change or stays `#[ignore]`d
+with its issue, or its gap is listed in **Limits** with an issue.
 
 ### Keeping the sim trustworthy
 
-The automated tier is only as good as the sim. The sim is held to the same standard as the
-flight code, and grows when flight logic needs it:
+The sim is held to the flight code's standard:
 
-- **Deterministic always.** Fixed `dt`, seeded noise, no wall clock or thread timing. A test
-  that flakes is a bug in the sim or the test, never a rerun.
-- **Physics has its own tests.** The sim's models pass the conformance scenarios and unit tests
-  of their physics (forces, moments, limits at any angle of attack), so a closed-loop failure
-  points at the flight code, not the plant.
-- **Grow it from evidence.** When RealFlight or the board shows a behavior the sim doesn't
-  reproduce and flight logic depends on it, extend the model: fit the effect to the measured
-  data, record the data in [`docs/findings/`](../findings/README.md), and add the test that
-  needed it. A gap not worth modeling yet goes in the sim README's **Limits** with an issue, and
-  the RealFlight suite covers it until then.
-- **Limits stay current.** A PR that closes a gap removes it from **Limits**; one that finds a
-  gap adds it. Settings that depend on a listed gap need a RealFlight flight.
-- **Ranges over one plant.** Perturbations (delay, noise, mismatch, wind) sweep plausible
-  plants, so a test passes on the family a real airframe falls in, not one fitted model
-  ([sim design](simulators.md#in-repo-simulator)).
-- **Robust to misuse.** A model given an extreme state (NaN, a stall, inverted flight, a
-  saturated actuator) stays finite and bounded, so a flight-code bug shows as a failed band,
-  not a crashed test harness.
+- **Deterministic.** Fixed `dt`, seeded noise, no wall clock or thread timing
+  (`tests/determinism.rs`), so a flaky test points at a bug, not at luck.
+- **Physics tested on its own.** The models pass the conformance scenarios and unit tests of
+  their physics (motors, surfaces, aero bounded at any angle of attack), so a closed-loop
+  failure points at the flight code, not the plant.
+- **Bounded on extreme commands.** NaN and out-of-range actuator commands saturate or center,
+  so a flight-code bug shows as a failed band, not a crashed harness.
+- **Grown from evidence.** When RealFlight or the board shows an effect the sim leaves out and
+  flight logic depends on it, the effect is fitted to the measured data, the data goes in
+  [`docs/findings/`](../findings/README.md), and the test that needed it lands with it (the
+  eXplora's wash pitch moment, for one). Tests sweep perturbations around the fitted effects, so
+  they pass on a family of plants, not one ([sim design](simulators.md#in-repo-simulator)).
+- **Gaps written down.** The sim README's **Limits** lists what it leaves out, so the RealFlight
+  suite knows what only it can show.
 
 ### RealFlight suite: confirmation
 
-RealFlight's plants are richer than the sim's (prop wash, wind, ground handling) and
-independent of it. The suite flies each airframe's scripts from `flights/` under `watch_run`
-and judges each run against bands, as a report and an exit status
+RealFlight's models carry effects the sim leaves out (its **Limits**: ground effect,
+blade-element props, battery sag, takeoff) and come from a separate physics engine. The suite
+flies each airframe's scripts from `flights/` under `watch_run` and judges each run against
+bands, as a report and an exit status
 ([#819](https://github.com/wboayue/stable-flight/issues/819), planned; until then the
 [flight-check skill](../../.claude/skills/flight-check/SKILL.md) picks the flights). It isn't
 in CI: RealFlight needs a Windows host and isn't deterministic. A suite failure is reproduced
-on the sim before it's fixed; one the sim can't reproduce is a sim gap (above).
+on the sim before it's fixed; one the sim can't reproduce is a sim gap.
 
 ### Board suite: hardware
 
 `just board-check` runs from the host over the link and `fc_diag`: the board alive and on time,
 each sensor present, at its rate, plausible at rest, and oriented right (guided tilts and turns),
 and the outputs with props off ([#820](https://github.com/wboayue/stable-flight/issues/820),
-planned). Each driver adds its check when it lands. Bands cite a datasheet or the part's
+planned; until then the [LED bench check](../../firmware/ark-fpv/README.md#leds)). Each driver
+adds its check when it lands. Bands cite a datasheet or the part's
 [spec sheet](../hardware/README.md). The firmware only answers diagnostics; the host judges.
 
 ### Rejected
 
 - **RealFlight or X-Plane as the proof.** Not deterministic, not in CI, and a run takes the
   maintainer's simulator: a regression would surface only when someone flies.
-- **Hardware-in-the-loop as the proof.** HIL ([#243](https://github.com/wboayue/stable-flight/issues/243))
-  checks the firmware's wiring and timing against RealFlight; it confirms, like the RealFlight
-  suite, and rests on the same plant.
-- **A fitted copy of a RealFlight model.** It would pass on one simulated plant and say nothing
-  about the next airframe ([sim design](simulators.md#in-repo-simulator)).
+- **Hardware-in-the-loop as the proof.** HIL ([#243](https://github.com/wboayue/stable-flight/issues/243),
+  planned) would check the firmware's wiring and timing against RealFlight; it confirms, like the
+  RealFlight suite, and rests on the same plant.
+- **Fitting a whole plant to one RealFlight model** ([#365](https://github.com/wboayue/stable-flight/issues/365)):
+  [sim design](simulators.md#in-repo-simulator).

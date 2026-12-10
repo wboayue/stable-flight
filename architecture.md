@@ -68,9 +68,7 @@ program as well as a person:
   sit beside the recording as JSON (sitl's sidecars), and `lap_stats` and `estimator_stats`
   print CSV or JSON (`--format`).
 * **The in-repo simulator is deterministic,** so a sim experiment reruns to the same numbers.
-* **Automated tests are the proof.** Core flight logic is verified by unit tests and closed-loop
-  flights on the deterministic in-repo sim, in CI; the RealFlight suite and the board suite
-  confirm it on a richer plant and on hardware, and never replace it
+* **Automated tests are the proof;** simulator flights and the board confirm
   ([verification](#verification)).
 
 ## Crate Boundaries
