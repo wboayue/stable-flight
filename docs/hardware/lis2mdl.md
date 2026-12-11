@@ -20,6 +20,7 @@ GPS](ark-sam-gps.md)'s IIS2MDC. Driver: `stable-flight-drivers::lis2mdl` (#132).
 | CFG_REG_B (0x61) | 0x02: offset cancellation | | datasheet; ST `lis2mdl-pid` example |
 | CFG_REG_A (0x60) | COMP_TEMP_EN (bit 7), ODR bits 3:2 (10, 20, 50, 100 Hz), MD 00 continuous; written last, read back | | datasheet |
 | Data, 0x68..0x6D | X, Y, Z, each little-endian `i16`; 1.5 mG (0.15 µT) a count | | ST `lis2mdl-pid` `lis2mdl_from_lsb_to_mgauss` |
+| Axes | left-handed as the datasheet draws them: the driver negates Z for a right-handed frame | a rotation can't map a mirror image onto the body | PX4 `iis2mdc` and ArduPilot `AP_Compass_IIS2MDC`, both negating Z alone |
 
 ## Observed
 
