@@ -24,8 +24,8 @@ default):
 
 No motors are driven. The estimator is the one the board will fly on, so its flash and timing
 are real: it adds 64.3 KB of flash (46.6 KB to 110.9 KB) and 6 KB of RAM, and fusion-nav
-measures its worst IMU step on this board at 280 µs, against the 4 ms tick. The IMU adds 5.3 KB
-(202.3 KB to 207.6 KB with the link).
+measures its worst IMU step on this board at 280 µs, against the 4 ms tick. The IMU adds 5.7 KB
+(202.3 KB to 208.0 KB with the link).
 
 ## Build
 
@@ -118,7 +118,7 @@ Bench check, over USB through `just bridge --link serial:<port>:921600`:
 |---|---|
 | Green | Toggles every second: firmware alive |
 | Blue | Last second: the loop ran 250 ticks ± 2% (the IMU's clock against the MCU's), none dropped for an overrun, no IMU read failed, no IMU restart |
-| Red (green toggling) | Last second: the loop rate was off, a tick overran, an IMU read failed, or the IMU was restarted after a second with no data ready |
+| Red (green toggling) | Last second: the loop rate was off, a tick overran, an IMU read failed, or the IMU was restarted after 10 ms with no data ready |
 | Red alone, green stopped | Panic: interrupts off, firmware halted. Also an IMU that didn't answer at boot |
 
 A dim red lit whenever the board has power isn't one of these ([spec sheet](../../docs/hardware/ark-fpv.md#observed)).

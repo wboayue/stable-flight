@@ -12,8 +12,9 @@ use stable_flight_link::diagnostics::{
 };
 
 use crate::{
-    CYCLES_PER_US, Flight, IMU_ERRORS, IMU_READS, IMU_READS_LAST_SECOND, LOOP_RATE_HZ,
-    MAX_IMU_CYCLES, MAX_TICK_CYCLES, Mono, OVERRUNS, Poller, TICKS, TICKS_LAST_SECOND, imu,
+    CYCLES_PER_US, Flight, IMU_ERRORS, IMU_READS, IMU_READS_LAST_SECOND, IMU_RESTARTS,
+    LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, Mono, OVERRUNS, Poller, TICKS,
+    TICKS_LAST_SECOND, imu,
 };
 
 /// The reply to `request`.
@@ -47,7 +48,8 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
         rate_hz: load(&IMU_READS_LAST_SECOND) as f32,
         max_run_us: load(&MAX_IMU_CYCLES) / CYCLES_PER_US,
         overruns: 0,
-        slips: 0,
+        // A restart is a read that came 10 or more periods late.
+        slips: load(&IMU_RESTARTS),
     });
     let mut buses = stable_flight_link::heapless::Vec::new();
     let _ = buses.push(BusHealth {

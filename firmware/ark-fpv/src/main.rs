@@ -18,6 +18,7 @@
 //! |---------------|------------------------------|------|---------------------------------------------|
 //! | `imu_ready`   | IMU data ready (EXTI2), 1 kHz | 3    | read the IMU; spawn a tick every 4th sample |
 //! | `flight_step` | spawned by `imu_ready`       | 2    | one `FlightLoop` tick                       |
+//! | `imu_watchdog`| every 10 ms                  | 1    | restart the IMU if it stopped reading       |
 //! | `heartbeat`   | every 1 s                    | 1    | toggle green; blue = on rate, red = off     |
 //! | `usb_link`    | USB interrupt, 1 ms          | 1    | the link's frames over USB (`link-native`)  |
 //!
@@ -123,9 +124,14 @@ static TICKS: AtomicU32 = AtomicU32::new(0);
 /// Ticks dropped because the last was still running when the IMU's next mean came; any in a
 /// heartbeat window shows red.
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
-/// IMU restarts after its data ready stopped (`heartbeat`, [`Imu::restart`]).
+/// How long the IMU may go without a read before `imu_watchdog` restarts it, in ms: 10 of its
+/// 1 kHz samples, two and a half ticks. Shorter than a vehicle takes to tip over; long enough
+/// that interrupt latency never trips it.
+const IMU_STALL_MS: u32 = 10;
+/// IMU restarts after its data ready stopped (`imu_watchdog`, [`Imu::restart`]).
 static IMU_RESTARTS: AtomicU32 = AtomicU32::new(0);
-/// Set by `heartbeat` when a second passed with no IMU read; `imu_ready`, pended, restarts it.
+/// Set by `imu_watchdog` when [`IMU_STALL_MS`] passed with no IMU read; `imu_ready`, pended,
+/// restarts it.
 static IMU_STALLED: AtomicBool = AtomicBool::new(false);
 /// IMU reads since boot, and those SPI failed.
 static IMU_READS: AtomicU32 = AtomicU32::new(0);
@@ -325,6 +331,7 @@ mod app {
         flight.prime();
 
         heartbeat::spawn().ok();
+        imu_watchdog::spawn().ok();
 
         (
             Shared {},
@@ -347,12 +354,12 @@ mod app {
     /// Reads the IMU on each data-ready edge; every [`IMU_SAMPLES_PER_TICK`]th sample, queues
     /// their mean for [`BoardSensors`] and spawns a tick. A tick still running then is an
     /// overrun: the new one is dropped, and its sample waits for the next. Pended by
-    /// `heartbeat` with [`IMU_STALLED`] set, it restarts the IMU instead.
+    /// `imu_watchdog` with [`IMU_STALLED`] set, it restarts the IMU instead.
     #[task(binds = EXTI2, priority = 3, local = [imu, imu_samples])]
     fn imu_ready(cx: imu_ready::Context) {
         if IMU_STALLED.swap(false, Ordering::Relaxed) {
             IMU_RESTARTS.fetch_add(1, Ordering::Relaxed);
-            // A failed restart leaves the IMU stalled; the next second tries again.
+            // A failed restart leaves the IMU stalled; the watchdog's next check tries again.
             let _ = cx.local.imu.restart();
             return;
         }
@@ -417,7 +424,7 @@ mod app {
 
     /// Toggles green every second, and lights blue if the flight loop ran [`ON_RATE_TICKS`]
     /// times without an overrun, an IMU error, or an IMU restart in the last second, red if
-    /// not. A second with no IMU read at all pends `imu_ready` to restart the IMU.
+    /// not.
     #[task(priority = 1, local = [leds])]
     async fn heartbeat(cx: heartbeat::Context) {
         let leds = cx.local.leds;
@@ -436,10 +443,6 @@ mod app {
             let tick_rate = ticks.wrapping_sub(last_ticks);
             TICKS_LAST_SECOND.store(tick_rate, Ordering::Relaxed);
             IMU_READS_LAST_SECOND.store(reads.wrapping_sub(last_reads), Ordering::Relaxed);
-            if reads == last_reads {
-                IMU_STALLED.store(true, Ordering::Relaxed);
-                cortex_m::peripheral::NVIC::pend(pac::Interrupt::EXTI2);
-            }
             // Read once: a fault landing between a compare and a store would never show.
             let faults = faults();
             let on_rate = ON_RATE_TICKS.contains(&tick_rate) && faults == last_faults;
@@ -452,6 +455,25 @@ mod app {
             leds[LED_GREEN].set_level(Level::from(!green_on));
             leds[LED_BLUE].set_level(Level::from(!on_rate));
             leds[LED_RED].set_level(Level::from(on_rate));
+        }
+    }
+
+    /// Every [`IMU_STALL_MS`], restarts the IMU if it made no read since the last check: an
+    /// INT1 left latched, or a chip that reset and lost its setup, sends no more data ready,
+    /// and with it no ticks. It pends `imu_ready`, which owns the IMU, with [`IMU_STALLED`] set.
+    #[task(priority = 1)]
+    async fn imu_watchdog(_: imu_watchdog::Context) {
+        let mut last_reads = IMU_READS.load(Ordering::Relaxed);
+        let mut next = Mono::now();
+        loop {
+            next += rtic_monotonics::fugit::ExtU32::millis(IMU_STALL_MS);
+            Mono::delay_until(next).await;
+            let reads = IMU_READS.load(Ordering::Relaxed);
+            if reads == last_reads {
+                IMU_STALLED.store(true, Ordering::Relaxed);
+                cortex_m::peripheral::NVIC::pend(pac::Interrupt::EXTI2);
+            }
+            last_reads = reads;
         }
     }
 
