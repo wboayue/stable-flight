@@ -209,7 +209,10 @@ Traits and their contracts are in core `src/lib.rs` rustdoc: read it before impl
   - History lives in commits, PR bodies, and CHANGELOGs.
 - Logging via `log`: `info!` for lifecycle events, `debug!` inside the loop.
 - Hot path (anything `FlightLoop::step` calls, and firmware): no allocation per tick, no blocking
-  I/O.
+  I/O (bus exceptions below).
+- Bus I/O in drivers and firmware is non-blocking by default: async, with DMA and interrupts. A
+  blocking call says why beside it: a transfer about as short as starting DMA costs, or a sensor
+  that paces the loop (the IMU read, #130).
 
 ### Readability
 

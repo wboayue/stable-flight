@@ -137,6 +137,10 @@ impl Reading {
 /// The IIM-42653 on an SPI bus, set to ±2000 °/s and ±16 g, with its data-ready interrupt
 /// latched on INT1.
 ///
+/// The bus calls block: a read is about 15 µs at 12.5 MHz, about what starting DMA and taking
+/// its completion interrupt costs, and the IMU paces the flight loop, so nothing would run in
+/// the wait anyway.
+///
 /// ```
 /// # use embedded_hal::delay::DelayNs;
 /// # use embedded_hal::spi::{ErrorType, Operation, SpiDevice};
