@@ -34,7 +34,7 @@ const ACCEL_OFFSET_MPS2: Vec3 = Vec3::new(0.0, 0.0, 0.0);
 
 /// The newest reading's specific force in the body frame, before [`ACCEL_OFFSET_MPS2`], for
 /// the six-position calibration (#827).
-pub static RAW_SPECIFIC_FORCE: RawReading = RawReading::new();
+pub static RAW_SPECIFIC_FORCE: RawReading<Vec3> = RawReading::new();
 
 /// Data ready's EXTI line: PF2 is line 2.
 const DRDY_LINE: usize = 2;

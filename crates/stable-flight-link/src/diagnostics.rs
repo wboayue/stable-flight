@@ -93,6 +93,7 @@ pub enum DiagnosticsReply {
 /// let raw = RawSensors {
 ///     mag_ut: Some(Vec3::new(21.0, -3.5, 44.0)),
 ///     specific_force_mps2: Some(Vec3::new(0.1, 0.0, -9.8)),
+///     baro_altitude_m: Some(0.4),
 /// };
 /// let reply = Downlink::Diagnostics(DiagnosticsReply::RawSensors(raw));
 /// let mut frame = [0u8; MAX_FRAME_LEN];
@@ -107,6 +108,10 @@ pub struct RawSensors {
     /// What the accelerometer feels, in m/s² along forward, right, and down, before its
     /// offset is taken off; `None` without an IMU.
     pub specific_force_mps2: Option<Vec3>,
+    /// The barometer's height above where the board booted, in meters (up positive), before
+    /// the estimator blends it with the accelerometer; `None` without a barometer or before it
+    /// has set where it booted.
+    pub baro_altitude_m: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

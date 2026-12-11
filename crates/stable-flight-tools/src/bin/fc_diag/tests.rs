@@ -257,17 +257,24 @@ fn raw_readings_print_or_say_none() {
     let full = RawSensors {
         mag_ut: Some(Vec3::new(21.5, -3.25, 44.0)),
         specific_force_mps2: Some(Vec3::new(0.1, 0.0, -9.81)),
+        baro_altitude_m: Some(-0.456),
     };
     let (text, status) = answer(&DiagnosticsReply::RawSensors(full), false);
     check!(status == ANSWERED);
     check!(text.contains("mag (µT, sensor X Y Z, uncalibrated): 21.50, -3.25, 44.00"));
     check!(text.contains("accel (m/s², forward right down, no offset): 0.10, 0.00, -9.81"));
+    check!(text.contains("baro (m above boot, up): -0.46"));
     let (text, status) = answer(&DiagnosticsReply::RawSensors(RawSensors::default()), false);
     check!(status == ANSWERED);
-    check!(text.matches("none").count() == 2);
+    check!(text.matches("none").count() == 3);
     let (text, _) = answer(&DiagnosticsReply::RawSensors(full), true);
     let json: Value = serde_json::from_str(&text).expect("JSON");
     check!(json["raw"]["mag_ut"][0] == 21.5);
+    check!(
+        json["raw"]["baro_altitude_m"]
+            .as_f64()
+            .is_some_and(|m| (m + 0.456).abs() < 1e-6)
+    );
 }
 
 /// A fit over a 48 µT field with hard iron, for the output tests.

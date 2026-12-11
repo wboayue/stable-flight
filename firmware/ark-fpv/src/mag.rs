@@ -51,7 +51,7 @@ const CALIBRATION: MagCalibration = MagCalibration {
 /// Reads, errors, and timing, for the diagnostics.
 pub static STATS: TaskStats = TaskStats::new();
 /// The newest field in the driver's axes, before calibration, for `fc_diag mag-cal`.
-pub static RAW: RawReading = RawReading::new();
+pub static RAW: RawReading<Vec3> = RawReading::new();
 
 /// The bus buffer the driver reads through.
 pub type BusBuffer = [u8; lis2mdl::BUS_BUFFER_BYTES];

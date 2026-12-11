@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FirmwareVersion` on a character boundary, so a stamp longer than the field keeps its commit
   and `-dirty`.
 - `DiagnosticsRequest::RawSensors` and `DiagnosticsReply::RawSensors` (#132): the sensors' newest
-  readings before calibration (magnetometer in its own axes, accelerometer before its offset),
-  for calibrations a companion fits.
+  readings before calibration (magnetometer in its own axes, accelerometer before its offset,
+  barometer's height above boot before the estimator), for calibrations a companion fits and
+  bench checks.
 - `stream` (#155, #216): frames over a byte stream. `FrameReader` collects bytes into whole
   frames at each `0x00`, dropping and counting a run past `MAX_FRAME_LEN` and resyncing at the
   next delimiter. `FrameQueues` splits into the flight task's `QueueRx`/`QueueTx` (a `Link`) and
