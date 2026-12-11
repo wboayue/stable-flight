@@ -9,15 +9,16 @@ RTIC owns scheduling and `embassy-stm32` the hardware, without the Embassy execu
 `embassy-time` on TIM12) run one NVIC level above the flight task.
 
 **Status: stub.** It runs the core `FlightLoop` (`CopterGuidance` → `CopterStabilizer` →
-`TableMixer::quad_x`) at 250 Hz on the SysTick monotonic (I-cache on), with placeholder components
-in `src/stub.rs`:
+`TableMixer::quad_x`) at 250 Hz on the SysTick monotonic (I-cache on), with placeholder sensors
+and motors in `src/stub.rs`, and the companion link over USB (`link-native`, the default; bench
+check pending, [#155](https://github.com/wboayue/stable-flight/issues/155)):
 
-| Component | Stub | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/stable-flight/milestone/3)) |
+| Component | Now | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/stable-flight/milestone/3)) |
 |---|---|---|
-| Commander | `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input |
+| Commander | `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/stable-flight/issues/134)) |
 | State source | `Fused<HeldSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on readings held level, at rest | the board's IMU, barometer, and magnetometer ([#133](https://github.com/wboayue/stable-flight/issues/133)) |
 | Actuator | `NullActuator`: discards motor commands | ESC output (PWM/DShot) |
-| Telemetry | `()` | USB telemetry |
+| Telemetry | `LinkPublisher` over USB: heartbeat 5 Hz, state and output 50 Hz, record 10 Hz. Without `link-native`, `()` | |
 
 No sensors are read and no motors are driven. The estimator is the one the board will fly on,
 so its flash and timing are real: it adds 64.3 KB of flash (46.6 KB to 110.9 KB) and 6 KB of
@@ -35,17 +36,49 @@ just fw-build   # release build
 just fw-size    # flash/RAM usage (cargo install cargo-binutils; rustup component add llvm-tools)
 ```
 
-`just fw-build bench-armed` (or `cargo build --release --features bench-armed` here) arms
-`HoldCommander`, so each tick runs guidance, the stabilizer, and the mixer instead of the
-disarmed short path; use it to check loop timing on the board (blue LED). Flash is the same
-either way. Never ship it with real ESC output.
+A `features` argument replaces the default features. `just fw-build bench-armed` (or `cargo
+build --release --no-default-features --features bench-armed` here) builds without the link and
+arms the stub `HoldCommander`, so each tick runs guidance, the stabilizer, and the mixer instead
+of the disarmed short path; use it to check loop timing on the board (blue LED). Flash is the
+same as the stub's disarmed build. Never ship it with real ESC output. With the link, arm from
+the ground station instead (no motors are driven); `bench-armed` and `link-native` together
+fail to build.
+
+| Feature | Default | What it does |
+|---|---|---|
+| `link-native` | on | The companion link over USB (below): a link-fed `FailsafeCommander`, telemetry, and params |
+| `bench-armed` | off | Arms the stub commander, without the link, for timing checks |
+
+The link adds 47.1 KB of flash (155.0 KB to 202.1 KB, text + data) and 16.6 KB of RAM (static
+data, the frame queues and the USB task's buffers): `just fw-size`.
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints
 its size, so a core change that breaks the link fails the PR and flash growth shows in the log.
 
+## Companion link over USB
+
+With `link-native`, the board's USB port is a CDC-ACM serial device (`1209:0001`, "ARK FPV")
+carrying the link ([`stable-flight-link`](../../crates/stable-flight-link/README.md)): `/dev/ttyACM*`
+on Linux, `/dev/cu.usbmodem*` on macOS. Plug it in and run the bridge on it, then open QGC:
+
+```bash
+just bridge --link serial:/dev/ttyACM0:921600            # Linux
+just bridge --link serial:/dev/cu.usbmodem14101:921600   # macOS: ls /dev/cu.usbmodem*
+```
+
+The baud rate is ignored. The board boots into its failsafe hold (disarmed) and takes the
+companion's commands once its frames have flowed for a second; when they stop for a second it
+holds again (`FailsafeConfig::default`), and the heartbeat's `link_ok` reads `false`. Unplugging
+and replugging the cable (or restarting the bridge) reconnects without a reboot; frames queued
+while nobody listened are dropped. A USB task below the flight task does the I/O through two
+frame queues, so the flight loop never waits on the bus; a full transmit queue drops the newest
+frame, counted in the publisher's `send_errors`. Params are served between ticks. Diagnostics
+requests go unanswered until [#805](https://github.com/wboayue/stable-flight/issues/805). The
+bridge on a Raspberry Pi: the [bridge README](../../crates/stable-flight-bridge/README.md#on-a-raspberry-pi).
+
 ## Flash
 
-The stub has no USB, so enter the ROM bootloader by hand: hold **BOOT0**, tap **NRST**, release
+The firmware has no reboot to DFU over USB yet ([#805](https://github.com/wboayue/stable-flight/issues/805)), so enter the ROM bootloader by hand: hold **BOOT0**, tap **NRST**, release
 **BOOT0**, then:
 
 ```bash
