@@ -73,8 +73,8 @@ The baud rate is ignored. The board boots into its failsafe hold (disarmed) and 
 companion's commands once its frames have flowed for a second; when they stop for a second it
 holds again (`FailsafeConfig::default`), and the heartbeat's `link_ok` reads `false`. The
 bridge heartbeats the board only while a ground station is connected
-([bridge README](../../crates/stable-flight-bridge/README.md)): the board holds until QGC
-connects, however long the bridge has run, and takes commands a second after
+([bridge README](../../crates/stable-flight-bridge/README.md)): the board holds until a
+ground station (QGC) connects, however long the bridge has run, and takes commands a second after
 ([#836](https://github.com/wboayue/stable-flight/issues/836)). Unplugging
 and replugging the cable (on battery power) or restarting the bridge reconnects without a
 reboot. The board writes only while a host program has the port open (DTR set: the bridge sets
