@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `diagnostics::firmware_version_from` (#837): a build stamp or version text cut to fit
+- `diagnostics::firmware_version_from` (#839): a build stamp or version text cut to fit
   `FirmwareVersion` on a character boundary, so a stamp longer than the field keeps its commit
   and `-dirty`.
 
