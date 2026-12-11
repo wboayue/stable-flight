@@ -2,7 +2,9 @@
 //!
 //! Runs the core `FlightLoop` at [`LOOP_RATE_HZ`], paced by the IMU: its data-ready interrupt
 //! reads each sample, and every [`IMU_SAMPLES_PER_TICK`]th spawns a tick on their mean
-//! ([`imu`]). The barometer, magnetometer, and motors are placeholders ([`sensors`], [`stub`]).
+//! ([`imu`]). Async tasks read the barometer ([`baro`]) and magnetometer ([`mag`]) over I2C
+//! with DMA; each tick takes every sensor's newest reading ([`sensors`]). The motors are a
+//! placeholder ([`stub`]).
 //! With `link-native` (the
 //! default) a companion flies it over the USB port ([`usb`]): a `FailsafeCommander` flies the
 //! link's commands while they're fresh and holds otherwise, telemetry goes out over the link,
@@ -18,11 +20,13 @@
 //! |---------------|------------------------------|------|---------------------------------------------|
 //! | `imu_ready`   | IMU data ready (EXTI2), 1 kHz | 3    | read the IMU; spawn a tick every 4th sample |
 //! | `flight_step` | spawned by `imu_ready`       | 2    | one `FlightLoop` tick                       |
+//! | `baro_task`   | every 20 ms                  | 1    | read the barometer (I2C2, DMA1)             |
+//! | `mag_task`    | every 20 ms                  | 1    | read the magnetometer (I2C4, BDMA)          |
 //! | `imu_watchdog`| every 10 ms                  | 1    | restart the IMU if it stopped reading       |
 //! | `heartbeat`   | every 1 s                    | 1    | toggle green; blue = on rate, red = off     |
 //! | `usb_link`    | USB interrupt, 1 ms          | 1    | the link's frames over USB (`link-native`)  |
 //!
-//! Driver interrupts (DMA, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], the
+//! Driver interrupts (DMA, I2C, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], the
 //! same level as `imu_ready` and above the other tasks: their handlers are short and only wake
 //! whoever awaits them.
 //!
@@ -31,9 +35,11 @@
 #![no_std]
 #![no_main]
 
+mod baro;
 #[cfg(feature = "link-native")]
 mod diagnostics;
 mod imu;
+mod mag;
 mod sensors;
 mod stub;
 #[cfg(feature = "link-native")]
@@ -74,8 +80,8 @@ use usb::UsbLink;
 
 use heapless::spsc::{Producer, Queue};
 use imu::{Imu, ImuPins};
-use sensors::{BoardSensors, IMU_QUEUE};
-use stable_flight::estimation::ImuSample;
+use sensors::{BARO_QUEUE, BoardSensors, IMU_QUEUE, MAG_QUEUE};
+use stable_flight::estimation::{BaroSample, ImuSample, MagSample};
 use stable_flight_drivers::SamplePeriod;
 use stub::NullActuator;
 
@@ -239,11 +245,17 @@ mod app {
         imu: Imu,
         imu_samples: Producer<'static, ImuSample, IMU_QUEUE>,
         tick_period: SamplePeriod,
+        baro: baro::Baro,
+        mag: mag::Mag,
     }
 
     #[init(local = [
         link_storage: LinkStorage = LinkStorage::new(),
         imu_queue: Queue<ImuSample, IMU_QUEUE> = Queue::new(),
+        baro_queue: Queue<BaroSample, BARO_QUEUE> = Queue::new(),
+        mag_queue: Queue<MagSample, MAG_QUEUE> = Queue::new(),
+        // In AXI SRAM, which DMA1 reaches; the mag's is in SRAM4 (`mag::take_bus_buffer`).
+        baro_bus: baro::BusBuffer = [0; stable_flight_drivers::bmp3xx::BUS_BUFFER_BYTES],
     ])]
     fn init(cx: init::Context) -> (Shared, Local) {
         let mut core = cx.core;
@@ -259,6 +271,16 @@ mod app {
         // embassy-time's timer enables its interrupt at P0 and takes no priority setting.
         // RTIC's `init` runs with interrupts off, so nothing fires before this.
         pac::Interrupt::TIM8_BRK_TIM12.set_priority(DRIVER_IRQ_PRIORITY);
+        // The I2C drivers enable their interrupts when built, in their tasks, at whatever
+        // priority these set; DMA's come from `embassy_config`.
+        for interrupt in [
+            pac::Interrupt::I2C2_EV,
+            pac::Interrupt::I2C2_ER,
+            pac::Interrupt::I2C4_EV,
+            pac::Interrupt::I2C4_ER,
+        ] {
+            interrupt.set_priority(DRIVER_IRQ_PRIORITY);
+        }
 
         // Active-low (LOW = lit): start all three HIGH (off). Red must stay on PE3: the panic
         // handler drives it directly.
@@ -319,11 +341,39 @@ mod app {
             panic!("the IMU didn't start");
         };
         let (imu_samples, imu_consumer) = cx.local.imu_queue.split();
+        let (baro_samples, baro_consumer) = cx.local.baro_queue.split();
+        let (mag_samples, mag_consumer) = cx.local.mag_queue.split();
+        let baro = baro::Baro {
+            pins: baro::BaroPins {
+                i2c: p.I2C2,
+                scl: p.PF1,
+                sda: p.PF0,
+                tx_dma: p.DMA1_CH0,
+                rx_dma: p.DMA1_CH1,
+            },
+            buffer: cx.local.baro_bus,
+            samples: baro_samples,
+        };
+        let mag = mag::Mag {
+            pins: mag::MagPins {
+                i2c: p.I2C4,
+                scl: p.PF14,
+                sda: p.PF15,
+                tx_dma: p.BDMA_CH0,
+                rx_dma: p.BDMA_CH1,
+            },
+            buffer: mag::take_bus_buffer()
+                .unwrap_or_else(|| unreachable!("init runs once, and only it takes the buffer")),
+            samples: mag_samples,
+        };
 
         let mut flight = FlightLoop::new(
             commander,
             ComposedVehicle::new(
-                Fused::new(BoardSensors::new(imu_consumer), FusionNav::default()),
+                Fused::new(
+                    BoardSensors::new(imu_consumer, baro_consumer, mag_consumer),
+                    FusionNav::default(),
+                ),
                 NullActuator,
             ),
             CopterGuidance::new(CopterGuidanceConfig::default()),
@@ -334,6 +384,8 @@ mod app {
         flight.prime();
 
         heartbeat::spawn().ok();
+        baro_task::spawn().ok();
+        mag_task::spawn().ok();
         imu_watchdog::spawn().ok();
 
         (
@@ -350,6 +402,8 @@ mod app {
                     TICK_PERIOD_TOLERANCE,
                     TICK_PERIOD_SMOOTHING_TICKS,
                 ),
+                baro,
+                mag,
             },
         )
     }
@@ -446,6 +500,8 @@ mod app {
             let tick_rate = ticks.wrapping_sub(last_ticks);
             TICKS_LAST_SECOND.store(tick_rate, Ordering::Relaxed);
             IMU_READS_LAST_SECOND.store(reads.wrapping_sub(last_reads), Ordering::Relaxed);
+            baro::STATS.mark_second();
+            mag::STATS.mark_second();
             // Read once: a fault landing between a compare and a store would never show.
             let faults = faults();
             let on_rate = ON_RATE_TICKS.contains(&tick_rate) && faults == last_faults;
@@ -486,6 +542,18 @@ mod app {
                 grace_checks = IMU_RESTART_GRACE_CHECKS;
             }
         }
+    }
+
+    /// Reads the barometer for as long as the board runs.
+    #[task(priority = 1, local = [baro])]
+    async fn baro_task(cx: baro_task::Context) {
+        cx.local.baro.run().await
+    }
+
+    /// Reads the magnetometer for as long as the board runs.
+    #[task(priority = 1, local = [mag])]
+    async fn mag_task(cx: mag_task::Context) {
+        cx.local.mag.run().await
     }
 
     /// The link's frames over USB, for as long as the board runs (`link-native`).

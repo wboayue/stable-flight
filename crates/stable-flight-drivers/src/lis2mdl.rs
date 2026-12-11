@@ -68,6 +68,16 @@ pub enum Odr {
 }
 
 impl Odr {
+    /// The rate, in Hz.
+    pub const fn hz(self) -> u32 {
+        match self {
+            Self::Hz10 => 10,
+            Self::Hz20 => 20,
+            Self::Hz50 => 50,
+            Self::Hz100 => 100,
+        }
+    }
+
     /// CFG_REG_A's ODR field, bits 3:2.
     const fn register_bits(self) -> u8 {
         let code = match self {

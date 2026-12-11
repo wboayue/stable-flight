@@ -1,20 +1,20 @@
 //! Answers the link's diagnostics requests (`link-native`): a health report with the flight
-//! loop's and the IMU's timing, and no crash record or reboot yet. TODO(#805): the full report
-//! (every task and bus), the crash record, and reboot.
+//! loop's and each sensor's timing and bus, the raw sensor readings, and no crash record or
+//! reboot yet. TODO(#805): the link and heartbeat tasks' rows, the crash record, and reboot.
 
 use core::sync::atomic::Ordering;
 
 use rtic_monotonics::systick::prelude::*;
 use stable_flight::estimation::Estimator;
 use stable_flight_link::diagnostics::{
-    BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, HealthReport, LinkHealth, RebootReply,
-    TaskHealth, TaskId, firmware_version_from,
+    BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, HealthReport, LinkHealth, RawSensors,
+    RebootReply, TaskHealth, TaskId, firmware_version_from,
 };
 
 use crate::{
     CYCLES_PER_US, Flight, IMU_ERRORS, IMU_READS, IMU_READS_LAST_SECOND, IMU_RESTARTS,
     LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, Mono, OVERRUNS, Poller, TICKS,
-    TICKS_LAST_SECOND, imu,
+    TICKS_LAST_SECOND, baro, imu, mag, sensors::TaskStats,
 };
 
 /// The reply to `request`.
@@ -22,6 +22,10 @@ pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> 
     match request {
         DiagnosticsRequest::Health => DiagnosticsReply::Health(health(flight, poller)),
         DiagnosticsRequest::CrashReport => DiagnosticsReply::CrashReport(None),
+        DiagnosticsRequest::RawSensors => DiagnosticsReply::RawSensors(RawSensors {
+            mag_ut: mag::RAW.get(),
+            specific_force_mps2: imu::RAW_SPECIFIC_FORCE.get(),
+        }),
         DiagnosticsRequest::Reboot { .. } => DiagnosticsReply::Reboot(RebootReply::Unsupported),
     }
 }
@@ -30,7 +34,7 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
     let fused = flight.vehicle().source();
     let load = |counter: &core::sync::atomic::AtomicU32| counter.load(Ordering::Relaxed);
     let mut tasks = stable_flight_link::heapless::Vec::new();
-    // Two rows into an empty list of `MAX_TASKS` (6) always fit.
+    // Four rows into an empty list of `MAX_TASKS` (6) always fit.
     let _ = tasks.push(TaskHealth {
         task: TaskId::FlightLoop,
         runs: load(&TICKS),
@@ -51,12 +55,17 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
         // A restart is a read that came 10 or more periods late.
         slips: load(&IMU_RESTARTS),
     });
+    let _ = tasks.push(sensor_task(TaskId::Baro, &baro::STATS, baro::RATE_HZ));
+    let _ = tasks.push(sensor_task(TaskId::Mag, &mag::STATS, mag::RATE_HZ));
     let mut buses = stable_flight_link::heapless::Vec::new();
+    // Three rows into an empty list of `MAX_BUSES` (3) fit.
     let _ = buses.push(BusHealth {
         bus: BusId::Spi(1),
         transactions: load(&IMU_READS),
         errors: load(&IMU_ERRORS),
     });
+    let _ = buses.push(sensor_bus(BusId::I2c(2), &baro::STATS));
+    let _ = buses.push(sensor_bus(BusId::I2c(4), &mag::STATS));
     let telemetry = flight.telemetry();
     HealthReport {
         uptime_ms: Mono::now().duration_since_epoch().as_millis(),
@@ -71,5 +80,28 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
             telemetry.send_errors(),
         ),
         ..HealthReport::default()
+    }
+}
+
+/// A sensor task's row: its longest run is its longest read, the wait for the bus included.
+fn sensor_task(task: TaskId, stats: &TaskStats, target_rate_hz: u32) -> TaskHealth {
+    TaskHealth {
+        task,
+        runs: stats.reads(),
+        target_rate_hz: target_rate_hz as u16,
+        rate_hz: stats.reads_last_second() as f32,
+        max_run_us: stats.max_read_cycles() / CYCLES_PER_US,
+        overruns: 0,
+        slips: 0,
+    }
+}
+
+/// A sensor's bus, which it has alone: a transaction per read, an error per failed read or
+/// start.
+fn sensor_bus(bus: BusId, stats: &TaskStats) -> BusHealth {
+    BusHealth {
+        bus,
+        transactions: stats.reads(),
+        errors: stats.errors(),
     }
 }
