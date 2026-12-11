@@ -41,11 +41,16 @@ const RETRY_MS: u32 = 1_000;
 /// driver negates Z, which is this; confirm on the bench.
 const MOUNT: AxisMap = AxisMap::IDENTITY;
 
-/// The board's hard and soft iron, in the driver's axes. TODO(#132): fitted by
-/// `fc_diag mag-cal` on the bench; no correction until then.
+/// The bare board's hard and soft iron, in the driver's axes, fitted by `fc_diag mag-cal` on
+/// the bench: two runs put the hard iron within 1.1 µT of each other (#132). A board mounted
+/// in a vehicle, near its motors and battery leads, needs its own fit.
 const CALIBRATION: MagCalibration = MagCalibration {
-    hard_iron_ut: Vec3::new(0.0, 0.0, 0.0),
-    soft_iron: Matrix3::new(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+    hard_iron_ut: Vec3::new(-27.365, -55.823, -11.705),
+    soft_iron: Matrix3::new(
+        0.99701, 0.04216, 0.00001, //
+        0.04216, 0.98261, 0.04486, //
+        0.00001, 0.04486, 1.02466,
+    ),
 };
 
 /// Reads, errors, and timing, for the diagnostics.
