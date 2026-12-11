@@ -209,6 +209,30 @@ fn init_resets_checks_calibrates_and_starts_in_order() {
 }
 
 #[test]
+fn init_packs_both_oversamplings() {
+    // Temperature in bits 5:3, pressure in bits 2:0, each as log2 of the factor.
+    let rows = [
+        (Oversampling::X4, Oversampling::X2, 0b001_010),
+        (Oversampling::X1, Oversampling::X16, 0b100_000),
+        (Oversampling::X32, Oversampling::X1, 0b000_101),
+    ];
+    for (pressure_oversampling, temperature_oversampling, osr) in rows {
+        let config = Config {
+            odr: Odr::Hz12p5,
+            pressure_oversampling,
+            temperature_oversampling,
+        };
+        let log = log();
+        let mut baro = Bmp3xx::new(chip(&log, 0x50, BASE), I2C_ADDRESS, buffer());
+        check!(block_on(baro.init(config, &mut MockDelay(log.clone()))) == Ok(()));
+        check!(
+            baro.release().registers[usize::from(ADDR_OSR)] == osr,
+            "{config:?}"
+        );
+    }
+}
+
+#[test]
 fn init_accepts_both_parts_and_refuses_others() {
     let rows = [
         (0x50, Ok(())),
