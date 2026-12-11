@@ -7,8 +7,8 @@ use core::sync::atomic::Ordering;
 use rtic_monotonics::systick::prelude::*;
 use stable_flight::estimation::Estimator;
 use stable_flight_link::diagnostics::{
-    BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, HealthReport, LinkHealth,
-    RebootReply, TaskHealth, TaskId, firmware_version_from,
+    BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, HealthReport, LinkHealth, RebootReply,
+    TaskHealth, TaskId, firmware_version_from,
 };
 
 use crate::{
