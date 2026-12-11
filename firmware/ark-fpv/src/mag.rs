@@ -37,8 +37,8 @@ const I2C_FREQUENCY: Hertz = Hertz::khz(400);
 const RETRY_MS: u32 = 1_000;
 
 /// Which of the driver's axes (the chip's, Z negated) points forward, right, and down on the
-/// ARK FPV. TODO(#132): PX4's `boards/ark/fpv` starts the IIS2MDC with no rotation after its
-/// driver negates Z, which is this; confirm on the bench.
+/// ARK FPV: all of them, as PX4's `boards/ark/fpv` starts the IIS2MDC with no rotation after its
+/// driver negates Z. Turning the board on the bench reads north X+, east Y−, and down Z+ (#132).
 const MOUNT: AxisMap = AxisMap::IDENTITY;
 
 /// The bare board's hard and soft iron, in the driver's axes, fitted by `fc_diag mag-cal` on

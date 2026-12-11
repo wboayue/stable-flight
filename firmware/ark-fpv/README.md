@@ -11,9 +11,9 @@ RTIC owns scheduling and `embassy-stm32` the hardware, without the Embassy execu
 **Status: stub.** It runs the core `FlightLoop` (`CopterGuidance` → `CopterStabilizer` →
 `TableMixer::quad_x`) at 250 Hz (I-cache on), paced by the IMU (`src/imu.rs`): the IIM-42653 on
 SPI1 samples at 1 kHz, its data-ready interrupt reads each sample, and every fourth spawns a
-tick on the four's mean. The barometer, magnetometer, and motors are placeholders
-(`src/sensors.rs`, `src/stub.rs`); the companion link runs over USB (`link-native`, the
-default):
+tick on the four's mean. The barometer (BMP388 on I2C2, `src/baro.rs`) and magnetometer
+(IIS2MDC on I2C4, `src/mag.rs`) read at 50 Hz over DMA; the motors are placeholders
+(`src/stub.rs`); the companion link runs over USB (`link-native`, the default):
 
 | Component | Now | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/stable-flight/milestone/3)) |
 |---|---|---|
@@ -112,10 +112,31 @@ Bench check, over USB through `just bridge --link serial:<port>:921600`:
 
 1. The board boots to blue (LEDs below).
 2. `just fc-diag health` exits 0: FlightLoop near 250 Hz with no overruns, Imu near 1000 Hz,
-   `Spi(1)` with no errors, and the firmware version is the commit under test (its first 10 hex
-   digits, `-dirty` when built with uncommitted changes).
+   Baro and Mag near 50 Hz, `Spi(1)`, `I2c(2)`, and `I2c(4)` with no errors, and the firmware
+   version is the commit under test (its first 10 hex digits, `-dirty` when built with
+   uncommitted changes).
 3. IMU: board flat and still, roll and pitch read within 2° of level (a `--log` flight log
    through `log_to_csv`); raising the USB (right) edge reads negative roll.
+4. Barometer: `just fc-diag raw` reads the height above boot within 0.5 m at rest, and about
+   1.3 m higher with the board raised 1.3 m, holding there
+   ([BMP3xx spec sheet](../../docs/hardware/bmp3xx.md#observed)).
+5. Magnetometer, level and away from the desk (steel and the laptop bend the field): the
+   heading (`yaw`, from a `--log` flight log) follows the board through a full turn and reads
+   north, east, south, and west within 15° of a phone compass.
+
+### Magnetometer calibration
+
+The board's own hard and soft iron are fitted on the companion and compiled into the firmware
+(`CALIBRATION` in `src/mag.rs`), for the board as it's mounted:
+
+1. Run `just bridge --link serial:<port>:921600` and, away from steel and the laptop,
+   `cargo run --bin fc_diag -- mag-cal`.
+2. For its 60 s, turn the board slowly through every orientation: each face up in turn, and
+   full yaw turns at a few tilts.
+3. It prints the fit's coverage (at least 0.11; a full sphere is 0.33), field strength (near
+   the local Earth field's), and residual (a few µT), then a `MagCalibration`, or exits 1 when
+   the readings can't be fitted. Run it twice: the hard iron should agree within about 2 µT.
+4. Paste the `MagCalibration` over `CALIBRATION`, then flash and run check 5 above.
 
 ## LEDs
 
