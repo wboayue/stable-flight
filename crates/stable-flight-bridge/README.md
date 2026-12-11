@@ -71,7 +71,7 @@ curl -s -X POST http://127.0.0.1:14580/diagnostics/reboot
 
 ## Running against SITL
 
-On one machine, flight controller and bridge over UDP on localhost (the defaults on both sides):
+On one machine (a laptop), flight controller and bridge over UDP on localhost (the defaults on both sides, the same as `--link udp:127.0.0.1:14561,127.0.0.1:14560`):
 
 ```bash
 just fly-manual    # flight controller in RealFlight: link on 127.0.0.1:14560 (fly-auto, capture too)
@@ -84,11 +84,57 @@ For an autotune from QGC, follow the [guide](https://github.com/wboayue/stable-f
 
 For a VTOL, name it: `just fly-tailsitter-companion` with `just bridge --vehicle-type tailsitter` flies the eXplora from QGC, transitions included (`--vehicle-type quadplane` for the Titan Cobra or the Alia 250).
 
+## Running against a board over USB
+
+The [ARK FPV firmware](https://github.com/wboayue/stable-flight/tree/main/firmware/ark-fpv) speaks the link over its USB port, a CDC-ACM serial device (`1209:0001`). Name the port with `--link serial:<path>:<baud>`; USB-CDC ignores the baud rate, so any value works:
+
+```bash
+just bridge --link serial:/dev/ttyACM0:921600            # Linux
+ls /dev/cu.usbmodem*                                      # macOS: find the port
+just bridge --link serial:/dev/cu.usbmodem14101:921600   # macOS
+```
+
+The board starts in its failsafe hold and takes commands once the bridge's heartbeats reach it. If the port goes away (the board unplugged or reset), the bridge logs a link receive error and reopens the same path every 0.5 s; one that isn't there at startup stops the bridge.
+
+### On a Raspberry Pi
+
+A udev rule gives the board a stable name and lets the bridge's user open it without root (Linux numbers `ttyACM*` in plug order):
+
+```text
+# /etc/udev/rules.d/99-stable-flight.rules
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", SYMLINK+="stable-flight", MODE="0660", GROUP="dialout"
+```
+
+`sudo udevadm control --reload && sudo udevadm trigger`, replug, and the board is `/dev/stable-flight`. Build the bridge on the Pi (`cargo build --release -p stable-flight-bridge`, copied to `/usr/local/bin`) and run it as a service that restarts until the board is there:
+
+```ini
+# /etc/systemd/system/stable-flight-bridge.service
+[Unit]
+Description=Stable Flight bridge
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=pi
+ExecStart=/usr/local/bin/stable-flight-bridge --link serial:/dev/stable-flight:921600 --gcs udpout:192.168.1.20:14550 --http-bind 0.0.0.0:14580 --http-url http://192.168.1.30:14580
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`sudo systemctl enable --now stable-flight-bridge`; `journalctl -u stable-flight-bridge -f` shows its log. Here QGC runs at 192.168.1.20 and the Pi is 192.168.1.30 (see [Param metadata](#param-metadata) for the HTTP addresses).
+
 ## Options
 
 ```text
---link-bind <ADDR>   local link address           [default: 127.0.0.1:14561]
---link-peer <ADDR>   flight controller's address  [default: 127.0.0.1:14560]
+--link <ADDR>        the flight controller's link: serial:<path>:<baud>
+                     (a serial port, e.g. the board's USB) or
+                     udp:<bind>,<peer>; not with --link-bind or --link-peer
+                                                  [default: udp:LINK_BIND,LINK_PEER]
+--link-bind <ADDR>   local UDP link address       [default: 127.0.0.1:14561]
+--link-peer <ADDR>   flight controller's UDP address [default: 127.0.0.1:14560]
 --gcs <ADDR>         ground station, as a mavlink::connect address
                      (udpout:host:port, udpin:host:port, tcpout:host:port, ...)
                                                   [default: udpout:127.0.0.1:14550]

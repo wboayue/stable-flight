@@ -12,7 +12,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-stable-flight-link = { path = "../stable-flight-link", version = "0.3.0", features = ["std"] }
+stable-flight-link = { path = "../stable-flight-link", version = "0.3.0", features = ["serial"] }
 stable-flight-mavlink = { path = "../stable-flight-mavlink", version = "0.3.0" }
 # The param tables' descriptions, units, and ranges, served to QGC as component metadata.
 stable-flight = { path = "../stable-flight", version = "0.3.0", features = ["param-metadata"] }
@@ -26,7 +26,9 @@ thiserror.workspace = true
 
 [dev-dependencies]
 # The flight-controller side of the link, for end-to-end tests.
-stable-flight-link = { path = "../stable-flight-link", features = ["std", "testing"] }
+stable-flight-link = { path = "../stable-flight-link", features = ["serial", "testing"] }
 stable-flight = { path = "../stable-flight", features = ["testing"] }
 stable-flight-mavlink = { path = "../stable-flight-mavlink", features = ["testing"] }
 assert2.workspace = true
+# The serial link test's pseudo-terminal pair.
+serialport = { version = "4.10", default-features = false }

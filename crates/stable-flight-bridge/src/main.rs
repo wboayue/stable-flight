@@ -5,6 +5,7 @@
 //! ```text
 //! cargo run -p stable-flight-bridge
 //! cargo run -p stable-flight-bridge -- --gcs udpout:192.168.1.20:14550
+//! cargo run -p stable-flight-bridge -- --link serial:/dev/ttyACM0:921600
 //! cargo run -p stable-flight-bridge -- --origin 47.6,-122.3,56
 //! cargo run -p stable-flight-bridge -- --vehicle-type tailsitter
 //! cargo run -p stable-flight-bridge -- --http-bind 0.0.0.0:14580 --http-url http://192.168.1.30:14580
@@ -22,7 +23,7 @@ use log::info;
 use mavlink::common::MavMessage;
 use mavlink::{MavConnection, MavlinkVersion};
 use stable_flight_link::flight_log::{LogHeader, LogWriter};
-use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
+use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR};
 use stable_flight_mavlink::{DEFAULT_ORIGIN, FlatEarth};
 
 mod autotune;
@@ -35,6 +36,7 @@ mod encode;
 mod http;
 mod idle;
 mod interval;
+mod link;
 mod metadata;
 mod outbox;
 mod params;
@@ -43,12 +45,15 @@ mod setpoints;
 mod state;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod tests;
 mod vehicle;
 
 use bridge::{Bridge, BridgeConfig};
 use cli::{parse_origin, parse_speed};
 use diagnostics::DiagnosticsClient;
 use idle::IdleBackoff;
+use link::LinkAddr;
 use metadata::{ComponentMetadata, MetadataFiles, base_url, copter_params};
 use pump::Pump;
 use setpoints::ThrottleMode;
@@ -63,10 +68,14 @@ const DIAGNOSTICS_WAIT: Duration = Duration::from_secs(3);
 #[derive(Parser)]
 #[command(version)]
 struct Args {
-    /// Local address the link listens on.
+    /// The flight controller's link: `serial:<path>:<baud>` (the board's USB port, e.g.
+    /// serial:/dev/ttyACM0:921600) or `udp:<bind>,<peer>` [default: udp:LINK_BIND,LINK_PEER].
+    #[arg(long, conflicts_with_all = ["link_bind", "link_peer"])]
+    link: Option<LinkAddr>,
+    /// Local address the link listens on, over UDP.
     #[arg(long, default_value = DEFAULT_BRIDGE_ADDR)]
     link_bind: String,
-    /// The flight controller's link address.
+    /// The flight controller's link address, over UDP.
     #[arg(long, default_value = DEFAULT_FC_ADDR)]
     link_peer: String,
     /// Ground station connection, as a `mavlink::connect` address.
@@ -109,6 +118,16 @@ struct Args {
     log: Option<PathBuf>,
 }
 
+impl Args {
+    /// `--link`, or the UDP link `--link-bind` and `--link-peer` name.
+    fn link_addr(&self) -> LinkAddr {
+        self.link.clone().unwrap_or_else(|| LinkAddr::Udp {
+            bind: self.link_bind.clone(),
+            peer: self.link_peer.clone(),
+        })
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     Builder::new()
         .filter_level(log::LevelFilter::Info)
@@ -123,21 +142,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (false, None) => Some(FlatEarth::new(DEFAULT_ORIGIN)?),
     };
 
-    let (link_rx, link_tx) = UdpLink::bind(&args.link_bind, &args.link_peer)
-        .map_err(|e| {
-            format!(
-                "failed to open link {} -> {}: {e}",
-                args.link_bind, args.link_peer
-            )
-        })?
-        .into_halves();
+    let link = args.link_addr();
+    let (link_rx, link_tx) = link
+        .open()
+        .map_err(|e| format!("failed to open link {link}: {e}"))?;
     let mut gcs = mavlink::connect::<MavMessage>(&args.gcs)
         .map_err(|e| format!("failed to open ground station connection {}: {e}", args.gcs))?;
     gcs.set_protocol_version(MavlinkVersion::V2);
-    info!(
-        "bridging link {} <-> {} with ground station {}",
-        args.link_bind, args.link_peer, args.gcs
-    );
+    info!("bridging link {link} with ground station {}", args.gcs);
 
     let (metadata, files) = if args.no_metadata {
         (None, Vec::new())
