@@ -1492,6 +1492,7 @@ dependencies = [
  "log",
  "mavlink",
  "serde_json",
+ "serialport",
  "stable-flight",
  "stable-flight-link",
  "stable-flight-mavlink",
@@ -1509,6 +1510,7 @@ dependencies = [
  "postcard",
  "serde",
  "serde_json",
+ "serialport",
  "stable-flight",
  "stable-flight-link",
 ]
