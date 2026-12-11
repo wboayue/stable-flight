@@ -133,10 +133,11 @@ fn init_resets_checks_and_configures_in_order() {
     check!(
         log.into_inner()
             == [
+                // Bank 0 before the reset: DEVICE_CONFIG is in bank 0.
+                Event::Write(ADDR_REG_BANK_SEL, 0x00),
                 Event::Write(ADDR_DEVICE_CONFIG, 0x01),
                 Event::DelayUs(2_000),
                 Event::Read(ADDR_WHO_AM_I, 1),
-                Event::Write(ADDR_REG_BANK_SEL, 0x00),
                 Event::Write(ADDR_ACCEL_CONFIG0, 0x26),
                 Event::Write(ADDR_GYRO_CONFIG0, 0x26),
                 Event::Write(ADDR_GYRO_ACCEL_CONFIG0, 0x11),

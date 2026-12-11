@@ -46,9 +46,10 @@ const SOFT_RESET_WAIT_US: u32 = 2_000;
 /// FS_SEL, bits 7:5 of GYRO_CONFIG0 and ACCEL_CONFIG0: 001 is ±2000 dps and ±16 g on the
 /// IIM-42653, whose range table sits one step above the ICM-42688-P's.
 const FULL_SCALE_2000DPS_16G: u8 = 0b001 << 5;
-/// GYRO_ACCEL_CONFIG0: the accel (bits 7:4) and gyro (bits 3:0) UI filters at ODR/4. The
+/// GYRO_ACCEL_CONFIG0: the accel (bits 7:4) and gyro (bits 3:0) UI filters' setting 1, a
+/// bandwidth of max(400 Hz, ODR) / 4: 250 Hz at 1 kHz, 125 Hz at 500 Hz, 100 Hz at 200 Hz. The
 /// anti-alias filter ahead of it stays at its enabled default.
-const UI_FILTER_ODR_OVER_4: u8 = 0x11;
+const UI_FILTER_QUARTER_BANDWIDTH: u8 = 0x11;
 /// INT_CONFIG: INT1 active high, push-pull, latched until INT_STATUS is read. Latched gives
 /// one clean edge per sample and an explicit acknowledge; pulsed mode's short pulses rang into
 /// interrupt storms on the ARK FPV (ark-fpv-discovery's IMU driver).
@@ -188,7 +189,10 @@ impl<S: SpiDevice> Iim42653<S> {
     /// [`Error::WrongDevice`] if WHO_AM_I doesn't match (the chip is left unconfigured), or
     /// [`Error::Spi`] if the bus fails.
     pub fn init(&mut self, odr: Odr, delay: &mut impl DelayNs) -> Result<(), Error<S::Error>> {
-        // Reset first: a reflash restarts the MCU but not the chip.
+        // Bank 0 first, where DEVICE_CONFIG is: firmware before a reflash may have left the
+        // chip in another bank. Then reset: a reflash restarts the MCU but not the chip, and
+        // the reset returns the bank to 0.
+        self.write(REG_BANK_SEL, 0)?;
         self.write(DEVICE_CONFIG, SOFT_RESET)?;
         delay.delay_us(SOFT_RESET_WAIT_US);
         let who_am_i = self.read_register(WHO_AM_I)?;
@@ -196,10 +200,9 @@ impl<S: SpiDevice> Iim42653<S> {
             return Err(Error::WrongDevice(who_am_i));
         }
         let range_and_rate = FULL_SCALE_2000DPS_16G | odr.register_bits();
-        self.write(REG_BANK_SEL, 0)?;
         self.write(ACCEL_CONFIG0, range_and_rate)?;
         self.write(GYRO_CONFIG0, range_and_rate)?;
-        self.write(GYRO_ACCEL_CONFIG0, UI_FILTER_ODR_OVER_4)?;
+        self.write(GYRO_ACCEL_CONFIG0, UI_FILTER_QUARTER_BANDWIDTH)?;
         self.write(INT_CONFIG, INT1_LATCHED_PUSH_PULL_HIGH)?;
         self.write(INT_CONFIG1, INT_CONFIG1_SYNC_RESET)?;
         self.write(INT_SOURCE0, DATA_READY_TO_INT1)?;
