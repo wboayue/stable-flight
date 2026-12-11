@@ -60,10 +60,11 @@ row says so.
 - A stack overflow into the statics showed as a dark board with no USB device (bench 2026-12-10,
   #829).
 
-- IMU mounting: chip +Y forward, -X right, +Z down, with the USB edge on the board's left.
+- IMU mounting: chip +Y forward, -X right, +Z down. The board's silkscreen arrows mark the
+  body frame: X forward, Y right toward the USB edge.
   PX4 `boards/ark/fpv` starts the IIM-42653 with `ROTATION_ROLL_180_YAW_270` after its
   `IIM4265X` driver flips the chip's Y and Z, which composes to this. On the bench, flat read
-  roll -1.3°, pitch 0.2°; the USB edge raised read roll -19° with a negative roll rate
+  roll -1.3°, pitch 0.2°; the USB (right) edge raised read roll -19°, left wing down, with a negative roll rate
   (bench 2026-12-10, #130).
 
 ## Open
