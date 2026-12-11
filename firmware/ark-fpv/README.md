@@ -53,7 +53,7 @@ fail to build.
 | `link-native` | on | The companion link over USB (below): a link-fed `FailsafeCommander`, telemetry, and params |
 | `bench-armed` | off | Arms the stub commander, without the link, for timing checks |
 
-The link adds 47.3 KB of flash (155.0 KB to 202.3 KB, text + data) and 16.6 KB of RAM (static
+The link adds 48.5 KB of flash (180.2 KB to 228.7 KB, text + data) and 20.2 KB of RAM (static
 data, the frame queues and the USB task's buffers): `just fw-size`.
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints

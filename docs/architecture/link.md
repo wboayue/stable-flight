@@ -147,7 +147,7 @@ reports go.
   the arm gate, and leave sim tests unable to read them without the link.
 * **Fixed size, one frame.** Tasks and buses are bounded lists (6 rows each: a board's IMU,
   baro, and mag buses and its GNSS, receiver, and telemetry UARTs), the version and a panic's
-  file bounded strings; the largest report is 413 of `MAX_FRAME_LEN`'s 512 bytes (a test checks
+  file bounded strings; the largest report is 412 of `MAX_FRAME_LEN`'s 512 bytes (a test checks
   it), room for about eight rows more. Rejected: smaller rows, which save too little (a bus row
   is 12 bytes at most), and buses in a reply of their own, a second request for one report.
 * **Reboots are refused while armed,** with no override (ArduPilot's
