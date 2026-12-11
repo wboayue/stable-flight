@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lists the firmware's largest stack frames, the bytes each function's prologue reserves
-# (`sub sp, #n`), from the release ELF, and the stack's room (`_stack_start` - `_stack_end`, as
+# (`sub`/`subw sp, #n`), from the release ELF, and the stack's room (`_stack_start` - `_stack_end`, as
 # memory.x lays it out) left after the largest. With STACK_HEADROOM_BYTES set, exits 1 when
 # that room is less.
 #
@@ -11,6 +11,7 @@
 set -euo pipefail
 
 count=${1:-10}
+[ "$count" -ge 1 ] || count=1
 elf=target/thumbv7em-none-eabihf/release/ark-fpv
 bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
 objdump="$bin/llvm-objdump"
@@ -26,7 +27,7 @@ frames=$("$objdump" -d -C --no-show-raw-insn "$elf" | awk '
     return n
   }
   /^[0-9a-f]+ <.*>:$/ { fn = substr($0, index($0, "<") + 1); sub(/>:$/, "", fn); next }
-  /\tsub(\.w)?\tsp, (sp, )?#0x[0-9a-f]+/ {
+  /\tsub(\.w|w)?\tsp, (sp, )?#0x[0-9a-f]+/ {
     match($0, /#0x[0-9a-f]+/)
     n = hex(substr($0, RSTART + 1, RLENGTH - 1))
     if (n > best[fn]) best[fn] = n

@@ -8,8 +8,9 @@
 //! telemetry. RTIC schedules the tasks; `embassy-stm32`
 //! drives the hardware, without the Embassy executor
 //! ([board runtime](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/flight-loop.md#board-runtime)).
-//! Board setup (clocks, LEDs, memory map) comes from
-//! [ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery).
+//! Board setup (clocks, LEDs) comes from
+//! [ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery); the memory map
+//! (`memory.x`) is in the [spec sheet](https://github.com/wboayue/stable-flight/blob/main/docs/hardware/ark-fpv.md).
 //!
 //! | Task          | Trigger                  | Prio | Role                                        |
 //! |---------------|--------------------------|------|---------------------------------------------|
