@@ -12,7 +12,13 @@ set -euo pipefail
 
 count=${1:-10}
 [ "$count" -ge 1 ] || count=1
-elf=target/thumbv7em-none-eabihf/release/ark-fpv
+# The ELF cargo built: under CARGO_TARGET_DIR when set (relative to this directory, as cargo
+# reads it here), else ./target.
+elf=${CARGO_TARGET_DIR:-target}/thumbv7em-none-eabihf/release/ark-fpv
+if [ ! -f "$elf" ]; then
+  echo "stack-frames: no ELF at $elf; build first (cargo build --release)" >&2
+  exit 1
+fi
 bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
 objdump="$bin/llvm-objdump"
 
