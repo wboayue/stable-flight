@@ -98,6 +98,29 @@ fn reader_counts_each_overlong_frame_once() {
 }
 
 #[test]
+fn reset_drops_the_frame_in_progress() {
+    let frame = arm();
+    let mut reader = FrameReader::new();
+    // A connection breaks off mid-frame; the next one sends a whole frame.
+    check!(read_all(&mut reader, &status("cut off")[..5]).is_empty());
+    reader.reset();
+
+    check!(read_all(&mut reader, &frame) == [&frame[..]]);
+}
+
+#[test]
+fn reset_ends_discarding_an_overlong_frame() {
+    let frame = arm();
+    let mut reader = FrameReader::new();
+    check!(read_all(&mut reader, &[1u8; MAX_FRAME_LEN]).is_empty());
+    reader.reset();
+
+    // Without the reset, the frame's bytes would be discarded up to its delimiter.
+    check!(read_all(&mut reader, &frame) == [&frame[..]]);
+    check!(reader.overlong() == 1);
+}
+
+#[test]
 fn frames_cross_the_queues_both_ways() {
     let mut queues = FrameQueues::<4, 4>::new();
     let (mut rx, mut tx, mut input, mut output) = queues.split();
@@ -215,6 +238,41 @@ fn receive_into_a_short_buffer_drops_the_frame() {
     // Only that frame is lost.
     let mut buf = [0u8; MAX_FRAME_LEN];
     check!(rx.try_recv(&mut buf) == Ok(Some(frames[1].len())));
+}
+
+#[test]
+fn stream_in_reset_drops_only_the_frame_in_progress() {
+    let mut queues = FrameQueues::<4, 2>::new();
+    let (mut rx, _tx, mut input, _output) = queues.split();
+    let (queued, cut, next) = (status("queued"), status("cut off"), arm());
+    let mut buf = [0u8; MAX_FRAME_LEN];
+
+    input.receive(&queued);
+    input.receive(&cut[..4]);
+    input.reset();
+    input.receive(&next);
+
+    check!(rx.try_recv(&mut buf) == Ok(Some(queued.len())));
+    check!(rx.try_recv(&mut buf) == Ok(Some(next.len())));
+    check!(buf[..next.len()] == next[..]);
+    check!(rx.try_recv(&mut buf) == Ok(None));
+}
+
+#[test]
+fn clear_drops_every_queued_frame() {
+    let mut queues = FrameQueues::<2, 4>::new();
+    let (_rx, mut tx, _input, mut output) = queues.split();
+    for text in ["a", "b", "c"] {
+        tx.send(&status(text)).unwrap();
+    }
+
+    output.clear();
+
+    check!(output.peek() == None);
+    // Room for the queue's full capacity again.
+    for text in ["d", "e", "f"] {
+        check!(tx.send(&status(text)) == Ok(()));
+    }
 }
 
 #[test]
