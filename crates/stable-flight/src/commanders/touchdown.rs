@@ -182,9 +182,9 @@ pub const DEFAULT_CUT_S: f32 = 0.2;
 
 /// Default [`DescendTouchdownConfig::fall_window_s`]. On the ground in RealFlight, from 1 s
 /// after touchdown (a cut comes no sooner), the vertical acceleration's mean over any 0.06 s
-/// read no lower than −0.43 m/s²; on the sim quad, whose
-/// motors answer in 0.03 s, a cut in the air averages −1.14 m/s² by then. Over 0.1 s, the
-/// sim quad touched down at up to 1.15 m/s against 0.85 m/s (#736).
+/// read no lower than −0.43 m/s² (`docs/findings/realflight-ground-acceleration.md`); on the
+/// sim quad, whose motors answer in 0.03 s, a cut in the air averages −1.14 m/s² by then. Over
+/// 0.1 s, the sim quad touched down at up to 1.15 m/s against 0.85 m/s (#736).
 pub const DEFAULT_FALL_WINDOW_S: f32 = 0.06;
 
 /// Default [`DescendTouchdownConfig::max_ground_speed_mps`]: PX4's multicopter land detector
@@ -201,7 +201,7 @@ pub const DEFAULT_MAX_AIRSPEED_MPS: f32 = 6.0;
 /// [`max_accel_mps2`](crate::guidance::copter::DEFAULT_DESCEND_MAX_ACCEL_MPS2), past the
 /// [`DEFAULT_STILL_ACCEL_MPS2`] a still vehicle reads. On the ground in RealFlight, from 1 s
 /// after touchdown, the acceleration's mean over any 0.1–0.2 s read no lower than −0.25 m/s²
-/// (#736).
+/// (`docs/findings/realflight-ground-acceleration.md`).
 pub const DEFAULT_FALL_ACCEL_MPS2: f32 = 1.0;
 
 /// What counts as resting on the ground for a [`DescendTouchdown`].
