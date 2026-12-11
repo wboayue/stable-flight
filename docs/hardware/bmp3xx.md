@@ -21,3 +21,12 @@ Bosch barometers, the [ARK FPV](ark-fpv.md)'s barometer. Driver:
 | PWR_CTRL (0x1B) | 0x33: normal mode (bits 5:4), temperature and pressure on | | datasheet |
 | Data, 0x04..0x09 | pressure then temperature, each 24-bit little-endian | | datasheet |
 | Measurement time | 234 + (392 + 2020·osr_p) + (163 + 2020·osr_t) µs; must fit in the ODR period or the chip refuses the config | | datasheet, measurement time |
+
+## Observed
+
+| Fact | Value | Source |
+|---|---|---|
+| Start-up bias | The first second after start-up (×8 pressure, 50 Hz) reads about 25 Pa (2 m) high: a datum taken over it put the board 2.0–2.3 m above itself at rest; skipping it, -0.1 to 0.2 m. The board's `PressureAltitude` skips that second (`SETTLE_READINGS`) | ARK FPV bench 2026-12-11, `fc_diag raw` from boot |
+| Warm-up drift | Up about 0.3 m over the first minute at rest | same bench |
+| Noise | About ±0.25 m between readings at 50 Hz, ×8 pressure | same bench |
+| Tracking | A ~1.3 m raise: raw +1.31 m, the estimator +1.34 m, both flat through a 10 s hold | same bench |

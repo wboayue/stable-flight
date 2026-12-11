@@ -36,7 +36,10 @@ const CONFIG: Config = Config {
 pub const RATE_HZ: u32 = 1_000_000 / CONFIG.odr.period_us();
 /// Fast mode, the chip's top rate.
 const I2C_FREQUENCY: Hertz = Hertz::khz(400);
-/// Readings averaged into the altitude datum: about the first second's.
+/// Readings skipped before the altitude datum: the chip's first second after start-up reads
+/// about 25 Pa (2 m) high on this board (spec sheet, `docs/hardware/bmp3xx.md`).
+const SETTLE_READINGS: u16 = 50;
+/// Readings averaged into the altitude datum: the second second's.
 const DATUM_READINGS: u16 = 50;
 /// Wait before trying again to start a chip that didn't answer, in ms.
 const RETRY_MS: u32 = 1_000;
@@ -70,8 +73,8 @@ pub struct Baro {
 
 impl Baro {
     /// Starts the barometer, retrying every [`RETRY_MS`] until it answers, then reads it at
-    /// its rate for as long as the board runs. The first [`DATUM_READINGS`] set the altitude
-    /// datum; each after that queues an altitude above it. A failed read is counted and
+    /// its rate for as long as the board runs. After [`SETTLE_READINGS`], the next
+    /// [`DATUM_READINGS`] set the altitude datum; each after that queues an altitude above it. A failed read is counted and
     /// skipped. I2C2's interrupts run at whatever NVIC priority they were given before this.
     pub async fn run(&mut self) -> ! {
         let mut config = i2c::Config::default();
@@ -92,7 +95,7 @@ impl Baro {
             Mono::delay(RETRY_MS.millis()).await;
         }
 
-        let mut altitude = PressureAltitude::new(DATUM_READINGS);
+        let mut altitude = PressureAltitude::new(SETTLE_READINGS, DATUM_READINGS);
         let period = (CONFIG.odr.period_us() / 1_000).millis();
         let mut next = Mono::now();
         loop {

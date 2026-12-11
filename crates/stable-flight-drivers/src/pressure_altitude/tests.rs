@@ -7,7 +7,7 @@ use super::*;
 const SEA_LEVEL_PA: f32 = 101_325.0;
 
 fn with_datum(pressure_pa: f32) -> PressureAltitude {
-    let mut altitude = PressureAltitude::new(1);
+    let mut altitude = PressureAltitude::new(0, 1);
     check!(altitude.update(pressure_pa) == None);
     altitude
 }
@@ -46,7 +46,7 @@ fn measures_from_the_datum_not_sea_level() {
 
 #[test]
 fn takes_the_datum_as_the_mean_of_its_readings() {
-    let mut altitude = PressureAltitude::new(4);
+    let mut altitude = PressureAltitude::new(0, 4);
     for pressure_pa in [100_010.0, 99_990.0, 100_020.0, 99_980.0] {
         check!(altitude.update(pressure_pa) == None);
     }
@@ -55,12 +55,36 @@ fn takes_the_datum_as_the_mean_of_its_readings() {
 }
 
 #[test]
+fn leaves_the_settling_readings_out_of_the_datum() {
+    // Rows: settling readings, then the datum's; the settling ones are far off, so any of
+    // them counted would move the datum.
+    let rows: [(u16, &[f32]); 3] = [
+        (0, &[]),
+        (1, &[100_500.0]),
+        (3, &[100_500.0, 99_000.0, 100_300.0]),
+    ];
+    for (settle, settling_pa) in rows {
+        let mut altitude = PressureAltitude::new(settle, 2);
+        for &pressure_pa in settling_pa {
+            check!(altitude.update(pressure_pa) == None, "{settle}");
+            check!(altitude.datum_pa() == None, "{settle}");
+        }
+        check!(altitude.update(100_010.0) == None, "{settle}");
+        check!(altitude.update(99_990.0) == None, "{settle}");
+        check!(altitude.datum_pa() == Some(100_000.0), "{settle}");
+    }
+}
+
+#[test]
 fn skips_readings_that_are_not_a_pressure() {
-    let mut altitude = PressureAltitude::new(2);
+    let mut altitude = PressureAltitude::new(1, 2);
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -5.0] {
         check!(altitude.update(bad) == None, "{bad}");
     }
     check!(altitude.datum_pa() == None);
+    // One settling reading, then the datum's two: a bad reading counted as either would
+    // leave the datum unset here.
+    check!(altitude.update(100_500.0) == None);
     check!(altitude.update(100_000.0) == None);
     check!(altitude.update(100_000.0) == None);
     check!(altitude.datum_pa() == Some(100_000.0));
@@ -73,5 +97,5 @@ fn skips_readings_that_are_not_a_pressure() {
 #[test]
 fn refuses_an_empty_datum() {
     extern crate std;
-    check!(std::panic::catch_unwind(|| PressureAltitude::new(0)).is_err());
+    check!(std::panic::catch_unwind(|| PressureAltitude::new(1, 0)).is_err());
 }
