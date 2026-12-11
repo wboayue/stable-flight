@@ -338,3 +338,6 @@ impl core::fmt::Debug for ProbeBuffer {
 pub(crate) fn test_buffer() -> &'static mut ProbeBuffer {
     Box::leak(Box::default())
 }
+
+#[cfg(test)]
+mod tests;
