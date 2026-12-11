@@ -1,7 +1,11 @@
 //! Stable Flight firmware for the ARK FPV (STM32H743) — stub.
 //!
 //! Runs the core `FlightLoop` at [`LOOP_RATE_HZ`] on the SysTick monotonic with placeholder
-//! components (see [`stub`]): no sensors, no motors. RTIC schedules the tasks; `embassy-stm32`
+//! sensors and motors (see [`stub`]): nothing is read or driven. With `link-native` (the
+//! default) a companion flies it over the USB port ([`usb`]): a `FailsafeCommander` flies the
+//! link's commands while they're fresh and holds otherwise, telemetry goes out over the link,
+//! and params are served between ticks. Without it, the stub `HoldCommander` flies alone with no
+//! telemetry. RTIC schedules the tasks; `embassy-stm32`
 //! drives the hardware, without the Embassy executor
 //! ([board runtime](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/flight-loop.md#board-runtime)).
 //! Board setup (clocks, LEDs, memory map) comes from
@@ -11,9 +15,10 @@
 //! |---------------|--------------------------|------|---------------------------------------------|
 //! | `flight_step` | every [`LOOP_PERIOD_MS`] | 2    | one `FlightLoop` tick                       |
 //! | `heartbeat`   | every 1 s                | 1    | toggle green; blue = on rate, red = off     |
+//! | `usb_link`    | USB interrupt, 1 ms      | 1    | the link's frames over USB (`link-native`)  |
 //!
-//! Driver interrupts (DMA, embassy-time's TIM12) run at [`DRIVER_IRQ_PRIORITY`], above both
-//! tasks: their handlers are short and only wake whoever awaits them.
+//! Driver interrupts (DMA, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], above
+//! the tasks: their handlers are short and only wake whoever awaits them.
 //!
 //! A panic disables interrupts and lights red alone. The IMU data-ready interrupt will pace
 //! `flight_step` once the sensors land: TODO(#130).
@@ -22,6 +27,8 @@
 #![no_main]
 
 mod stub;
+#[cfg(feature = "link-native")]
+mod usb;
 
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -42,7 +49,26 @@ use stable_flight::{
     stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig},
 };
 
-use stub::{HeldSensors, HoldCommander, NullActuator};
+#[cfg(feature = "link-native")]
+use stable_flight::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander};
+#[cfg(feature = "link-native")]
+use stable_flight_link::commander::LinkCommander;
+#[cfg(feature = "link-native")]
+use stable_flight_link::fc::{FcLink, FcLinkConfig, FcPoller};
+#[cfg(feature = "link-native")]
+use stable_flight_link::publisher::{LinkPublisher, LinkPublisherConfig};
+#[cfg(feature = "link-native")]
+use stable_flight_link::stream::{QueueRx, QueueTx};
+#[cfg(feature = "link-native")]
+use usb::UsbLink;
+
+use stub::{HeldSensors, NullActuator};
+
+#[cfg(all(feature = "bench-armed", feature = "link-native"))]
+compile_error!(
+    "bench-armed arms the stub commander, which link-native replaces; build without the link \
+     (`just fw-build bench-armed`), or arm from the ground station"
+);
 
 systick_monotonic!(Mono, 1_000);
 
@@ -65,14 +91,73 @@ static TICKS: AtomicU32 = AtomicU32::new(0);
 /// Ticks that finished after their next slot was due; any in a heartbeat window shows red.
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 
+/// The companion's commands while fresh, a position hold while not (and from boot until the
+/// first frame arrives).
+#[cfg(feature = "link-native")]
+type Commander = FailsafeCommander<LinkCommander<'static>, HoldCommander>;
+#[cfg(not(feature = "link-native"))]
+type Commander = stub::HoldCommander;
+
+#[cfg(feature = "link-native")]
+type Telemetry = LinkPublisher<'static, QueueTx<'static>>;
+#[cfg(not(feature = "link-native"))]
+type Telemetry = ();
+
+/// Reads the link between ticks; nothing without it.
+#[cfg(feature = "link-native")]
+type Poller = FcPoller<'static, QueueRx<'static>>;
+#[cfg(not(feature = "link-native"))]
+type Poller = ();
+
 type Flight = FlightLoop<
-    HoldCommander,
+    Commander,
     ComposedVehicle<Fused<HeldSensors, FusionNav>, NullActuator>,
     CopterGuidance,
     CopterStabilizer,
     TableMixer<4>,
-    (),
+    Telemetry,
 >;
+
+/// Param requests and replies the link queues (holding one fewer), as the SITL examples size
+/// them.
+#[cfg(feature = "link-native")]
+type BoardLink = FcLink<32, 16>;
+
+/// What the link borrows for as long as the board runs: an RTIC `init` local, so `'static`.
+/// Empty without `link-native`.
+#[cfg(feature = "link-native")]
+struct LinkStorage {
+    fc_link: BoardLink,
+    queues: usb::LinkQueues,
+}
+#[cfg(not(feature = "link-native"))]
+struct LinkStorage;
+
+impl LinkStorage {
+    const fn new() -> Self {
+        #[cfg(feature = "link-native")]
+        return Self {
+            fc_link: FcLink::new(),
+            queues: usb::LinkQueues::new(),
+        };
+        #[cfg(not(feature = "link-native"))]
+        return Self;
+    }
+}
+
+/// Without `link-native` there is no USB link. RTIC builds every task whatever its `cfg`, so the
+/// USB task needs this to compile; it's never spawned.
+#[cfg(not(feature = "link-native"))]
+struct UsbLink;
+
+#[cfg(not(feature = "link-native"))]
+impl UsbLink {
+    async fn serve(&mut self) {}
+}
+
+/// How often a `Downlink::Record` goes out: 10 Hz, the target for #155.
+#[cfg(feature = "link-native")]
+const RECORD_INTERVAL: Duration = Duration::from_millis(100);
 
 #[rtic::app(device = embassy_stm32::pac, peripherals = false, dispatchers = [FDCAN1_IT0, FDCAN2_IT0])]
 mod app {
@@ -89,10 +174,12 @@ mod app {
     #[local]
     struct Local {
         flight: Flight,
+        poller: Poller,
+        usb_link: UsbLink,
         leds: [Output<'static>; 3],
     }
 
-    #[init]
+    #[init(local = [link_storage: LinkStorage = LinkStorage::new()])]
     fn init(cx: init::Context) -> (Shared, Local) {
         let mut core = cx.core;
         // Code runs from flash with wait states; the I-cache hides them. The D-cache stays
@@ -113,20 +200,67 @@ mod app {
             Output::new(p.PE5, Level::High, Speed::Low),
         ];
 
+        #[cfg(feature = "link-native")]
+        let (commander, telemetry, poller, usb_link) = {
+            let LinkStorage { fc_link, queues } = cx.local.link_storage;
+            pac::Interrupt::OTG_FS.set_priority(DRIVER_IRQ_PRIORITY);
+            let (rx, tx, stream_in, stream_out) = queues.split();
+            let config = FcLinkConfig {
+                publisher: LinkPublisherConfig {
+                    record_interval: Some(RECORD_INTERVAL),
+                    ..LinkPublisherConfig::default()
+                },
+                ..FcLinkConfig::default()
+            };
+            let (poller, publisher, link_commander) = fc_link.wire_linked(rx, tx, config);
+            let commander = FailsafeCommander::new(
+                link_commander,
+                HoldCommander::default(),
+                FailsafeConfig::default(),
+            )
+            .unwrap_or_else(|_| unreachable!("the default failsafe config is valid"));
+
+            let pins = usb::UsbPins {
+                otg: p.USB_OTG_FS,
+                dp: p.PA12,
+                dm: p.PA11,
+            };
+            let usb_link = UsbLink {
+                pins,
+                input: stream_in,
+                output: stream_out,
+            };
+            usb_link::spawn().ok();
+            (commander, publisher, poller, usb_link)
+        };
+        #[cfg(not(feature = "link-native"))]
+        let (commander, telemetry, poller, usb_link) = {
+            let LinkStorage = cx.local.link_storage;
+            (stub::HoldCommander, (), (), UsbLink)
+        };
+
         let mut flight = FlightLoop::new(
-            HoldCommander,
+            commander,
             ComposedVehicle::new(Fused::new(HeldSensors, FusionNav::default()), NullActuator),
             CopterGuidance::new(CopterGuidanceConfig::default()),
             CopterStabilizer::new(CopterStabilizerConfig::default()),
             TableMixer::quad_x(),
-            (),
+            telemetry,
         );
         flight.prime();
 
         flight_step::spawn().ok();
         heartbeat::spawn().ok();
 
-        (Shared {}, Local { flight, leds })
+        (
+            Shared {},
+            Local {
+                flight,
+                poller,
+                usb_link,
+                leds,
+            },
+        )
     }
 
     /// Steps the flight loop on an absolute schedule (`delay_until`), so work time doesn't
@@ -134,7 +268,9 @@ mod app {
     /// missed slots rather than running catch-up steps back to back, so the task always
     /// yields and a slow loop shows up as a low tick count. Each step records the measured time
     /// since the previous one started, so telemetry streams keep their rates through an overrun.
-    #[task(priority = 2, local = [flight])]
+    /// Before each step the link is read (`link-native`): its commands reach this tick, and
+    /// param writes apply between ticks.
+    #[task(priority = 2, local = [flight, poller])]
     async fn flight_step(cx: flight_step::Context) {
         let period = rtic_monotonics::fugit::ExtU32::millis(LOOP_PERIOD_MS);
         let dt = Duration::from_millis(u64::from(LOOP_PERIOD_MS));
@@ -148,6 +284,7 @@ mod app {
                 Some(last) => Duration::from_millis(u64::from((step_start - last).as_millis())),
                 None => dt,
             };
+            poll_link(cx.local.poller, cx.local.flight);
             cx.local.flight.step_timed(dt, elapsed);
             TICKS.fetch_add(1, Ordering::Relaxed);
 
@@ -189,7 +326,23 @@ mod app {
             leds[LED_RED].set_level(Level::from(on_rate));
         }
     }
+
+    /// The link's frames over USB, for as long as the board runs (`link-native`).
+    #[task(priority = 1, local = [usb_link])]
+    async fn usb_link(cx: usb_link::Context) {
+        cx.local.usb_link.serve().await
+    }
 }
+
+/// Routes the link's waiting frames (commands to the commander's queue) and serves params from
+/// `flight`. A receive error can't happen: the router's buffer holds any frame.
+#[cfg(feature = "link-native")]
+fn poll_link(poller: &mut Poller, flight: &mut Flight) {
+    let _ = poller.poll(flight);
+}
+
+#[cfg(not(feature = "link-native"))]
+fn poll_link(_poller: &mut Poller, _flight: &mut Flight) {}
 
 /// Clocks and driver interrupt priorities for `embassy_stm32::init`.
 ///

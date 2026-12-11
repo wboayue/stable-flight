@@ -27,19 +27,19 @@ embedded: && fw-build
     cargo build -p stable-flight-link --features testing --target thumbv7em-none-eabihf
     cargo build -p stable-flight-sim --target thumbv7em-none-eabihf
 
-# Release build of the ARK FPV firmware; `just fw-build bench-armed` arms the stub for timing checks
+# Release build of the ARK FPV firmware (default features: `link-native`, the USB link); `features` replaces the defaults, so `just fw-build bench-armed` builds the stub armed, without the link, for timing checks
 fw-build features="":
-    cd {{fw}} && cargo build --release {{ if features != "" { "--features " + features } else { "" } }}
+    cd {{fw}} && cargo build --release {{ if features != "" { "--no-default-features --features " + features } else { "" } }}
 
 # Flash/RAM usage of the firmware (needs cargo-binutils + llvm-tools)
 fw-size: fw-build
     cd {{fw}} && cargo size --release
 
-# Firmware as a raw binary for DFU
+# Firmware as a raw binary for DFU, built with `features` as `fw-build` takes them
 fw-bin features="": (fw-build features)
-    cd {{fw}} && cargo objcopy --release -- -O binary {{fw_bin}}
+    cd {{fw}} && cargo objcopy --release {{ if features != "" { "--no-default-features --features " + features } else { "" } }} -- -O binary {{fw_bin}}
 
-# Flash over USB DFU. Put the board in DFU first: hold BOOT0, tap NRST, release BOOT0 (the stub has no USB reboot)
+# Flash over USB DFU. Put the board in DFU first: hold BOOT0, tap NRST, release BOOT0 (no reboot to DFU over USB yet, #805)
 fw-flash features="": (fw-bin features)
     #!/usr/bin/env bash
     set -euo pipefail
