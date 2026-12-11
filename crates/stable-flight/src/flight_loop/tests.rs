@@ -571,6 +571,28 @@ fn lending_again_returns_the_buffer_held() {
     check!(returned.map(|buffer| core::ptr::eq(buffer, lent_at)) == Some(true));
 }
 
+/// A buffer lent while a probe holds the loop's comes straight back, so stopping the probe
+/// loses neither.
+#[test]
+fn lending_while_a_probe_holds_the_buffer_returns_the_new_one() {
+    use crate::stabilizers::copter::TunedLoop;
+
+    let mut flight_loop = tunable_loop(copter_stabilizer());
+    let held = test_buffer();
+    let held_at: *const ProbeBuffer = held;
+    flight_loop.lend_probe_buffer(held);
+    check!(flight_loop.start_probe(TunedLoop::RollRate, RATE_STEP) == Ok(()));
+
+    let spare = test_buffer();
+    let spare_at: *const ProbeBuffer = spare;
+    let returned = flight_loop.lend_probe_buffer(spare);
+    check!(returned.map(|buffer| core::ptr::eq(buffer, spare_at)) == Some(true));
+
+    flight_loop.stop_probe::<TunedLoop>();
+    let back = flight_loop.lend_probe_buffer(test_buffer());
+    check!(back.map(|buffer| core::ptr::eq(buffer, held_at)) == Some(true));
+}
+
 /// A VTOL's hover probe holds the one buffer, so a plane probe can't start until it stops.
 #[test]
 fn a_probe_on_other_loops_holds_the_buffer() {

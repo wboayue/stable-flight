@@ -1648,12 +1648,15 @@ impl<K: Side> Request<K> {
 /// # use stable_flight::guidance::copter::CopterGuidance;
 /// # use stable_flight::mixers::TableMixer;
 /// # use stable_flight::testing::{ConstantCommander, NullVehicle};
+/// use stable_flight::tuning::ProbeBuffer;
 /// use stable_flight::tuning::autotune::{Autotune, AutotuneEvent, Envelope, StagePlan};
 ///
 /// # fn fly(flight_loop: &mut FlightLoop<ConstantCommander, NullVehicle, CopterGuidance, CopterStabilizer, TableMixer<4>, ()>) {
 /// let mut autotune = Autotune::new(&StagePlan::copter_design_search(), Envelope::default())
 ///     .expect("valid plan");
-/// autotune.start(flight_loop).expect("armed");
+/// // Its probes record into a lent buffer; a board lends a `static` one.
+/// flight_loop.lend_probe_buffer(Box::leak(Box::new(ProbeBuffer::new())));
+/// autotune.start(flight_loop).expect("armed, with a probe buffer free");
 /// loop {
 ///     flight_loop.step(std::time::Duration::from_millis(4));
 ///     if let Some(event) = autotune.update(flight_loop, 0.004) {

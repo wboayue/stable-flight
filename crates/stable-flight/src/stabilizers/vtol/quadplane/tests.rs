@@ -250,6 +250,27 @@ fn probe_after(side: ProbedSide, then: &Setpoint) -> Option<ProbeStatus> {
     }
 }
 
+/// Stopping a probe on either side hands back its loop and the buffer it was lent.
+#[test]
+fn stopping_a_probe_hands_back_its_buffer() {
+    let mut stabilizer = QuadPlaneStabilizer::new(QuadPlaneStabilizerConfig::default());
+    let step = ProbeConfig::Step(crate::tuning::autotune::COPTER_RATE_STEP);
+
+    let buffer = test_buffer();
+    let lent_at: *const ProbeBuffer = buffer;
+    stabilizer.start_probe(TunedLoop::PitchRate, step, buffer);
+    let stopped = Tunable::<TunedLoop>::stop_probe(&mut stabilizer);
+    check!(stopped.as_ref().map(|stopped| stopped.target) == Some(TunedLoop::PitchRate));
+    check!(stopped.map(|stopped| core::ptr::eq(stopped.buffer, lent_at)) == Some(true));
+
+    let buffer = test_buffer();
+    let lent_at: *const ProbeBuffer = buffer;
+    stabilizer.start_probe(PlaneLoop::PitchRate, step, buffer);
+    let stopped = Tunable::<PlaneLoop>::stop_probe(&mut stabilizer);
+    check!(stopped.as_ref().map(|stopped| stopped.target) == Some(PlaneLoop::PitchRate));
+    check!(stopped.map(|stopped| core::ptr::eq(stopped.buffer, lent_at)) == Some(true));
+}
+
 /// A probe flies only while its side flies alone: the other side's setpoint, or a
 /// transition's blend, interrupts it.
 #[test]
