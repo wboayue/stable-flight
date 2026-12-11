@@ -287,10 +287,11 @@ A behavior only a simulator flight or the board has shown isn't verified.
   `stable_flight_mavlink::testing::MockConnection`. Mock other traits by hand (e.g.
   `MockRealFlightBridge`); `mockall` isn't a dependency.
 - A change that keeps existing airframes flying as before while changing a unit or a scale
-  (#448's pusher range) pins their old actuator commands in a test. A refactor of flight or
-  autotune logic meant to change nothing compares runs: a temporary `eprintln!` of each
-  autotune event and final config on `main` and the branch, stderr kept apart from stdout (the
-  harness's lines interleave), sorted, byte-identical (#828).
+  (#448's pusher range) pins their old actuator commands in a test. A refactor meant to change
+  no behavior compares sim runs on `main` and the branch: a temporary `eprintln!` of what it
+  touches (each tick's `TelemetryRecord` in `fly`'s callback; for autotune, each event and the
+  final config), stderr kept apart from stdout (the harness's lines interleave), sorted,
+  byte-identical (#828).
 - A test that guards a fix must fail without it: revert or mutate the fix locally, and say so in
   the PR. Commit or `git add` the fix before mutating it: `git checkout -- <file>` restores the
   index, so it wipes an unstaged fix along with the mutation. A check whose threshold reads the
@@ -423,8 +424,9 @@ file takes the level of its row; a new file takes its module's.
   (behavior):** (unchanged code and params fly differently: a new default, filter, or
   [control law](docs/glossary.md)); skip internal churn. A new
   crate's `[Unreleased]` is a feature summary until its first release, with no **Breaking**
-  marks. Once a link release is out, any message shape change bumps `PROTOCOL_VERSION`. After a rebase onto a `main` that
-  bumped it too, take the next number: Git merges the two bumps without a conflict (#828, #842).
+  marks. Once a link release is out, any message shape change bumps `PROTOCOL_VERSION`.
+  After a rebase onto a `main` that bumped it too, take the next number: Git merges two equal
+  bumps without a conflict (#828).
 - **New published crate:** inherits `[workspace.package]`, has its own `README.md` (absolute
   GitHub links; crates.io doesn't resolve relative ones) and `CHANGELOG.md`, and symlinks
   `LICENSE` (`ln -s ../../LICENSE`). Check with `cargo package -p <crate> --list`.
