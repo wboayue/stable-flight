@@ -2,7 +2,9 @@
 //! [`Probe`]. See the "Tuning" section on [`CopterStabilizer`].
 
 use crate::Vec3;
-use crate::tuning::{LoopSignals, Probe, ProbeConfig, ProbeStatus, Tunable};
+use crate::tuning::{
+    LoopSignals, Probe, ProbeBuffer, ProbeConfig, ProbeStatus, StoppedProbe, Tunable,
+};
 
 use super::{CopterStabilizer, CopterStabilizerConfig};
 use crate::controllers::Gains;
@@ -136,7 +138,7 @@ impl TunedLoop {
 }
 
 /// A tuning stage: the loop under test and its probe.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(super) struct Stage {
     pub(super) target: TunedLoop,
     pub(super) probe: Probe,
@@ -158,6 +160,15 @@ impl Stage {
             self.probe.status()
         }
     }
+
+    /// Its loop, last status, and buffer.
+    fn stop(self) -> StoppedProbe<TunedLoop> {
+        StoppedProbe {
+            target: self.target,
+            status: self.status(),
+            buffer: self.probe.into_buffer(),
+        }
+    }
 }
 
 impl Tunable<TunedLoop> for CopterStabilizer {
@@ -172,11 +183,13 @@ impl Tunable<TunedLoop> for CopterStabilizer {
     ///     CopterStabilizer, CopterStabilizerConfig, TunedLoop,
     /// };
     /// use stable_flight::tuning::autotune::COPTER_RATE_STEP;
-    /// use stable_flight::tuning::{ProbeConfig, ProbeStatus, Tunable};
+    /// use stable_flight::tuning::{ProbeBuffer, ProbeConfig, ProbeStatus, Tunable};
     /// use stable_flight::{RateSetpoint, Setpoint, Stabilizer, VehicleState};
     ///
     /// let mut stabilizer = CopterStabilizer::new(CopterStabilizerConfig::default());
-    /// stabilizer.start_probe(TunedLoop::RollRate, ProbeConfig::Step(COPTER_RATE_STEP));
+    /// let buffer = Box::leak(Box::new(ProbeBuffer::new()));
+    /// let step = ProbeConfig::Step(COPTER_RATE_STEP);
+    /// stabilizer.start_probe(TunedLoop::RollRate, step, buffer);
     ///
     /// // At rest with a zero rate setpoint: the step asks for 1 rad/s of roll, so the loop
     /// // pushes right.
@@ -185,17 +198,25 @@ impl Tunable<TunedLoop> for CopterStabilizer {
     /// assert!(output.moments.x > 0.0);
     ///
     /// assert!(matches!(stabilizer.probe(), Some((TunedLoop::RollRate, ProbeStatus::Running(_)))));
-    /// stabilizer.stop_probe(); // hands the roll rate loop back
+    /// // Hands the roll rate loop back, and the buffer for the next probe.
+    /// let stopped = stabilizer.stop_probe().expect("a probe was running");
     /// assert!(stabilizer.probe().is_none());
+    /// # let _ = stopped.buffer;
     /// ```
-    fn start_probe(&mut self, target: TunedLoop, config: ProbeConfig) {
-        self.stop_probe();
+    fn start_probe(
+        &mut self,
+        target: TunedLoop,
+        config: ProbeConfig,
+        buffer: &'static mut ProbeBuffer,
+    ) -> Option<StoppedProbe<TunedLoop>> {
+        let stopped = self.stop_probe();
         self.stage = Some(Stage {
             target,
-            probe: Probe::new(config),
+            probe: Probe::new(config, buffer),
             handed_back: false,
             interrupted: false,
         });
+        stopped
     }
 
     fn probe(&self) -> Option<(TunedLoop, ProbeStatus)> {
@@ -204,11 +225,9 @@ impl Tunable<TunedLoop> for CopterStabilizer {
             .map(|stage| (stage.target, stage.status()))
     }
 
-    fn stop_probe(&mut self) -> Option<(TunedLoop, ProbeStatus)> {
+    fn stop_probe(&mut self) -> Option<StoppedProbe<TunedLoop>> {
         self.hand_back();
-        self.stage
-            .take()
-            .map(|stage| (stage.target, stage.status()))
+        self.stage.take().map(Stage::stop)
     }
 }
 
@@ -257,6 +276,15 @@ impl CopterStabilizer {
             stage.interrupted = true;
             self.hand_back();
         }
+    }
+
+    /// Ends any stage as interrupted, finished or not: priming (re-arming) ends it. The stage
+    /// stays, holding its buffer, until [`stop_probe`](Tunable::stop_probe).
+    pub(super) fn end_stage(&mut self) {
+        if let Some(stage) = &mut self.stage {
+            stage.interrupted = true;
+        }
+        self.hand_back();
     }
 
     /// Ends a running angle or heading stage as interrupted (its loop is idle on a rate tick).

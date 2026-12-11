@@ -46,6 +46,11 @@ fn each_report_reads_as_text() {
             "AutoTune: already running",
         ),
         (
+            AutotuneProgress::Refused(StartError::NoProbeBuffer),
+            MAV_SEVERITY_WARNING,
+            "AutoTune: not started: no probe buffer",
+        ),
+        (
             AutotuneProgress::StageStarted(pitch),
             MAV_SEVERITY_INFO,
             "AutoTune: 3/9 pitch rate",

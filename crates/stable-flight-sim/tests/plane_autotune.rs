@@ -341,6 +341,7 @@ where
     }
     let start = side(flight_loop);
     let start_altitude_m = flight_loop.state().position_m.z;
+    flight_loop.lend_probe_buffer(Box::leak(Box::default()));
     let mut autotune = PlaneAutotune::new(plan, envelope).expect("valid plan");
     autotune.start(flight_loop).expect("armed");
     let (mut events, mut max_sink_m, mut turned) = (Vec::new(), 0.0f32, false);

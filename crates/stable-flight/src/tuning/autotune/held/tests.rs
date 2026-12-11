@@ -11,6 +11,7 @@ use crate::mixers::TableMixer;
 use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use crate::testing::NullVehicle;
 use crate::tuning::autotune::{AutotuneAbort, AutotuneStatus, Envelope, StagePlan};
+use crate::tuning::probe::test_buffer;
 use crate::{AttitudeCommand, Command, ControlInput, VehicleState};
 
 const DT: f32 = 0.004;
@@ -62,6 +63,7 @@ fn hovering(armed: bool) -> (TestLoop, Rc<Cell<Command>>, Autotune) {
         TableMixer::quad_x(),
         (),
     );
+    flight_loop.lend_probe_buffer(test_buffer());
     flight_loop.prime();
     tick(&mut flight_loop);
     let autotune =

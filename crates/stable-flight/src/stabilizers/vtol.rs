@@ -6,7 +6,7 @@ use crate::controllers::InvalidConfig;
 use crate::params::{ParamError, Params, locate};
 use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, TunedLoop};
 use crate::stabilizers::plane::{PlaneLoop, PlaneStabilizer, PlaneStabilizerConfig};
-use crate::tuning::{ProbeConfig, ProbeStatus, Tunable};
+use crate::tuning::{ProbeBuffer, ProbeConfig, ProbeStatus, StoppedProbe, Tunable};
 use crate::{Configurable, ControlOutput, Saturation, Setpoint, Stabilizer, VehicleState, View};
 use nalgebra::UnitQuaternion;
 
@@ -181,15 +181,20 @@ impl Params for TailsitterStabilizer {
 
 /// Hover probes, on the hover side in its view: they fly only while the hover side does.
 impl Tunable<TunedLoop> for TailsitterStabilizer {
-    fn start_probe(&mut self, target: TunedLoop, config: ProbeConfig) {
-        self.hover.start_probe(target, config);
+    fn start_probe(
+        &mut self,
+        target: TunedLoop,
+        config: ProbeConfig,
+        buffer: &'static mut ProbeBuffer,
+    ) -> Option<StoppedProbe<TunedLoop>> {
+        self.hover.start_probe(target, config, buffer)
     }
 
     fn probe(&self) -> Option<(TunedLoop, ProbeStatus)> {
         self.hover.probe()
     }
 
-    fn stop_probe(&mut self) -> Option<(TunedLoop, ProbeStatus)> {
+    fn stop_probe(&mut self) -> Option<StoppedProbe<TunedLoop>> {
         self.hover.stop_probe()
     }
 
@@ -202,15 +207,20 @@ impl Tunable<TunedLoop> for TailsitterStabilizer {
 /// Plane probes, on the plane side: they fly only while it does, and a transition ramp
 /// interrupts them.
 impl Tunable<PlaneLoop> for TailsitterStabilizer {
-    fn start_probe(&mut self, target: PlaneLoop, config: ProbeConfig) {
-        self.plane.start_probe(target, config);
+    fn start_probe(
+        &mut self,
+        target: PlaneLoop,
+        config: ProbeConfig,
+        buffer: &'static mut ProbeBuffer,
+    ) -> Option<StoppedProbe<PlaneLoop>> {
+        self.plane.start_probe(target, config, buffer)
     }
 
     fn probe(&self) -> Option<(PlaneLoop, ProbeStatus)> {
         self.plane.probe()
     }
 
-    fn stop_probe(&mut self) -> Option<(PlaneLoop, ProbeStatus)> {
+    fn stop_probe(&mut self) -> Option<StoppedProbe<PlaneLoop>> {
         self.plane.stop_probe()
     }
 }

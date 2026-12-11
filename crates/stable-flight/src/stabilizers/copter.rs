@@ -414,10 +414,12 @@ impl Stabilizer for CopterStabilizer {
 
     /// Clears the body-rate, attitude, and yaw controller state (integrals and derivative
     /// history) and the gyro filters, so control after arming starts from zero, and ends any
-    /// tuning stage. The [`yaw_trim`](BodyRateControllerConfig::yaw_trim) is config, so the
-    /// first liftoff after arming starts from it.
+    /// tuning stage as interrupted (it keeps its buffer until
+    /// [`stop_probe`](crate::tuning::Tunable::stop_probe)). The
+    /// [`yaw_trim`](BodyRateControllerConfig::yaw_trim) is config, so the first liftoff after
+    /// arming starts from it.
     fn prime(&mut self, _state: &VehicleState) {
-        self.stage = None;
+        self.end_stage();
         self.clipped = Clipped::default();
         self.last_moments = Vec3::zeros();
         self.gyro_filters = Default::default();

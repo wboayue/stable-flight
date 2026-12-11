@@ -9,7 +9,7 @@ use core::time::Duration;
 
 use crate::controllers::InvalidConfig;
 use crate::params::{ParamError, Params, locate};
-use crate::tuning::{ProbeConfig, ProbeStatus, Tunable};
+use crate::tuning::{NoProbeBuffer, ProbeBuffer, ProbeConfig, ProbeStatus, Tunable};
 use crate::{
     ActuatorCommand, AttitudeSetpoint, Commander, Configurable, ControlOutput, FlightModeReport,
     Guidance, Mixer, Saturation, Setpoint, Stabilizer, TelemetryPublisher, TelemetryRecord,
@@ -96,6 +96,9 @@ pub struct FlightLoop<C, V, G, S, M, T> {
     next_tick: u32,
     /// The previous tick's [`TelemetryRecord::time`]; `None` before the first tick.
     time: Option<Duration>,
+    /// The buffer lent for the stabilizer's probes, while no probe holds it
+    /// ([`lend_probe_buffer`](Self::lend_probe_buffer)).
+    probe_buffer: Option<&'static mut ProbeBuffer>,
 }
 
 impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T>
@@ -131,6 +134,7 @@ where
             }),
             next_tick: 0,
             time: None,
+            probe_buffer: None,
         }
     }
 
@@ -528,17 +532,76 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
 /// Autotune stages on a [`Tunable`] stabilizer, between ticks; forwarded so the loop hands out
 /// no `&mut` to its components.
 impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
-    /// Starts a probe on one of the stabilizer's loops, from the next tick
-    /// ([`Tunable::start_probe`]).
+    /// Lends the loop the buffer its stabilizer's probes record into, held for as long as the
+    /// loop runs: lend one where autotune is wired, and only there ([`ProbeBuffer`]). Each
+    /// [`start_probe`](Self::start_probe) moves it into the probe, and
+    /// [`stop_probe`](Self::stop_probe) takes it back. Returns the buffer lent before, if the
+    /// loop held it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use stable_flight::{FlightLoop, guidance::copter::{CopterGuidance, CopterGuidanceConfig}};
+    /// # use stable_flight::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, TunedLoop};
+    /// # use stable_flight::mixers::TableMixer;
+    /// # use stable_flight::testing::{ConstantCommander, NullVehicle};
+    /// use stable_flight::tuning::{NoProbeBuffer, ProbeBuffer, ProbeConfig};
+    /// use stable_flight::tuning::autotune::COPTER_RATE_STEP;
+    ///
+    /// # let mut flight_loop = FlightLoop::new(
+    /// #     ConstantCommander::default(),
+    /// #     NullVehicle::default(),
+    /// #     CopterGuidance::new(CopterGuidanceConfig::default()),
+    /// #     CopterStabilizer::new(CopterStabilizerConfig::default()),
+    /// #     TableMixer::quad_x(),
+    /// #     (),
+    /// # );
+    /// let step = ProbeConfig::Step(COPTER_RATE_STEP);
+    /// assert_eq!(flight_loop.start_probe(TunedLoop::RollRate, step), Err(NoProbeBuffer));
+    ///
+    /// flight_loop.lend_probe_buffer(Box::leak(Box::new(ProbeBuffer::new())));
+    /// assert_eq!(flight_loop.start_probe(TunedLoop::RollRate, step), Ok(()));
+    /// ```
+    pub fn lend_probe_buffer(
+        &mut self,
+        buffer: &'static mut ProbeBuffer,
+    ) -> Option<&'static mut ProbeBuffer> {
+        self.probe_buffer.replace(buffer)
+    }
+
+    /// Whether a probe can start: a buffer is lent and no probe holds it.
+    pub fn probe_buffer_free(&self) -> bool {
+        self.probe_buffer.is_some()
+    }
+
+    /// Starts a probe on one of the stabilizer's loops, from the next tick, recording into the
+    /// lent buffer ([`Tunable::start_probe`]). A probe on the same loops is stopped first.
+    ///
+    /// # Errors
+    ///
+    /// [`NoProbeBuffer`] when no buffer is free: none was lent, or a probe on the
+    /// stabilizer's other loops holds it.
     ///
     /// # Panics
     ///
     /// If `config` is invalid ([`ProbeConfig::validate`]).
-    pub fn start_probe<L: Copy>(&mut self, target: L, config: ProbeConfig)
+    pub fn start_probe<L: Copy>(
+        &mut self,
+        target: L,
+        config: ProbeConfig,
+    ) -> Result<(), NoProbeBuffer>
     where
         S: Tunable<L>,
     {
-        self.stabilizer.start_probe(target, config);
+        // Stopped, a probe on these loops gives back the buffer it holds.
+        self.stop_probe::<L>();
+        let buffer = self.probe_buffer.take().ok_or(NoProbeBuffer)?;
+        // Nothing to replace now; a replaced probe's buffer would come back here.
+        self.probe_buffer = self
+            .stabilizer
+            .start_probe(target, config, buffer)
+            .map(|stopped| stopped.buffer);
+        Ok(())
     }
 
     /// The stabilizer's current probe on its `L` loops, if any ([`Tunable::probe`]).
@@ -549,13 +612,15 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
         self.stabilizer.probe()
     }
 
-    /// Ends the probe on the stabilizer's `L` loops and hands its loop back
-    /// ([`Tunable::stop_probe`]).
+    /// Ends the probe on the stabilizer's `L` loops, hands its loop back, and takes back its
+    /// buffer ([`Tunable::stop_probe`]). Returns the loop and its last status.
     pub fn stop_probe<L: Copy>(&mut self) -> Option<(L, ProbeStatus)>
     where
         S: Tunable<L>,
     {
-        self.stabilizer.stop_probe()
+        let stopped = self.stabilizer.stop_probe()?;
+        self.probe_buffer = Some(stopped.buffer);
+        Some((stopped.target, stopped.status))
     }
 }
 

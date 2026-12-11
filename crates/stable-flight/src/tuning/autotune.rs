@@ -1289,8 +1289,9 @@ pub enum AutotuneAbort {
     Stalled,
     /// The probe gave up.
     Probe(ProbeAbort),
-    /// The stabilizer idled the loop under test (e.g. a rate setpoint), or the probe was
-    /// stopped from outside.
+    /// The stabilizer idled the loop under test (e.g. a rate setpoint), the probe was stopped
+    /// from outside, or it couldn't start: a probe on the stabilizer's other loops held the
+    /// [`ProbeBuffer`](crate::tuning::ProbeBuffer).
     Interrupted,
     /// The stabilizer rejected the tuned config.
     Rejected,
@@ -1476,6 +1477,9 @@ pub enum StartError {
     NotArmed,
     /// A run is already in progress.
     Running,
+    /// No [`ProbeBuffer`](crate::tuning::ProbeBuffer) is free for the run's probes: none was
+    /// lent ([`FlightLoop::lend_probe_buffer`]), or a probe holds it.
+    NoProbeBuffer,
 }
 
 impl fmt::Display for StartError {
@@ -1483,6 +1487,7 @@ impl fmt::Display for StartError {
         f.write_str(match self {
             Self::NotArmed => "not armed",
             Self::Running => "already running",
+            Self::NoProbeBuffer => "no probe buffer free",
         })
     }
 }
@@ -1780,7 +1785,8 @@ impl<K: Side> Supervisor<K> {
     ///
     /// # Errors
     ///
-    /// [`StartError::NotArmed`] unless the last tick was armed; [`StartError::Running`]
+    /// [`StartError::NotArmed`] unless the last tick was armed; [`StartError::NoProbeBuffer`]
+    /// unless the loop has a probe buffer free; [`StartError::Running`]
     /// while a run is in progress.
     pub fn start<C, V, G, S: SideTunable<K>, M, T>(
         &mut self,
@@ -1791,6 +1797,9 @@ impl<K: Side> Supervisor<K> {
         }
         if !flight_loop.armed() {
             return Err(StartError::NotArmed);
+        }
+        if !flight_loop.probe_buffer_free() {
+            return Err(StartError::NoProbeBuffer);
         }
         let config = *flight_loop.stabilizer().config().side();
         self.run_start = Some(config);
@@ -2263,7 +2272,10 @@ impl<K: Side> Supervisor<K> {
                 return Some(self.fail(flight_loop, stage, AutotuneAbort::Rejected));
             }
             let probed = K::probed_loop(self.target(stage), &request.probe);
-            flight_loop.start_probe(probed, request.probe);
+            if flight_loop.start_probe(probed, request.probe).is_err() {
+                // A probe on the other side's loops took the buffer since the run started.
+                return Some(self.fail(flight_loop, stage, AutotuneAbort::Interrupted));
+            }
             self.phase = Phase::Probing {
                 stage,
                 candidate: request.gains.is_some(),

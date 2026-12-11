@@ -430,6 +430,8 @@ fn main() -> ExitCode {
 
     let mut flight_loop =
         FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, telemetry);
+    // Autotune runs here: lend its probes their buffer.
+    flight_loop.lend_probe_buffer(Box::leak(Box::default()));
 
     let defaults = ParamSnapshot::of(&flight_loop);
     for (name, value) in &args.params {

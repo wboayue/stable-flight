@@ -24,7 +24,7 @@
 use nalgebra::UnitQuaternion;
 
 use crate::controllers::InvalidConfig;
-use crate::tuning::{ProbeConfig, ProbeStatus, Tunable};
+use crate::tuning::{ProbeBuffer, ProbeConfig, ProbeStatus, StoppedProbe, Tunable};
 use crate::{
     Configurable, ControlInput, ControlOutput, CruiseOutput, FlightModeReport, FlightRegime,
     Guidance, Saturation, Setpoint, Stabilizer, VehicleState, WindEstimate,
@@ -215,15 +215,20 @@ impl<T: Configurable> Configurable for View<T> {
 }
 
 impl<L: Copy, S: Tunable<L>> Tunable<L> for View<S> {
-    fn start_probe(&mut self, target: L, config: ProbeConfig) {
-        self.inner.start_probe(target, config);
+    fn start_probe(
+        &mut self,
+        target: L,
+        config: ProbeConfig,
+        buffer: &'static mut ProbeBuffer,
+    ) -> Option<StoppedProbe<L>> {
+        self.inner.start_probe(target, config, buffer)
     }
 
     fn probe(&self) -> Option<(L, ProbeStatus)> {
         self.inner.probe()
     }
 
-    fn stop_probe(&mut self) -> Option<(L, ProbeStatus)> {
+    fn stop_probe(&mut self) -> Option<StoppedProbe<L>> {
         self.inner.stop_probe()
     }
 

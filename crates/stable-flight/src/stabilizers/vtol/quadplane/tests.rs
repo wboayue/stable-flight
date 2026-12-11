@@ -6,6 +6,7 @@ use crate::controllers::RateGains;
 use crate::guidance::vtol::{QuadPlaneGuidance, QuadPlaneGuidanceConfig};
 use crate::stabilizers::copter::TunedLoop;
 use crate::tuning::ProbeStatus;
+use crate::tuning::probe::test_buffer;
 use crate::{AttitudeSetpoint, BlendSetpoint, BodyRateSetpoint, PlaneSetpoint};
 
 const DT: f32 = 0.004;
@@ -236,13 +237,13 @@ fn probe_after(side: ProbedSide, then: &Setpoint) -> Option<ProbeStatus> {
     match side {
         ProbedSide::Hover => {
             stabilizer.stabilize(DT, &Setpoint::Attitude(hover_attitude()), &state);
-            stabilizer.start_probe(TunedLoop::RollRate, step);
+            stabilizer.start_probe(TunedLoop::RollRate, step, test_buffer());
             stabilizer.stabilize(DT, then, &state);
             Tunable::<TunedLoop>::probe(&stabilizer).map(|(_, status)| status)
         }
         ProbedSide::Plane => {
             stabilizer.stabilize(DT, &Setpoint::Plane(plane_attitude()), &state);
-            stabilizer.start_probe(PlaneLoop::RollRate, step);
+            stabilizer.start_probe(PlaneLoop::RollRate, step, test_buffer());
             stabilizer.stabilize(DT, then, &state);
             Tunable::<PlaneLoop>::probe(&stabilizer).map(|(_, status)| status)
         }
