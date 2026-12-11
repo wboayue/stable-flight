@@ -58,7 +58,8 @@ each lesson goes. It writes nothing until the maintainer approves the proposal.
 4. **Propose** one table, a row per lesson: the lesson, its evidence (what happened, with
    `#n`), its home, and the edit in a line or two. Mark rows that grow AGENTS.md.
 5. **Apply on the go:**
-   - Repo edits: one worktree, one docs PR. A docs-only PR stating no measured or flight facts gets the review lenses only;
-     one stating such facts gets a verifier (**Builder and verifier** in AGENTS.md).
+   - Repo edits: one worktree, one docs PR. A docs-only PR stating no measured or flight facts
+     gets the review lenses only; one stating such facts gets a verifier (**Builder and
+     verifier** in AGENTS.md).
    - Memory: write or update the file, then its one-line pointer in `MEMORY.md`.
    - Issues: file with the task template; link them from the table.
