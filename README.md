@@ -57,7 +57,7 @@ flowchart LR
     bridge <-->|"MAVLink v2<br/>UDP 14550"| gcs["QGroundControl<br/>or offboard app"]
 ```
 
-`link_pilot` can take the bridge's place for scripted link flights. On a board, sensor and ESC drivers take RealFlight's place, and the link runs over USB or a UART (planned).
+`link_pilot` can take the bridge's place for scripted link flights. On a board, sensor and ESC drivers take RealFlight's place, and the link runs over USB (built for the ARK FPV, its bench check pending, [#155](https://github.com/wboayue/stable-flight/issues/155)) or a UART (planned).
 
 ## Crates
 
@@ -79,7 +79,7 @@ Board firmware lives outside the workspace, one nested workspace per board:
 
 | Board | Firmware | Status |
 |---|---|---|
-| [ARK FPV](https://arkelectron.com/product/ark-fpv/) (STM32H743) | [`firmware/ark-fpv`](firmware/ark-fpv) | Stub, does not fly: runs `FlightLoop` at 250 Hz on RTIC 2 with placeholder inputs; no sensors, motors, or link yet |
+| [ARK FPV](https://arkelectron.com/product/ark-fpv/) (STM32H743) | [`firmware/ark-fpv`](firmware/ark-fpv) | Stub, does not fly: runs `FlightLoop` at 250 Hz on RTIC 2 with placeholder inputs; no sensors or motors yet; the USB link is built, its bench check pending ([#155](https://github.com/wboayue/stable-flight/issues/155)) |
 
 ## Supported Simulators
 

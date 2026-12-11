@@ -25,7 +25,19 @@ translates to MAVLink in `std` code.
 |---|---|
 | Tests | `loopback::Loopback` (`testing` feature) |
 | SITL flight controller and bridge on one host | `udp::UdpLink` (`std` feature) |
-| Real board (planned) | USB-CDC, then a TELEM UART ([#155](https://github.com/wboayue/stable-flight/issues/155)) |
+| Board (ARK FPV, USB) | `stream::QueueRx`/`QueueTx` over the board's USB-CDC port ([`firmware/ark-fpv`](../../firmware/ark-fpv/README.md); bench check pending, [#155](https://github.com/wboayue/stable-flight/issues/155)) |
+| Bridge to a board | `serial::SerialLink` (`serial` feature), the board's USB port or a UART |
+
+A byte stream (USB-CDC, a UART, a serial port) carries frames back to back, so its receiver
+collects bytes up to each `0x00` (`stream::FrameReader`); COBS keeps `0x00` out of a frame, so
+a receiver that joins mid-frame or loses bytes resyncs at the next delimiter, and a run past
+`MAX_FRAME_LEN` without one is dropped. On the board, the flight task and the USB task share
+only two SPSC queues of whole frames (`stream::FrameQueues`): the flight task's `try_recv` and
+`send` never wait on the bus, and a full transmit queue drops the newest frame, counted in
+`LinkPublisher::send_errors` (and `LinkHealth`), since an SPSC producer can't drop the oldest.
+A UART on TELEM is the same queues behind another I/O task. The bridge's `SerialLink` reads and
+writes in its own threads for the same reason, and reopens a port that goes away (the board
+replugged or rebooted).
 
 On the flight controller, reading the link is separate from commanding: `UplinkRouter` drains
 `LinkRx` between ticks and routes each uplink to a bounded queue (params to the `ParamServer`,
