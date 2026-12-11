@@ -2,6 +2,7 @@ use assert2::{assert, check};
 
 use super::*;
 use crate::tuning::plant::{Wing, wing_config};
+use crate::tuning::probe::test_buffer;
 use crate::tuning::{Measurement, StepConfig};
 use crate::{BodyRateSetpoint, PlaneSetpoint, Setpoint, Stabilizer, Vec3, VehicleState};
 
@@ -53,7 +54,7 @@ fn a_step_replaces_its_loops_setpoint() {
     ] {
         let mut stabilizer = PlaneStabilizer::new(wing_config());
         let mut wing = Wing::default();
-        stabilizer.start_probe(target, step_for(target));
+        stabilizer.start_probe(target, step_for(target), test_buffer());
         let moments = tick(&mut stabilizer, &mut wing, &level());
         let axis = target.axis();
         check!(moments[axis] > 0.0, "{target:?} pushes its axis");
@@ -71,7 +72,7 @@ fn each_step_measures_its_loops_response() {
     ] {
         let mut stabilizer = PlaneStabilizer::new(wing_config());
         let mut wing = Wing::default();
-        stabilizer.start_probe(target, step_for(target));
+        stabilizer.start_probe(target, step_for(target), test_buffer());
         for _ in 0..(2.5 / DT) as usize {
             tick(&mut stabilizer, &mut wing, &level());
         }
@@ -94,7 +95,7 @@ fn each_step_measures_its_loops_response() {
 fn a_finished_step_hands_its_loop_back() {
     let mut stabilizer = PlaneStabilizer::new(wing_config());
     let mut wing = Wing::default();
-    stabilizer.start_probe(PlaneLoop::Roll, step_for(PlaneLoop::Roll));
+    stabilizer.start_probe(PlaneLoop::Roll, step_for(PlaneLoop::Roll), test_buffer());
     for _ in 0..(2.5 / DT) as usize {
         tick(&mut stabilizer, &mut wing, &level());
     }
@@ -120,7 +121,7 @@ fn a_step_counts_the_ticks_its_loop_clipped() {
         settle_band: 0.1,
         filter_hz: 0.0,
     };
-    stabilizer.start_probe(PlaneLoop::RollRate, ProbeConfig::Step(step));
+    stabilizer.start_probe(PlaneLoop::RollRate, ProbeConfig::Step(step), test_buffer());
     for _ in 0..(1.5 / DT) as usize {
         tick(&mut stabilizer, &mut wing, &level());
     }
@@ -140,7 +141,7 @@ fn rate_setpoints_interrupt_angle_stages_only() {
     ] {
         let mut stabilizer = PlaneStabilizer::new(wing_config());
         let mut wing = Wing::default();
-        stabilizer.start_probe(target, step_for(target));
+        stabilizer.start_probe(target, step_for(target), test_buffer());
         tick(&mut stabilizer, &mut wing, &rates());
         let status = status(&stabilizer).map(|(_, status)| status);
         check!(
@@ -161,7 +162,11 @@ fn leaving_the_plane_side_interrupts_any_stage() {
     for (case, setpoint) in [("transition", transition), ("hover", hover)] {
         let mut stabilizer = PlaneStabilizer::new(wing_config());
         let mut wing = Wing::default();
-        stabilizer.start_probe(PlaneLoop::RollRate, step_for(PlaneLoop::RollRate));
+        stabilizer.start_probe(
+            PlaneLoop::RollRate,
+            step_for(PlaneLoop::RollRate),
+            test_buffer(),
+        );
         tick(&mut stabilizer, &mut wing, &setpoint);
         check!(
             status(&stabilizer) == Some((PlaneLoop::RollRate, ProbeStatus::Interrupted)),
@@ -177,9 +182,13 @@ fn leaving_the_plane_side_interrupts_any_stage() {
 fn starting_a_stage_ends_the_running_one() {
     let mut stabilizer = PlaneStabilizer::new(wing_config());
     let mut wing = Wing::default();
-    stabilizer.start_probe(PlaneLoop::Roll, step_for(PlaneLoop::Roll));
+    stabilizer.start_probe(PlaneLoop::Roll, step_for(PlaneLoop::Roll), test_buffer());
     tick(&mut stabilizer, &mut wing, &level());
-    stabilizer.start_probe(PlaneLoop::PitchRate, step_for(PlaneLoop::PitchRate));
+    stabilizer.start_probe(
+        PlaneLoop::PitchRate,
+        step_for(PlaneLoop::PitchRate),
+        test_buffer(),
+    );
     assert!(matches!(
         status(&stabilizer),
         Some((PlaneLoop::PitchRate, ProbeStatus::Running(_)))
@@ -190,23 +199,33 @@ fn starting_a_stage_ends_the_running_one() {
 fn stop_reports_the_last_status_and_ends_the_stage() {
     let mut stabilizer = PlaneStabilizer::new(wing_config());
     let mut wing = Wing::default();
-    stabilizer.start_probe(PlaneLoop::Pitch, step_for(PlaneLoop::Pitch));
+    stabilizer.start_probe(PlaneLoop::Pitch, step_for(PlaneLoop::Pitch), test_buffer());
     tick(&mut stabilizer, &mut wing, &level());
     let stopped = Tunable::<PlaneLoop>::stop_probe(&mut stabilizer);
     check!(matches!(
         stopped,
-        Some((PlaneLoop::Pitch, ProbeStatus::Running(_)))
+        Some(StoppedProbe {
+            target: PlaneLoop::Pitch,
+            status: ProbeStatus::Running(_),
+            ..
+        })
     ));
     check!(status(&stabilizer).is_none());
     check!(Tunable::<PlaneLoop>::stop_probe(&mut stabilizer).is_none());
 }
 
+/// Priming (re-arming) ends the stage as interrupted; stopping it afterwards hands back the
+/// buffer it held.
 #[test]
-fn prime_ends_the_stage() {
+fn prime_ends_the_stage_and_keeps_its_buffer() {
     let mut stabilizer = PlaneStabilizer::new(wing_config());
-    stabilizer.start_probe(PlaneLoop::Roll, step_for(PlaneLoop::Roll));
+    let buffer = test_buffer();
+    let lent: *const ProbeBuffer = buffer;
+    stabilizer.start_probe(PlaneLoop::Roll, step_for(PlaneLoop::Roll), buffer);
     stabilizer.prime(&VehicleState::default());
-    check!(status(&stabilizer).is_none());
+    check!(status(&stabilizer) == Some((PlaneLoop::Roll, ProbeStatus::Interrupted)));
+    let stopped = stabilizer.stop_probe();
+    check!(stopped.is_some_and(|stopped| core::ptr::eq(stopped.buffer, lent)));
 }
 
 #[test]
@@ -225,4 +244,14 @@ fn gains_read_and_set_the_loops_axis() {
     check!(config.time_constant_s.x == 0.7);
     check!(PlaneLoop::RollRate.gains(&config) == gains);
     check!(PlaneLoop::Pitch.gains(&config) != gains);
+}
+
+/// Most a stabilizer may take, in bytes: its loops and filters, with no probe memory, which is
+/// lent ([`ProbeBuffer`]). An identification's window inline would be 27 KB.
+const MAX_STABILIZER_BYTES: usize = 1024;
+
+/// The stabilizer holds no probe window: a probe records into a lent buffer.
+#[test]
+fn holds_no_probe_window() {
+    check!(core::mem::size_of::<PlaneStabilizer>() <= MAX_STABILIZER_BYTES);
 }

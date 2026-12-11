@@ -6,6 +6,7 @@ use crate::stabilizers::copter::CopterStabilizerConfig;
 use crate::tuning::Measurement;
 use crate::tuning::autotune::{COPTER_IDENTIFY, COPTER_RATE_STEP, COPTER_TILT_STEP};
 use crate::tuning::plant::{Axes, PlantParams};
+use crate::tuning::probe::test_buffer;
 use crate::tuning::{IdentifyProbe, ProbeAbort, StepAbort, StepConfig};
 use crate::{AttitudeSetpoint, ControlOutput, RateSetpoint, Setpoint, Stabilizer, Vec2, Vec3};
 
@@ -105,7 +106,11 @@ fn stop_hands_back_only_the_tested_loop() {
     for _ in 0..100 {
         tick(&mut stabilizer, &mut axes, &level());
     }
-    stabilizer.start_probe(TunedLoop::RollRate, ProbeConfig::Step(COPTER_RATE_STEP));
+    stabilizer.start_probe(
+        TunedLoop::RollRate,
+        ProbeConfig::Step(COPTER_RATE_STEP),
+        test_buffer(),
+    );
     for _ in 0..20 {
         tick(&mut stabilizer, &mut axes, &level());
     }
@@ -117,7 +122,11 @@ fn stop_hands_back_only_the_tested_loop() {
 
     check!(matches!(
         stopped,
-        Some((TunedLoop::RollRate, ProbeStatus::Running(_)))
+        Some(StoppedProbe {
+            target: TunedLoop::RollRate,
+            status: ProbeStatus::Running(_),
+            ..
+        })
     ));
     check!(stabilizer.probe() == None);
     check!(stabilizer.attitude == attitude);
@@ -132,8 +141,16 @@ fn stop_hands_back_only_the_tested_loop() {
 #[test]
 fn starting_a_stage_hands_back_the_running_one() {
     let mut stabilizer = CopterStabilizer::new(config());
-    stabilizer.start_probe(TunedLoop::RollRate, ProbeConfig::Step(COPTER_RATE_STEP));
-    stabilizer.start_probe(TunedLoop::PitchRate, ProbeConfig::Step(COPTER_RATE_STEP));
+    stabilizer.start_probe(
+        TunedLoop::RollRate,
+        ProbeConfig::Step(COPTER_RATE_STEP),
+        test_buffer(),
+    );
+    stabilizer.start_probe(
+        TunedLoop::PitchRate,
+        ProbeConfig::Step(COPTER_RATE_STEP),
+        test_buffer(),
+    );
 
     let mut state = crate::VehicleState::default();
     state.angular_velocity_radps.x = 0.5;
@@ -167,7 +184,7 @@ fn rate_ticks_interrupt_angle_stages_only() {
     for (target, interrupted) in cases {
         let mut stabilizer = CopterStabilizer::new(config());
         let mut axes = axes(0.0);
-        stabilizer.start_probe(target, ProbeConfig::Step(step_for(target)));
+        stabilizer.start_probe(target, ProbeConfig::Step(step_for(target)), test_buffer());
         for _ in 0..10 {
             tick(&mut stabilizer, &mut axes, &level());
         }
@@ -187,13 +204,35 @@ fn rate_ticks_interrupt_angle_stages_only() {
     }
 }
 
-/// Priming (re-arming) ends any stage.
+/// Priming (re-arming) ends any stage as interrupted, running or finished; stopping it
+/// afterwards hands back the buffer it held.
 #[test]
-fn prime_ends_the_stage() {
-    let mut stabilizer = CopterStabilizer::new(config());
-    stabilizer.start_probe(TunedLoop::Roll, ProbeConfig::Step(COPTER_TILT_STEP));
-    stabilizer.prime(&crate::VehicleState::default());
-    assert!(stabilizer.probe() == None);
+fn prime_ends_the_stage_and_keeps_its_buffer() {
+    // (case, ticks rolling the wrong way before the prime: 50 abort the step)
+    for (case, reversed_ticks) in [("running", 0), ("aborted", 50)] {
+        let mut stabilizer = CopterStabilizer::new(config());
+        let buffer = test_buffer();
+        let lent: *const ProbeBuffer = buffer;
+        let step = ProbeConfig::Step(COPTER_RATE_STEP);
+        stabilizer.start_probe(TunedLoop::RollRate, step, buffer);
+        let rate = Setpoint::Rate(RateSetpoint::default());
+        stabilizer.stabilize(DT, &rate, &crate::VehicleState::default());
+        let mut reversed = crate::VehicleState::default();
+        reversed.angular_velocity_radps.x = -COPTER_RATE_STEP.amplitude;
+        for _ in 0..reversed_ticks {
+            stabilizer.stabilize(DT, &rate, &reversed);
+        }
+
+        stabilizer.prime(&crate::VehicleState::default());
+
+        let interrupted = Some((TunedLoop::RollRate, ProbeStatus::Interrupted));
+        check!(stabilizer.probe() == interrupted, "{case}");
+        let stopped = stabilizer.stop_probe();
+        check!(
+            stopped.is_some_and(|stopped| core::ptr::eq(stopped.buffer, lent)),
+            "{case}"
+        );
+    }
 }
 
 /// An aborted stage hands its loop back at once; stopping it afterwards returns the abort and
@@ -201,7 +240,11 @@ fn prime_ends_the_stage() {
 #[test]
 fn an_aborted_stage_is_handed_back_and_stop_reports_it() {
     let mut stabilizer = CopterStabilizer::new(config());
-    stabilizer.start_probe(TunedLoop::RollRate, ProbeConfig::Step(COPTER_RATE_STEP));
+    stabilizer.start_probe(
+        TunedLoop::RollRate,
+        ProbeConfig::Step(COPTER_RATE_STEP),
+        test_buffer(),
+    );
     let rate = Setpoint::Rate(RateSetpoint::default());
     stabilizer.stabilize(DT, &rate, &crate::VehicleState::default());
 
@@ -217,7 +260,8 @@ fn an_aborted_stage_is_handed_back_and_stop_reports_it() {
     ));
     check!(stabilizer.probe() == aborted);
 
-    check!(stabilizer.stop_probe() == aborted);
+    let stopped = stabilizer.stop_probe();
+    check!(stopped.map(|stopped| (stopped.target, stopped.status)) == aborted);
     check!(stabilizer.probe() == None);
 }
 
@@ -294,7 +338,7 @@ fn a_step_replaces_the_loops_setpoint() {
     ];
     for (target, setpoint, direct) in cases {
         let mut stabilizer = CopterStabilizer::new(config);
-        stabilizer.start_probe(target, ProbeConfig::Step(step_for(target)));
+        stabilizer.start_probe(target, ProbeConfig::Step(step_for(target)), test_buffer());
         let mut reference = CopterStabilizer::new(config);
 
         let output = stabilizer.stabilize(DT, &setpoint, &state);
@@ -333,7 +377,7 @@ fn each_step_measures_its_loops_response() {
         for _ in 0..(3.0 / DT) as usize {
             tick(&mut stabilizer, &mut axes, &level());
         }
-        stabilizer.start_probe(target, ProbeConfig::Step(step_for(target)));
+        stabilizer.start_probe(target, ProbeConfig::Step(step_for(target)), test_buffer());
 
         fly_stage(&mut stabilizer, &mut axes, &level(), 2.0);
 
@@ -365,7 +409,11 @@ fn a_step_hands_back_keeping_the_integral() {
     for _ in 0..(3.0 / DT) as usize {
         tick(&mut stabilizer, &mut axes, &level());
     }
-    stabilizer.start_probe(TunedLoop::YawRate, ProbeConfig::Step(COPTER_RATE_STEP));
+    stabilizer.start_probe(
+        TunedLoop::YawRate,
+        ProbeConfig::Step(COPTER_RATE_STEP),
+        test_buffer(),
+    );
     for _ in 0..10 {
         tick(&mut stabilizer, &mut axes, &level());
     }
@@ -416,7 +464,7 @@ fn a_rate_step_holds_the_integral_of_the_loop_over_it() {
             other => unreachable!("rate targets only: {other:?}"),
         };
         let before = attitude_integrals(&stabilizer)[axis];
-        stabilizer.start_probe(target, probe);
+        stabilizer.start_probe(target, probe, test_buffer());
 
         // Inside both probes: the step lasts 0.25 s, the identification 3 s.
         for _ in 0..(0.2 / DT) as usize {
@@ -456,7 +504,7 @@ fn a_step_counts_the_ticks_its_loop_clipped() {
         for _ in 0..(3.0 / DT) as usize {
             tick(&mut stabilizer, &mut axes, &level());
         }
-        stabilizer.start_probe(target, ProbeConfig::Step(step_for(target)));
+        stabilizer.start_probe(target, ProbeConfig::Step(step_for(target)), test_buffer());
 
         fly_stage(&mut stabilizer, &mut axes, &level(), 2.0);
 
@@ -484,13 +532,27 @@ fn a_rate_identification_adds_to_the_angle_loops_rate_setpoint() {
     };
     let mut unprobed = CopterStabilizer::new(config());
     let mut probed = CopterStabilizer::new(config());
-    probed.start_probe(TunedLoop::RollRate, ProbeConfig::Identify(COPTER_IDENTIFY));
+    probed.start_probe(
+        TunedLoop::RollRate,
+        ProbeConfig::Identify(COPTER_IDENTIFY),
+        test_buffer(),
+    );
 
     let held = unprobed.stabilize(DT, &level(), &state).moments.x;
     let excited = probed.stabilize(DT, &level(), &state).moments.x;
 
-    let offset_radps = IdentifyProbe::new(COPTER_IDENTIFY).step(DT, 0.0, 0.0);
+    let offset_radps = IdentifyProbe::new(COPTER_IDENTIFY, test_buffer()).step(DT, 0.0, 0.0);
     let gains = config().body_rate.roll_gains;
     let expected = held + gains.p * offset_radps + gains.i * DT * offset_radps;
     approx::assert_relative_eq!(excited, expected, max_relative = 1e-5);
+}
+
+/// Most a stabilizer may take, in bytes: its loops and filters, with no probe memory, which is
+/// lent ([`ProbeBuffer`]). An identification's window inline would be 27 KB.
+const MAX_STABILIZER_BYTES: usize = 1024;
+
+/// The stabilizer holds no probe window: a probe records into a lent buffer.
+#[test]
+fn holds_no_probe_window() {
+    check!(core::mem::size_of::<CopterStabilizer>() <= MAX_STABILIZER_BYTES);
 }

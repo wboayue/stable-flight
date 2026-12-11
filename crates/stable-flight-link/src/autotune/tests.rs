@@ -276,6 +276,7 @@ fn a_stop_and_a_take_over_together_revert_once() {
         TableMixer::quad_x(),
         telemetry,
     );
+    flight_loop.lend_probe_buffer(Box::leak(Box::default()));
     let mut autotune =
         Autotune::new(&StagePlan::copter_design_search(), Envelope::default()).expect("valid");
     let mut buf = [0u8; MAX_FRAME_LEN];

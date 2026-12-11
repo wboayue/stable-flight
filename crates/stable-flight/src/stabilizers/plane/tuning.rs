@@ -3,7 +3,10 @@
 
 use crate::VehicleState;
 use crate::controllers::RateGains;
-use crate::tuning::{LoopSignals, Probe, ProbeConfig, ProbeStatus, Tunable, WingIdentifyProbe};
+use crate::tuning::{
+    LoopSignals, Probe, ProbeBuffer, ProbeConfig, ProbeStatus, StoppedProbe, Tunable,
+    WingIdentifyProbe,
+};
 
 use super::{PlaneStabilizer, PlaneStabilizerConfig};
 
@@ -117,7 +120,7 @@ impl PlaneLoop {
 }
 
 /// A tuning stage: the loop under test and its probe.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(super) struct Stage {
     target: PlaneLoop,
     probe: StageProbe,
@@ -127,19 +130,24 @@ pub(super) struct Stage {
 }
 
 /// A stage's probe: a wing identification, which only a plane hosts, or any other.
-// The wing's window (9 KB) makes its variant the larger; a host holds one probe at a time.
-#[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 enum StageProbe {
     Wing(WingIdentifyProbe),
     Other(Probe),
 }
 
 impl StageProbe {
-    fn new(config: ProbeConfig) -> Self {
+    fn new(config: ProbeConfig, buffer: &'static mut ProbeBuffer) -> Self {
         match config {
-            ProbeConfig::IdentifyWing(config) => Self::Wing(WingIdentifyProbe::new(config)),
-            config => Self::Other(Probe::new(config)),
+            ProbeConfig::IdentifyWing(config) => Self::Wing(WingIdentifyProbe::new(config, buffer)),
+            config => Self::Other(Probe::new(config, buffer)),
+        }
+    }
+
+    fn into_buffer(self) -> &'static mut ProbeBuffer {
+        match self {
+            Self::Wing(wing) => wing.into_buffer(),
+            Self::Other(probe) => probe.into_buffer(),
         }
     }
 
@@ -175,6 +183,15 @@ impl Stage {
             self.probe.status()
         }
     }
+
+    /// Its loop, last status, and buffer.
+    fn stop(self) -> StoppedProbe<PlaneLoop> {
+        StoppedProbe {
+            target: self.target,
+            status: self.status(),
+            buffer: self.probe.into_buffer(),
+        }
+    }
 }
 
 impl Tunable<PlaneLoop> for PlaneStabilizer {
@@ -186,12 +203,13 @@ impl Tunable<PlaneLoop> for PlaneStabilizer {
     ///
     /// ```
     /// use stable_flight::stabilizers::plane::{PlaneLoop, PlaneStabilizer, PlaneStabilizerConfig};
-    /// use stable_flight::tuning::{ProbeConfig, ProbeStatus, StepConfig, Tunable};
+    /// use stable_flight::tuning::{ProbeBuffer, ProbeConfig, ProbeStatus, StepConfig, Tunable};
     /// use stable_flight::{PlaneSetpoint, Setpoint, Stabilizer, VehicleState};
     ///
     /// let mut stabilizer = PlaneStabilizer::new(PlaneStabilizerConfig::default());
     /// let step = StepConfig { amplitude: 0.3, duration_s: 1.0, settle_band: 0.1, filter_hz: 0.0 };
-    /// stabilizer.start_probe(PlaneLoop::Roll, ProbeConfig::Step(step));
+    /// let buffer = Box::leak(Box::new(ProbeBuffer::new()));
+    /// stabilizer.start_probe(PlaneLoop::Roll, ProbeConfig::Step(step), buffer);
     ///
     /// // Level, with a level setpoint: the step asks for 0.3 rad of bank, so the wing rolls right.
     /// let level = Setpoint::Plane(PlaneSetpoint { thrust: 0.6, ..Default::default() });
@@ -199,17 +217,25 @@ impl Tunable<PlaneLoop> for PlaneStabilizer {
     /// assert!(output.moments.x > 0.0);
     ///
     /// assert!(matches!(stabilizer.probe(), Some((PlaneLoop::Roll, ProbeStatus::Running(_)))));
-    /// stabilizer.stop_probe(); // hands the roll loop back
+    /// // Hands the roll loop back, and the buffer for the next probe.
+    /// let stopped = stabilizer.stop_probe().expect("a probe was running");
     /// assert!(Tunable::<PlaneLoop>::probe(&stabilizer).is_none());
+    /// # let _ = stopped.buffer;
     /// ```
-    fn start_probe(&mut self, target: PlaneLoop, config: ProbeConfig) {
-        self.stop_probe();
+    fn start_probe(
+        &mut self,
+        target: PlaneLoop,
+        config: ProbeConfig,
+        buffer: &'static mut ProbeBuffer,
+    ) -> Option<StoppedProbe<PlaneLoop>> {
+        let stopped = self.stop_probe();
         self.stage = Some(Stage {
             target,
-            probe: StageProbe::new(config),
+            probe: StageProbe::new(config, buffer),
             handed_back: false,
             interrupted: false,
         });
+        stopped
     }
 
     fn probe(&self) -> Option<(PlaneLoop, ProbeStatus)> {
@@ -218,10 +244,8 @@ impl Tunable<PlaneLoop> for PlaneStabilizer {
             .map(|stage| (stage.target, stage.status()))
     }
 
-    fn stop_probe(&mut self) -> Option<(PlaneLoop, ProbeStatus)> {
-        self.stage
-            .take()
-            .map(|stage| (stage.target, stage.status()))
+    fn stop_probe(&mut self) -> Option<StoppedProbe<PlaneLoop>> {
+        self.stage.take().map(Stage::stop)
     }
 }
 
@@ -231,6 +255,15 @@ impl PlaneStabilizer {
     /// so handing back only stops the override; the rate integral stays.
     pub(crate) fn interrupt_stage(&mut self) {
         if let Some(stage) = self.stage.as_mut().filter(|stage| !stage.handed_back) {
+            stage.handed_back = true;
+            stage.interrupted = true;
+        }
+    }
+
+    /// Ends any stage as interrupted, finished or not: priming (re-arming) ends it. The stage
+    /// stays, holding its buffer, until [`stop_probe`](Tunable::stop_probe).
+    pub(super) fn end_stage(&mut self) {
+        if let Some(stage) = &mut self.stage {
             stage.handed_back = true;
             stage.interrupted = true;
         }

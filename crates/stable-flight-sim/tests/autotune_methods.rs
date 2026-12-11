@@ -66,6 +66,7 @@ fn search_time_per_stage() {
     for (name, airframe) in airframes() {
         let mut flight_loop = hover(&Plant::clean(airframe));
         let plan = StagePlan::copter_design_search();
+        flight_loop.lend_probe_buffer(Box::leak(Box::default()));
         let mut autotune = Autotune::new(&plan, Envelope::default()).expect("valid plan");
         autotune.start(&flight_loop).expect("armed, idle");
         let (mut start_s, mut probes) = (0.0, 0);

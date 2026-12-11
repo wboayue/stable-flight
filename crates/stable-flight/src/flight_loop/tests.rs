@@ -6,6 +6,7 @@ use crate::Vec3;
 use assert2::check;
 
 use super::*;
+use crate::tuning::probe::test_buffer;
 use crate::{
     Actuator, ActuatorCommand, AttitudeCommand, AttitudeSetpoint, Command, ControlInput,
     ControlOutput, FailsafeState, FlightMode, FlightModeReport, FlightRegime, Setpoint,
@@ -458,29 +459,51 @@ fn tick_wraps_and_time_saturates() {
     check!(recorded == [(u32::MAX, Duration::MAX), (0, Duration::MAX)]);
 }
 
-/// The probe calls reach a `Tunable` stabilizer between ticks: a probe started between ticks
-/// runs on the next one, and stopping it returns its status.
-#[test]
-fn probe_calls_reach_the_stabilizer_between_ticks() {
+/// A copter loop on the null vehicle, primed and one tick in, with the stabilizer `S`.
+fn tunable_loop<S: crate::Stabilizer>(
+    stabilizer: S,
+) -> FlightLoop<
+    crate::testing::ConstantCommander,
+    crate::testing::NullVehicle,
+    crate::guidance::copter::CopterGuidance,
+    S,
+    crate::mixers::TableMixer<4>,
+    (),
+> {
     use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
-    use crate::mixers::TableMixer;
-    use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, TunedLoop};
-    use crate::testing::{ConstantCommander, NullVehicle};
-    use crate::tuning::autotune::COPTER_RATE_STEP;
-    use crate::tuning::{ProbeConfig, ProbeStatus, Progress};
-
     let mut flight_loop = FlightLoop::new(
-        ConstantCommander::new(Command::armed(ControlInput::default())),
-        NullVehicle::new(),
+        crate::testing::ConstantCommander::new(Command::armed(ControlInput::default())),
+        crate::testing::NullVehicle::new(),
         CopterGuidance::new(CopterGuidanceConfig::default()),
-        CopterStabilizer::new(CopterStabilizerConfig::default()),
-        TableMixer::quad_x(),
+        stabilizer,
+        crate::mixers::TableMixer::quad_x(),
         (),
     );
     flight_loop.prime();
     flight_loop.step(Duration::from_millis(4));
+    flight_loop
+}
 
-    flight_loop.start_probe(TunedLoop::YawRate, ProbeConfig::Step(COPTER_RATE_STEP));
+fn copter_stabilizer() -> crate::stabilizers::copter::CopterStabilizer {
+    use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
+    CopterStabilizer::new(CopterStabilizerConfig::default())
+}
+
+/// The copter rate step, as a probe config.
+const RATE_STEP: crate::tuning::ProbeConfig =
+    crate::tuning::ProbeConfig::Step(crate::tuning::autotune::COPTER_RATE_STEP);
+
+/// The probe calls reach a `Tunable` stabilizer between ticks: a probe started between ticks
+/// runs on the next one, and stopping it returns its status.
+#[test]
+fn probe_calls_reach_the_stabilizer_between_ticks() {
+    use crate::stabilizers::copter::TunedLoop;
+    use crate::tuning::{ProbeStatus, Progress};
+
+    let mut flight_loop = tunable_loop(copter_stabilizer());
+    flight_loop.lend_probe_buffer(test_buffer());
+
+    check!(flight_loop.start_probe(TunedLoop::YawRate, RATE_STEP) == Ok(()));
     // The step's first tick records where it starts; the second advances it.
     flight_loop.step(Duration::from_millis(4));
     flight_loop.step(Duration::from_millis(4));
@@ -492,6 +515,97 @@ fn probe_calls_reach_the_stabilizer_between_ticks() {
     check!(flight_loop.probe() == running);
     check!(flight_loop.stop_probe() == running);
     check!(flight_loop.probe() == None);
+}
+
+/// No probe starts without a lent buffer; with one, the probe holds it while it runs and the
+/// loop takes it back when it stops, so the next probe starts.
+#[test]
+fn a_probe_holds_the_lent_buffer_while_it_runs() {
+    use crate::stabilizers::copter::TunedLoop;
+    use crate::tuning::NoProbeBuffer;
+
+    let mut flight_loop = tunable_loop(copter_stabilizer());
+    check!(!flight_loop.probe_buffer_free());
+    check!(flight_loop.start_probe(TunedLoop::RollRate, RATE_STEP) == Err(NoProbeBuffer));
+    check!(flight_loop.probe::<TunedLoop>() == None);
+
+    check!(flight_loop.lend_probe_buffer(test_buffer()).is_none());
+    check!(flight_loop.probe_buffer_free());
+    check!(flight_loop.start_probe(TunedLoop::RollRate, RATE_STEP) == Ok(()));
+    check!(!flight_loop.probe_buffer_free());
+
+    check!(flight_loop.stop_probe::<TunedLoop>().is_some());
+    check!(flight_loop.probe_buffer_free());
+    check!(flight_loop.start_probe(TunedLoop::PitchRate, RATE_STEP) == Ok(()));
+    check!(
+        flight_loop.probe::<TunedLoop>().map(|(target, _)| target) == Some(TunedLoop::PitchRate)
+    );
+}
+
+/// Starting a probe while one runs on the same loops replaces it, with the same buffer.
+#[test]
+fn a_probe_on_the_same_loops_gives_its_buffer_to_the_next() {
+    use crate::stabilizers::copter::TunedLoop;
+
+    let mut flight_loop = tunable_loop(copter_stabilizer());
+    flight_loop.lend_probe_buffer(test_buffer());
+    check!(flight_loop.start_probe(TunedLoop::RollRate, RATE_STEP) == Ok(()));
+    check!(flight_loop.start_probe(TunedLoop::YawRate, RATE_STEP) == Ok(()));
+    check!(flight_loop.probe::<TunedLoop>().map(|(target, _)| target) == Some(TunedLoop::YawRate));
+    check!(flight_loop.stop_probe::<TunedLoop>().is_some());
+    check!(flight_loop.probe_buffer_free());
+}
+
+/// Lending again hands back the buffer lent before, if the loop held it.
+#[test]
+fn lending_again_returns_the_buffer_held() {
+    let mut flight_loop = tunable_loop(copter_stabilizer());
+    let first: *const ProbeBuffer = flight_loop
+        .lend_probe_buffer(test_buffer())
+        .map_or(core::ptr::null(), |buffer| buffer);
+    check!(first.is_null());
+    let lent = test_buffer();
+    let lent_at: *const ProbeBuffer = lent;
+    flight_loop.lend_probe_buffer(lent);
+    let returned = flight_loop.lend_probe_buffer(test_buffer());
+    check!(returned.map(|buffer| core::ptr::eq(buffer, lent_at)) == Some(true));
+}
+
+/// A VTOL's hover probe holds the one buffer, so a plane probe can't start until it stops.
+#[test]
+fn a_probe_on_other_loops_holds_the_buffer() {
+    use crate::stabilizers::copter::TunedLoop;
+    use crate::stabilizers::plane::PlaneLoop;
+    use crate::stabilizers::vtol::{TailsitterStabilizer, TailsitterStabilizerConfig};
+    use crate::tuning::NoProbeBuffer;
+
+    let mut flight_loop = tunable_loop(TailsitterStabilizer::new(
+        TailsitterStabilizerConfig::default(),
+    ));
+    flight_loop.lend_probe_buffer(test_buffer());
+    check!(flight_loop.start_probe(TunedLoop::RollRate, RATE_STEP) == Ok(()));
+    check!(flight_loop.start_probe(PlaneLoop::Roll, RATE_STEP) == Err(NoProbeBuffer));
+
+    check!(flight_loop.stop_probe::<TunedLoop>().is_some());
+    check!(flight_loop.start_probe(PlaneLoop::Roll, RATE_STEP) == Ok(()));
+}
+
+/// Priming (a re-arm) ends the probe as interrupted, and stopping it still gives the buffer
+/// back.
+#[test]
+fn priming_keeps_the_buffer_for_stop() {
+    use crate::stabilizers::copter::TunedLoop;
+    use crate::tuning::ProbeStatus;
+
+    let mut flight_loop = tunable_loop(copter_stabilizer());
+    flight_loop.lend_probe_buffer(test_buffer());
+    check!(flight_loop.start_probe(TunedLoop::RollRate, RATE_STEP) == Ok(()));
+    flight_loop.prime();
+
+    let interrupted = Some((TunedLoop::RollRate, ProbeStatus::Interrupted));
+    check!(flight_loop.probe() == interrupted);
+    check!(flight_loop.stop_probe() == interrupted);
+    check!(flight_loop.probe_buffer_free());
 }
 
 /// End to end with the copter pipeline: full throttle while disarmed leaves every motor at 0;

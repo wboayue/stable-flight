@@ -93,8 +93,9 @@ impl Flight {
         .expect("valid failsafe");
         let commander =
             AutotuneHold::new(failsafe, AutotuneHoldConfig::default()).expect("valid hold");
-        let flight_loop =
+        let mut flight_loop =
             common::pipeline(&Plant::clean(airframes::quad_x()), commander, telemetry);
+        flight_loop.lend_probe_buffer(Box::leak(Box::default()));
         let plan = StagePlan::copter_design_search();
         Self {
             companion,

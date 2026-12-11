@@ -3,6 +3,7 @@ use assert2::check;
 use super::*;
 use crate::guidance::vtol::{TailsitterGuidance, TailsitterGuidanceConfig};
 use crate::tuning::ProbeStatus;
+use crate::tuning::probe::test_buffer;
 use crate::{AttitudeSetpoint, BodyRateSetpoint, PlaneSetpoint};
 
 const DT: f32 = 0.004;
@@ -128,13 +129,13 @@ fn probe_after(side: ProbedSide, then: &Setpoint) -> Option<ProbeStatus> {
     match side {
         ProbedSide::Hover => {
             stabilizer.stabilize(DT, &hover_setpoint(), &state);
-            stabilizer.start_probe(TunedLoop::RollRate, step);
+            stabilizer.start_probe(TunedLoop::RollRate, step, test_buffer());
             stabilizer.stabilize(DT, then, &state);
             Tunable::<TunedLoop>::probe(&stabilizer).map(|(_, status)| status)
         }
         ProbedSide::Plane => {
             stabilizer.stabilize(DT, &plane_setpoint(), &state);
-            stabilizer.start_probe(PlaneLoop::RollRate, step);
+            stabilizer.start_probe(PlaneLoop::RollRate, step, test_buffer());
             stabilizer.stabilize(DT, then, &state);
             Tunable::<PlaneLoop>::probe(&stabilizer).map(|(_, status)| status)
         }

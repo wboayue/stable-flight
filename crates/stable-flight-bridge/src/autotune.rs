@@ -40,6 +40,9 @@ fn line(report: &AutotuneReport) -> Option<(MavSeverity, String)> {
         AutotuneProgress::Refused(StartError::Running) => {
             (MAV_SEVERITY_WARNING, "already running".into())
         }
+        AutotuneProgress::Refused(StartError::NoProbeBuffer) => {
+            (MAV_SEVERITY_WARNING, "not started: no probe buffer".into())
+        }
         AutotuneProgress::StageStarted(target) => (
             MAV_SEVERITY_INFO,
             format!("{}/{} {}", report.stage, report.stages, name(target)),

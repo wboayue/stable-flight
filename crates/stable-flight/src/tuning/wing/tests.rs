@@ -4,6 +4,7 @@ use approx::assert_relative_eq;
 use assert2::{assert, check};
 
 use super::*;
+use crate::tuning::probe::test_buffer;
 use crate::tuning::{LoopSignals, Measurement, Probe, ProbeAbort, ProbeConfig, ProbeStatus};
 use nalgebra::Complex;
 
@@ -67,7 +68,7 @@ impl Axis {
 /// Runs a probe on `model`'s axis inside a rate loop, `alpha` reporting the angle of attack
 /// (else 0, as on a roll axis); the finished probe's status.
 fn identify(model: WingModel, alpha: bool) -> WingStatus {
-    let mut probe = WingIdentifyProbe::new(CONFIG);
+    let mut probe = WingIdentifyProbe::new(CONFIG, test_buffer());
     let mut axis = Axis::new(model);
     let mut last_moment = 0.0f32;
     while matches!(probe.status(), WingStatus::Running { .. }) {
@@ -230,7 +231,7 @@ fn xplane_alia_roll_windows() -> [Vec<(f32, f32)>; 3] {
 
 /// The model a probe fits to the recorded `ticks`.
 fn fit_recorded(ticks: &[(f32, f32)]) -> WingModel {
-    let mut window = Window::new();
+    let mut window = Window::new(test_buffer());
     for &(rate_radps, last_moment) in ticks {
         window.record(DT, rate_radps, last_moment, 0.0);
     }
@@ -278,13 +279,18 @@ const RUNAWAY_ROLL: RollTerms = RollTerms {
 /// A full window whose rate `TRUE_ROLL` simulates exactly from a ±`amplitude` surface square
 /// wave of 1 s and the bank the rate sums to, with no delay; the window holds the bank, as the
 /// fit leaves it, and the surface.
-fn refine_case(amplitude: f32) -> (Window, [f32; WINDOW_CAPACITY]) {
-    let mut window = Window::new();
+fn refine_case(amplitude: f32) -> (Samples<'static>, [f32; WINDOW_CAPACITY]) {
+    let Columns {
+        rates_radps,
+        moments,
+        angles_rad,
+        ..
+    } = columns(test_buffer());
     let mut surface = [0.0f32; WINDOW_CAPACITY];
     let h = f64::from(REFINE_SAMPLE_S);
     let half_damping = 0.5 * h * TRUE_ROLL.damping_per_s;
     let mut rate = TRUE_ROLL.start_radps;
-    // The bank as `Window::fill_bank` sums it, in f32: the sample's and the last one's.
+    // The bank as `fill_bank` sums it, in f32: the sample's and the last one's.
     let (mut bank_rad, mut last_bank_rad) = (0.0f32, 0.0f32);
     for k in 0..WINDOW_CAPACITY {
         let half_period = (k as f32 * REFINE_SAMPLE_S / 0.5) as usize;
@@ -300,13 +306,18 @@ fn refine_case(amplitude: f32) -> (Window, [f32; WINDOW_CAPACITY]) {
                 + TRUE_ROLL.constant_radps2;
             rate = ((1.0 - half_damping) * rate + h * push) / (1.0 + half_damping);
         }
-        window.rates_radps[k] = rate as f32;
-        window.moments[k] = surface[k];
+        rates_radps[k] = rate as f32;
+        moments[k] = surface[k];
         last_bank_rad = bank_rad;
         bank_rad += rate as f32 * REFINE_SAMPLE_S;
     }
-    window.len = WINDOW_CAPACITY;
-    window.fill_bank(REFINE_SAMPLE_S);
+    fill_bank(angles_rad, rates_radps, REFINE_SAMPLE_S);
+    let window = Samples {
+        rates_radps,
+        moments,
+        angles_rad,
+        len: WINDOW_CAPACITY,
+    };
     (window, surface)
 }
 
@@ -350,7 +361,7 @@ fn refines_roll_terms_or_keeps_the_start() {
         let (refined, _) = refine_roll_terms(
             &window,
             &surface,
-            &window.angles_rad,
+            window.angles_rad,
             0,
             REFINE_SAMPLE_S,
             &fit_holding(&start),
@@ -455,7 +466,7 @@ const RATE_NOISE_RADPS: f32 = 0.01;
 
 /// [`identify`] on a roll axis whose rate the probe reads with [`RATE_NOISE_RADPS`] of noise.
 fn identify_noisy(model: WingModel) -> WingStatus {
-    let mut probe = WingIdentifyProbe::new(CONFIG);
+    let mut probe = WingIdentifyProbe::new(CONFIG, test_buffer());
     let mut axis = Axis::new(model);
     let mut last_moment = 0.0f32;
     // A fixed linear congruential sequence, so the noise is the same each run.
@@ -517,7 +528,7 @@ const CHATTER_RADPS: [f32; 3] = [1e-3, 1e-3, -2e-3];
 /// that doesn't follow the wing) banks too little to fit a roll-in on: it fits no lag.
 #[test]
 fn a_roll_axis_that_never_banks_fits_no_lag() {
-    let mut probe = WingIdentifyProbe::new(CONFIG);
+    let mut probe = WingIdentifyProbe::new(CONFIG, test_buffer());
     let mut last_moment = 0.0f32;
     let mut tick = 0usize;
     while matches!(probe.status(), WingStatus::Running { .. }) {
@@ -531,7 +542,7 @@ fn a_roll_axis_that_never_banks_fits_no_lag() {
 
 #[test]
 fn a_motionless_axis_is_unexcited() {
-    let mut probe = WingIdentifyProbe::new(CONFIG);
+    let mut probe = WingIdentifyProbe::new(CONFIG, test_buffer());
     while matches!(probe.status(), WingStatus::Running { .. }) {
         probe.step(DT, 0.0, 0.0, 0.0);
     }
@@ -540,7 +551,7 @@ fn a_motionless_axis_is_unexcited() {
 
 #[test]
 fn holds_a_non_finite_tick_at_the_last_value() {
-    let mut window = Window::new();
+    let mut window = Window::new(test_buffer());
     let ticks = [
         (0.1, 0.2, 0.3),
         (0.1, 0.2, 0.3),
@@ -553,15 +564,16 @@ fn holds_a_non_finite_tick_at_the_last_value() {
     // Every second tick: the second's rate and angle of attack, then the fourth's with its
     // NaN rate held at the last finite one; each sample's moment the mean of its two ticks'.
     check!(window.len == 2);
-    check!(window.rates_radps[..2] == [0.1, 0.1]);
-    check!(window.moments[..2] == [0.2, 0.4]);
-    check!(window.angles_rad[..2] == [0.3, 0.7]);
+    let recorded = columns(window.buffer);
+    check!(recorded.rates_radps[..2] == [0.1, 0.1]);
+    check!(recorded.moments[..2] == [0.2, 0.4]);
+    check!(recorded.angles_rad[..2] == [0.3, 0.7]);
     assert_relative_eq!(window.sample_s(), 2.0 * DT);
 }
 
 #[test]
 fn a_long_window_fits_its_first_samples() {
-    let mut window = Window::new();
+    let mut window = Window::new(test_buffer());
     for _ in 0..3 * WINDOW_CAPACITY {
         window.record(DT, 0.1, 0.2, 0.0);
     }
@@ -574,7 +586,7 @@ fn a_finished_probe_offsets_nothing() {
         duration_s: 0.01,
         ..CONFIG
     };
-    let mut probe = WingIdentifyProbe::new(config);
+    let mut probe = WingIdentifyProbe::new(config, test_buffer());
     for _ in 0..5 {
         probe.step(DT, 0.0, 0.0, 0.0);
     }
@@ -584,7 +596,7 @@ fn a_finished_probe_offsets_nothing() {
 
 #[test]
 fn a_probe_identifies_a_wing_on_its_rate_setpoint() {
-    let mut probe = Probe::new(ProbeConfig::IdentifyWing(CONFIG));
+    let mut probe = Probe::new(ProbeConfig::IdentifyWing(CONFIG), test_buffer());
     let signals = LoopSignals {
         setpoint: 0.1,
         ..LoopSignals::default()

@@ -302,6 +302,8 @@ fn main() {
     let telemetry = (link, recorder);
     let mut flight_loop =
         FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, telemetry);
+    // Autotune runs here: lend its probes their buffer.
+    flight_loop.lend_probe_buffer(Box::leak(Box::default()));
 
     // What flew, beside the recording (`<stem>.meta.json`).
     RunMeta::new(

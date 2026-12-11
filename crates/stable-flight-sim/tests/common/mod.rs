@@ -275,7 +275,12 @@ where
     M: Mixer,
     T: TelemetryPublisher,
 {
-    flight_loop.start_probe(target, config);
+    if !flight_loop.probe_buffer_free() {
+        flight_loop.lend_probe_buffer(Box::leak(Box::default()));
+    }
+    flight_loop
+        .start_probe(target, config)
+        .expect("a probe buffer is free");
     for _ in 0..ticks(timeout_s) {
         flight_loop.step(TICK);
         match flight_loop.probe() {
@@ -392,6 +397,7 @@ where
     M: Mixer,
     T: TelemetryPublisher,
 {
+    flight_loop.lend_probe_buffer(Box::leak(Box::default()));
     let mut autotune = Autotune::new(plan, envelope).expect("valid plan");
     autotune.start(flight_loop).expect("armed, idle");
     let mut stages = Vec::new();

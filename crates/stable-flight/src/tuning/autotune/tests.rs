@@ -11,6 +11,7 @@ use crate::Configurable;
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use crate::tuning::plant::{Axes, MomentMixer, PlantParams, gyro_noise};
+use crate::tuning::probe::test_buffer;
 use crate::tuning::{StepAbort, StepMetrics};
 use crate::view::{View, tailsitter_rotation};
 use crate::{
@@ -185,6 +186,7 @@ fn hovering_in<G: Guidance, S: Stabilizer>(
         MomentMixer,
         (),
     );
+    flight_loop.lend_probe_buffer(test_buffer());
     flight_loop.prime();
     for _ in 0..250 {
         flight_loop.step(Duration::from_secs_f32(DT));
@@ -716,10 +718,16 @@ fn new_and_start_reject_bad_input() {
     check!(autotune.start(&flight_loop) == Err(StartError::NotArmed));
     controls.arm.set(true);
     flight_loop.step(Duration::from_secs_f32(DT));
+    // A probe holding the buffer leaves none for the run's.
+    let step = crate::tuning::ProbeConfig::Step(COPTER_RATE_STEP);
+    check!(flight_loop.start_probe(TunedLoop::RollRate, step) == Ok(()));
+    check!(autotune.start(&flight_loop) == Err(StartError::NoProbeBuffer));
+    flight_loop.stop_probe::<TunedLoop>();
     check!(autotune.start(&flight_loop) == Ok(()));
     check!(autotune.start(&flight_loop) == Err(StartError::Running));
     check!(StartError::NotArmed.to_string() == "not armed");
     check!(StartError::Running.to_string() == "already running");
+    check!(StartError::NoProbeBuffer.to_string() == "no probe buffer free");
 }
 
 /// An idle supervisor does nothing.

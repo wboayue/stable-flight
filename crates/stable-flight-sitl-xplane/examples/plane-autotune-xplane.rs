@@ -306,6 +306,8 @@ fn main() -> ExitCode {
         airframe.mixer,
         (link, (recorder, ModeLog::default())),
     );
+    // Autotune runs here: lend its probes their buffer.
+    flight_loop.lend_probe_buffer(Box::leak(Box::default()));
     let defaults = ParamSnapshot::of(&flight_loop);
     for (name, value) in &args.params {
         if let Err(e) = flight_loop.set_param(name, *value) {

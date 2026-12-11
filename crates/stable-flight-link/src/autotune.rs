@@ -251,6 +251,8 @@ pub struct Served {
 ///     TableMixer::quad_x(),
 ///     telemetry,
 /// );
+/// // Autotune is wired: the probes' buffer is lent.
+/// flight_loop.lend_probe_buffer(Box::leak(Box::default()));
 /// let mut autotune = Autotune::new(&StagePlan::copter_design_search(), Envelope::default())?;
 ///
 /// companion.send_message(&Uplink::Autotune(AutotuneRequest::Start), &mut [0u8; MAX_FRAME_LEN])?;

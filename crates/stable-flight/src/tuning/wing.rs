@@ -3,7 +3,8 @@
 use nalgebra::{SMatrix, SVector};
 
 use super::identify::SquareSweep;
-use super::{IdentifyAbort, IdentifyConfig};
+use super::probe::PROBE_BUFFER_ROW;
+use super::{IdentifyAbort, IdentifyConfig, ProbeBuffer};
 use crate::math::assert_dt;
 
 pub mod design;
@@ -152,7 +153,8 @@ pub enum WingStatus {
 /// held rate needs, so a fit on rate and moment alone misreads the feedforward (0.53 against
 /// the Alia 250's 0.907 on the sim, #533).
 ///
-/// The window holds 750 samples (9 KB) and is fitted on the tick the excitation ends: 12 lags
+/// The window holds 750 samples, in the lent [`ProbeBuffer`] with the fit's scratch, and is
+/// fitted on the tick the excitation ends: 12 lags
 /// × 6 delays over it and, without angle of attack, up to 21 simulations, and on a wing that
 /// rolls in up to 21 more for each of 7 roll-in lags: about 0.3 ms on a desktop, 1 ms on a
 /// wing that rolls in, so that tick runs long. A non-finite rate, moment, or angle of attack
@@ -161,15 +163,16 @@ pub enum WingStatus {
 /// # Examples
 ///
 /// ```
-/// use stable_flight::tuning::{IdentifyConfig, WingIdentifyProbe, WingStatus};
+/// use stable_flight::tuning::{IdentifyConfig, ProbeBuffer, WingIdentifyProbe, WingStatus};
 ///
 /// let config = IdentifyConfig { amplitude: 0.3, duration_s: 6.0, washout_tc_s: 0.2, noisy: None };
-/// let mut probe = WingIdentifyProbe::new(config);
+/// let buffer = Box::leak(Box::new(ProbeBuffer::new()));
+/// let mut probe = WingIdentifyProbe::new(config, buffer);
 /// let offset = probe.step(0.004, 0.0, 0.0, 0.0);
 /// assert!(offset > 0.0 && offset <= config.amplitude);
 /// assert!(matches!(probe.status(), WingStatus::Running { .. }));
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct WingIdentifyProbe {
     duration_s: f32,
     status: WingStatus,
@@ -178,12 +181,12 @@ pub struct WingIdentifyProbe {
 }
 
 impl WingIdentifyProbe {
-    /// A probe ready to run.
+    /// A probe ready to run, recording into `buffer` (cleared first).
     ///
     /// # Panics
     ///
     /// If `config` is invalid ([`IdentifyConfig::validate`]).
-    pub fn new(config: IdentifyConfig) -> Self {
+    pub fn new(config: IdentifyConfig, buffer: &'static mut ProbeBuffer) -> Self {
         if let Err(error) = config.validate() {
             panic!("invalid IdentifyConfig: {error}");
         }
@@ -191,7 +194,7 @@ impl WingIdentifyProbe {
             duration_s: config.duration_s,
             status: WingStatus::Running { elapsed_s: 0.0 },
             sweep: SquareSweep::new(config.amplitude, config.washout_tc_s),
-            window: Window::new(),
+            window: Window::new(buffer),
         }
     }
 
@@ -226,18 +229,19 @@ impl WingIdentifyProbe {
     pub fn status(&self) -> WingStatus {
         self.status
     }
+
+    /// Ends the probe and hands back its buffer.
+    pub fn into_buffer(self) -> &'static mut ProbeBuffer {
+        self.window.buffer
+    }
 }
 
-/// The recorded window: every [`DECIMATION`]th tick's body rate and angle of attack, and the
-/// mean of the moments that moved the rate there from the last sample (the last
-/// [`DECIMATION`] ticks' last moments).
-#[derive(Clone, Debug, PartialEq)]
+/// The recorded window, in its [`ProbeBuffer`] ([`columns`]): every [`DECIMATION`]th tick's
+/// body rate and angle of attack, and the mean of the moments that moved the rate there from
+/// the last sample (the last [`DECIMATION`] ticks' last moments).
+#[derive(Debug, PartialEq)]
 struct Window {
-    rates_radps: [f32; WINDOW_CAPACITY],
-    moments: [f32; WINDOW_CAPACITY],
-    /// The angle of attack; on a roll axis, which reports none, the fit replaces it with the
-    /// bank ([`Window::fill_bank`]).
-    angles_rad: [f32; WINDOW_CAPACITY],
+    buffer: &'static mut ProbeBuffer,
     len: usize,
     /// Ticks seen, recorded or not.
     ticks: usize,
@@ -250,11 +254,10 @@ struct Window {
 }
 
 impl Window {
-    fn new() -> Self {
+    fn new(buffer: &'static mut ProbeBuffer) -> Self {
+        buffer.clear();
         Self {
-            rates_radps: [0.0; WINDOW_CAPACITY],
-            moments: [0.0; WINDOW_CAPACITY],
-            angles_rad: [0.0; WINDOW_CAPACITY],
+            buffer,
             len: 0,
             ticks: 0,
             duration_s: 0.0,
@@ -285,9 +288,10 @@ impl Window {
         if !self.ticks.is_multiple_of(DECIMATION) {
             return;
         }
-        self.rates_radps[self.len] = rate_radps;
-        self.moments[self.len] = self.moment_sum / DECIMATION as f32;
-        self.angles_rad[self.len] = alpha_rad;
+        let columns = columns(self.buffer);
+        columns.rates_radps[self.len] = rate_radps;
+        columns.moments[self.len] = self.moment_sum / DECIMATION as f32;
+        columns.angles_rad[self.len] = alpha_rad;
         self.moment_sum = 0.0;
         self.len += 1;
     }
@@ -296,30 +300,73 @@ impl Window {
     fn sample_s(&self) -> f32 {
         self.duration_s / self.ticks.max(1) as f32 * DECIMATION as f32
     }
+}
 
-    /// Whether the angle varied enough to fit its term on: the stiffness in angle of attack,
-    /// or the roll-in once [`fill_bank`](Self::fill_bank) has put the bank there.
-    fn angle_varies(&self) -> bool {
-        let angles = &self.angles_rad[..self.len];
-        let (low, high) = angles
-            .iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), &angle| {
-                (low.min(angle), high.max(angle))
-            });
-        high - low > MIN_ANGLE_SPREAD_RAD
+/// A [`ProbeBuffer`]'s rows as a wing window uses them: the rate, moment, and angle columns
+/// in the first three, both fit scratches in the last.
+struct Columns<'a> {
+    rates_radps: &'a mut [f32; WINDOW_CAPACITY],
+    moments: &'a mut [f32; WINDOW_CAPACITY],
+    angles_rad: &'a mut [f32; WINDOW_CAPACITY],
+    /// The moments through a lag ([`lag_through`]).
+    surface: &'a mut [f32; WINDOW_CAPACITY],
+    /// The bank through a roll-in lag ([`lag_bank`]).
+    lagged_bank: &'a mut [f32; WINDOW_CAPACITY],
+}
+
+const _: () = assert!(
+    2 * WINDOW_CAPACITY <= PROBE_BUFFER_ROW,
+    "a buffer row holds both of the wing fit's scratches"
+);
+
+/// `buffer` cut into a wing window's [`Columns`].
+fn columns(buffer: &mut ProbeBuffer) -> Columns<'_> {
+    let [rates_radps, moments, angles_rad, scratch] = &mut buffer.rows;
+    let (surface, lagged_bank) = scratch.split_at_mut(WINDOW_CAPACITY);
+    Columns {
+        rates_radps: cut(rates_radps),
+        moments: cut(moments),
+        angles_rad: cut(angles_rad),
+        surface: cut(surface),
+        lagged_bank: cut(lagged_bank),
     }
+}
 
-    /// Replaces the angles with the bank from the window's start, in rad: each sample's rate
-    /// summed over the samples before it. Near level the body roll rate is the bank's rate.
-    fn fill_bank(&mut self, sample_s: f32) {
-        let mut bank_rad = 0.0;
-        for (angle, &rate_radps) in self.angles_rad[..self.len]
-            .iter_mut()
-            .zip(&self.rates_radps[..self.len])
-        {
-            *angle = bank_rad;
-            bank_rad += rate_radps * sample_s;
-        }
+/// The first [`WINDOW_CAPACITY`] values of `row`.
+fn cut(row: &mut [f32]) -> &mut [f32; WINDOW_CAPACITY] {
+    row.first_chunk_mut().unwrap_or_else(|| {
+        unreachable!("every cut row holds a window: asserted against PROBE_BUFFER_ROW")
+    })
+}
+
+/// A recorded window's samples, as the fits read them.
+struct Samples<'a> {
+    rates_radps: &'a [f32; WINDOW_CAPACITY],
+    moments: &'a [f32; WINDOW_CAPACITY],
+    /// The angle of attack; on a roll axis, which reports none, the fit replaces it with the
+    /// bank ([`fill_bank`]).
+    angles_rad: &'a [f32; WINDOW_CAPACITY],
+    len: usize,
+}
+
+/// Whether `angles` varied enough to fit their term on: the stiffness in angle of attack, or
+/// the roll-in once [`fill_bank`] has put the bank there.
+fn angle_varies(angles: &[f32]) -> bool {
+    let (low, high) = angles
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), &angle| {
+            (low.min(angle), high.max(angle))
+        });
+    high - low > MIN_ANGLE_SPREAD_RAD
+}
+
+/// Replaces `angles` with the bank from the window's start, in rad: each sample's rate summed
+/// over the samples before it. Near level the body roll rate is the bank's rate.
+fn fill_bank(angles: &mut [f32], rates_radps: &[f32], sample_s: f32) {
+    let mut bank_rad = 0.0;
+    for (angle, &rate_radps) in angles.iter_mut().zip(rates_radps) {
+        *angle = bank_rad;
+        bank_rad += rate_radps * sample_s;
     }
 }
 
@@ -342,23 +389,35 @@ struct Fit {
 /// delay solve. On a roll axis, the window's angles become the bank.
 fn fit(window: &mut Window) -> Option<WingModel> {
     let sample_s = window.sample_s();
-    let angle = if window.angle_varies() {
+    let len = window.len;
+    let Columns {
+        rates_radps,
+        moments,
+        angles_rad,
+        surface,
+        lagged_bank,
+    } = columns(window.buffer);
+    let angle = if angle_varies(&angles_rad[..len]) {
         Angle::Attack
     } else {
-        window.fill_bank(sample_s);
+        fill_bank(&mut angles_rad[..len], &rates_radps[..len], sample_s);
         Angle::Bank
     };
-    let with_angle = window.angle_varies();
-    let window = &*window;
+    let with_angle = angle_varies(&angles_rad[..len]);
+    let window = &Samples {
+        rates_radps,
+        moments,
+        angles_rad,
+        len,
+    };
     let mut best: Option<(Fit, f32, usize)> = None;
-    let mut surface = [0.0f32; WINDOW_CAPACITY];
     for lag_s in LAGS_S {
-        lag_through(window, lag_s, sample_s, &mut surface);
+        lag_through(window, lag_s, sample_s, surface);
         for delay in 0..=MAX_DELAY_SAMPLES {
             let Some(fit) = fit_at(
                 window,
-                &surface,
-                &window.angles_rad,
+                surface,
+                window.angles_rad,
                 delay,
                 sample_s,
                 with_angle,
@@ -377,9 +436,16 @@ fn fit(window: &mut Window) -> Option<WingModel> {
     let mut roll_in_lag_s = 0.0;
     if angle == Angle::Bank {
         // The sweep left `surface` at the last lag: rebuild the best one's.
-        lag_through(window, lag_s, sample_s, &mut surface);
-        let (refined, bank_lag_s) =
-            refine_roll(window, &surface, delay, sample_s, &fit, with_angle);
+        lag_through(window, lag_s, sample_s, surface);
+        let (refined, bank_lag_s) = refine_roll(
+            window,
+            surface,
+            lagged_bank,
+            delay,
+            sample_s,
+            &fit,
+            with_angle,
+        );
         // The constant and starting rate only absorb the trim and the window's first rate.
         fit.terms[0] = refined.roll_in_per_s2;
         fit.terms[1] = -refined.damping_per_s;
@@ -407,7 +473,7 @@ fn fit(window: &mut Window) -> Option<WingModel> {
 
 /// The window's moments through a first-order lag of `lag_s` into `surface`, starting at the
 /// first moment.
-fn lag_through(window: &Window, lag_s: f32, sample_s: f32, surface: &mut [f32; WINDOW_CAPACITY]) {
+fn lag_through(window: &Samples, lag_s: f32, sample_s: f32, surface: &mut [f32; WINDOW_CAPACITY]) {
     let share = sample_s / (sample_s + lag_s);
     let mut lagged = window.moments[0];
     for (out, &moment) in surface.iter_mut().zip(&window.moments[..window.len]) {
@@ -429,17 +495,19 @@ const MIN_ROLL_IN_LAG_GAIN: f64 = 0.05;
 /// A roll axis's terms refined to its rate ([`refine_roll_terms`]) from the least squares
 /// `fit` at its `surface` and `delay`, and the roll-in lag they take: none, or, on a roll-in
 /// above 0, the one of [`ROLL_IN_LAGS_S`] whose refined terms leave the least residual, where
-/// it beats the bank's own by [`MIN_ROLL_IN_LAG_GAIN`] and still rolls in.
+/// it beats the bank's own by [`MIN_ROLL_IN_LAG_GAIN`] and still rolls in. `lagged_bank` is
+/// scratch for each lag's bank.
 fn refine_roll(
-    window: &Window,
+    window: &Samples,
     surface: &[f32; WINDOW_CAPACITY],
+    lagged_bank: &mut [f32; WINDOW_CAPACITY],
     delay: usize,
     sample_s: f32,
     fit: &Fit,
     with_angle: bool,
 ) -> (RollTerms, f32) {
     let (terms, residual) =
-        refine_roll_terms(window, surface, &window.angles_rad, delay, sample_s, fit);
+        refine_roll_terms(window, surface, window.angles_rad, delay, sample_s, fit);
     let mut best = (terms, 0.0);
     let rolls_in = with_angle && terms.roll_in_per_s2 > 0.0;
     if !rolls_in {
@@ -447,14 +515,13 @@ fn refine_roll(
     }
     // On noise a lag beats the bank by a little.
     let mut to_beat = residual * (1.0 - MIN_ROLL_IN_LAG_GAIN);
-    let mut lagged_bank = [0.0f32; WINDOW_CAPACITY];
     for bank_lag_s in ROLL_IN_LAGS_S {
-        lag_bank(window, bank_lag_s, sample_s, &mut lagged_bank);
-        let Some(start) = fit_at(window, surface, &lagged_bank, delay, sample_s, true) else {
+        lag_bank(window, bank_lag_s, sample_s, lagged_bank);
+        let Some(start) = fit_at(window, surface, lagged_bank, delay, sample_s, true) else {
             continue;
         };
         let (terms, residual) =
-            refine_roll_terms(window, surface, &lagged_bank, delay, sample_s, &start);
+            refine_roll_terms(window, surface, lagged_bank, delay, sample_s, &start);
         if takes_roll_in_lag(&terms, residual, to_beat) {
             best = (terms, bank_lag_s);
             to_beat = residual;
@@ -471,7 +538,7 @@ fn takes_roll_in_lag(terms: &RollTerms, residual: f64, to_beat: f64) -> bool {
 }
 
 /// The window's bank through a first-order lag of `lag_s` into `lagged`, from the first.
-fn lag_bank(window: &Window, lag_s: f32, sample_s: f32, lagged: &mut [f32; WINDOW_CAPACITY]) {
+fn lag_bank(window: &Samples, lag_s: f32, sample_s: f32, lagged: &mut [f32; WINDOW_CAPACITY]) {
     let share = sample_s / (sample_s + lag_s);
     let mut bank_rad = window.angles_rad[0];
     for (out, &angle) in lagged.iter_mut().zip(&window.angles_rad[..window.len]) {
@@ -485,7 +552,7 @@ fn lag_bank(window: &Window, lag_s: f32, sample_s: f32, lagged: &mut [f32; WINDO
 /// moments that moved the rate), and a constant. `None` when it doesn't solve or the window is
 /// too short.
 fn fit_at(
-    window: &Window,
+    window: &Samples,
     surface: &[f32; WINDOW_CAPACITY],
     angles: &[f32; WINDOW_CAPACITY],
     delay: usize,
@@ -501,7 +568,7 @@ fn fit_at(
         let angle = if with_angle { between(angles, k) } else { 0.0 };
         SVector::<f64, TERMS>::new(
             f64::from(angle),
-            f64::from(between(&window.rates_radps, k)),
+            f64::from(between(window.rates_radps, k)),
             f64::from(surface[k - delay]),
             1.0,
         )
@@ -546,7 +613,7 @@ struct RollTerms {
 
 impl RollTerms {
     /// The terms of a least squares `fit` at `delay`, starting from the window's rate.
-    fn from_fit(fit: &Fit, window: &Window, delay: usize) -> Self {
+    fn from_fit(fit: &Fit, window: &Samples, delay: usize) -> Self {
         Self {
             roll_in_per_s2: fit.terms[0],
             damping_per_s: -fit.terms[1],
@@ -597,7 +664,7 @@ const MAX_REFINE_DAMPING: f64 = 1e6;
 /// noisy rate's damping low: the X-Plane Alia 250's at 4.2/s where its rate refines to 7.2/s
 /// (#694).
 fn refine_roll_terms(
-    window: &Window,
+    window: &Samples,
     surface: &[f32; WINDOW_CAPACITY],
     bank: &[f32; WINDOW_CAPACITY],
     delay: usize,
@@ -671,7 +738,7 @@ impl Slopes {
 /// damping·(rate_k + rate_(k−1))/2 + control·surface + constant)`. Infinite when the
 /// simulation runs away.
 fn simulate(
-    window: &Window,
+    window: &Samples,
     surface: &[f32; WINDOW_CAPACITY],
     bank: &[f32; WINDOW_CAPACITY],
     delay: usize,
@@ -724,7 +791,7 @@ fn simulate(
 /// The flight path's turn per rad of angle of attack, in 1/s: the climb angle changes at
 /// `rate − α′`, regressed on α with a constant, each between two samples. `None` when α
 /// doesn't vary.
-fn fit_path_turn(window: &Window, sample_s: f32) -> Option<f32> {
+fn fit_path_turn(window: &Samples, sample_s: f32) -> Option<f32> {
     let (mut sxx, mut sx, mut sxy, mut sy, mut n) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
     for k in 1..window.len {
         let (alphas, rates) = (&window.angles_rad, &window.rates_radps);

@@ -2,6 +2,7 @@ use assert2::{assert, check};
 
 use super::*;
 use crate::tuning::plant::{Plant, PlantParams, gyro_noise};
+use crate::tuning::probe::test_buffer;
 use crate::tuning::{LoopSignals, Measurement, Probe, ProbeConfig, ProbeStatus};
 
 /// The flight loop's tick: 250 Hz.
@@ -96,7 +97,7 @@ fn recovers_lag_delay_and_gain() {
         let row = format!("gain {gain}, lag {lag_s} s, delay {delay_s} s");
         let fitted = model(identify(
             single_lag(gain, lag_s, delay_s),
-            IdentifyProbe::new(CONFIG),
+            IdentifyProbe::new(CONFIG, test_buffer()),
         ));
         let [now, next, _] = fitted.moment_weights.map(f32::abs);
         let fitted_ticks = fitted.delay_ticks as f32 + next / (now + next);
@@ -138,9 +139,11 @@ fn the_integrated_fit_reads_the_delay_through_gyro_noise() {
     for ((lag_s, delay_s), delay_ticks) in rows {
         let row = format!("lag {lag_s} s, delay {delay_s} s");
         let params = single_lag(20.0, lag_s, delay_s);
-        let probe = identify_with(params, IdentifyProbe::new(EXTENDED), |tick, rate| {
-            rate + gyro_noise(tick, 0.035)
-        });
+        let mut probe = identify_with(
+            params,
+            IdentifyProbe::new(EXTENDED, test_buffer()),
+            |tick, rate| rate + gyro_noise(tick, 0.035),
+        );
         check!(probe.window.len > 1900, "{row}: not extended");
         let fitted = model(probe.status());
         let ticks = fitted_ticks(&fitted);
@@ -151,7 +154,9 @@ fn the_integrated_fit_reads_the_delay_through_gyro_noise() {
             (fitted_s - plant_s).abs() <= 0.2 * plant_s,
             "{row}: lag and delay {fitted_s} s against {plant_s} s: {fitted:?}"
         );
-        let recorded = fit_recorded(&probe.window).expect("recorded fit").model;
+        let recorded = fit_recorded(&probe.window.split().0)
+            .expect("recorded fit")
+            .model;
         check!(recorded.lag_s() < Some(0.01), "{row}: {recorded:?}");
     }
 }
@@ -168,10 +173,12 @@ fn a_noisy_window_is_extended() {
         ("noisy, no extension", CONFIG, 0.06, 750, 0.0),
     ];
     for (case, config, noise, ticks, peak) in rows {
-        let probe = identify_with(params, IdentifyProbe::new(config), |tick, rate| {
-            rate + gyro_noise(tick, noise)
-        });
-        let window = &probe.window;
+        let mut probe = identify_with(
+            params,
+            IdentifyProbe::new(config, test_buffer()),
+            |tick, rate| rate + gyro_noise(tick, noise),
+        );
+        let (window, _) = probe.window.split();
         let after = window.offsets[..window.len].iter().skip(775);
         let largest = after.map(|offset| offset.abs()).fold(0.0f32, f32::max);
         check!(
@@ -210,7 +217,7 @@ fn a_window_takes_the_fit_its_noise_and_saturation_call_for() {
     for (case, rate_p, noise, taken) in rows {
         let mut plant = Plant::new(params, DT);
         let (mut angle_rad, mut last_moment) = (0.0f32, 0.0f32);
-        let mut probe = IdentifyProbe::new(CONFIG);
+        let mut probe = IdentifyProbe::new(CONFIG, test_buffer());
         let mut tick = 0;
         while matches!(probe.status(), IdentifyStatus::Running { .. }) {
             let rate_radps = plant.measure() + gyro_noise(tick, noise);
@@ -221,12 +228,13 @@ fn a_window_takes_the_fit_its_noise_and_saturation_call_for() {
             plant.step(last_moment);
             angle_rad += plant.output() * DT;
         }
-        let window = &probe.window;
+        let window = &mut probe.window;
+        let (samples, scratch) = window.split();
         let expected = match taken {
-            Taken::LeastSquares => fit_recorded(window)
+            Taken::LeastSquares => fit_recorded(&samples)
                 .map(|fit| fit.model)
                 .ok_or(IdentifyAbort::Unexcited),
-            Taken::Integrated => fit_integrated(window).ok_or(IdentifyAbort::Unexcited),
+            Taken::Integrated => fit_integrated(&samples, scratch).ok_or(IdentifyAbort::Unexcited),
             Taken::Saturated => Err(IdentifyAbort::Saturated),
         };
         check!(fit_window(window) == expected, "{case}");
@@ -242,7 +250,7 @@ fn a_long_window_fits_its_first_ticks() {
     };
     let probe = identify_with(
         single_lag(20.0, 0.03, 0.0),
-        IdentifyProbe::new(config),
+        IdentifyProbe::new(config, test_buffer()),
         |_, rate| rate,
     );
     check!(probe.window.len == WINDOW_CAPACITY);
@@ -262,7 +270,7 @@ fn excites_with_a_washed_out_shrinking_square_wave() {
         duration_s: 10.0,
         ..CONFIG
     };
-    let mut probe = IdentifyProbe::new(config);
+    let mut probe = IdentifyProbe::new(config, test_buffer());
     let offsets: Vec<f32> = (0..2500).map(|_| probe.step(DT, 0.0, 0.0)).collect();
     // Edges: where the offset jumps by most of the amplitude in one tick.
     let edges_s: Vec<f32> = offsets
@@ -287,11 +295,15 @@ fn excites_with_a_washed_out_shrinking_square_wave() {
 #[test]
 fn holds_a_non_finite_tick_at_the_last_value() {
     let params = single_lag(20.0, 0.02, 0.0);
-    let clean = model(identify(params, IdentifyProbe::new(CONFIG)));
+    let clean = model(identify(params, IdentifyProbe::new(CONFIG, test_buffer())));
     let dropped = model(
-        identify_with(params, IdentifyProbe::new(CONFIG), |tick, rate| {
-            if tick == 300 { f32::NAN } else { rate }
-        })
+        identify_with(
+            params,
+            IdentifyProbe::new(CONFIG, test_buffer()),
+            |tick, rate| {
+                if tick == 300 { f32::NAN } else { rate }
+            },
+        )
         .status(),
     );
     check!(dropped.delay_ticks == clean.delay_ticks, "{dropped:?}");
@@ -364,7 +376,7 @@ fn fits_a_delay_whose_moment_pushes_the_right_way() {
 /// summation order.
 #[test]
 fn a_recorded_fit_reads_a_positive_acceleration() {
-    let mut probe = IdentifyProbe::new(CONFIG);
+    let mut probe = IdentifyProbe::new(CONFIG, test_buffer());
     for line in include_str!("realflight_roll_fit.csv").lines() {
         if line.starts_with('#') {
             continue;
@@ -395,11 +407,11 @@ fn realflight_windows<const N: usize>(fixture: &str) -> [Vec<(f32, f32)>; N] {
 
 /// The probe's fit to a recorded window, and the least squares' residual on it, in rad/s.
 fn fit_recorded_window(window: &[(f32, f32)]) -> (RateModel, f32) {
-    let mut probe = IdentifyProbe::new(crate::tuning::autotune::COPTER_IDENTIFY);
+    let mut probe = IdentifyProbe::new(crate::tuning::autotune::COPTER_IDENTIFY, test_buffer());
     for &(rate_radps, last_moment) in window {
         probe.step(DT, rate_radps, last_moment);
     }
-    let residual_radps = fit_recorded(&probe.window)
+    let residual_radps = fit_recorded(&probe.window.split().0)
         .expect("recorded fit")
         .residual_radps;
     (model(probe.status()), residual_radps)
@@ -473,7 +485,7 @@ fn realflight_explora_windows_design_realflights_rate_p() {
 /// An axis that never moves can't be fitted: no delay's sums solve.
 #[test]
 fn a_motionless_axis_is_unexcited() {
-    let mut probe = IdentifyProbe::new(CONFIG);
+    let mut probe = IdentifyProbe::new(CONFIG, test_buffer());
     while matches!(probe.status(), IdentifyStatus::Running { .. }) {
         probe.step(DT, 0.0, 0.0);
     }
@@ -483,7 +495,7 @@ fn a_motionless_axis_is_unexcited() {
 /// Once finished, the probe offsets nothing and keeps its result.
 #[test]
 fn a_finished_probe_offsets_nothing() {
-    let mut probe = IdentifyProbe::new(CONFIG);
+    let mut probe = IdentifyProbe::new(CONFIG, test_buffer());
     while matches!(probe.status(), IdentifyStatus::Running { .. }) {
         probe.step(DT, 0.0, 0.0);
     }
@@ -496,7 +508,7 @@ fn a_finished_probe_offsets_nothing() {
 /// [`Measurement::Identify`] once done.
 #[test]
 fn probe_injects_the_offset_on_the_setpoint() {
-    let mut probe = Probe::new(ProbeConfig::Identify(CONFIG));
+    let mut probe = Probe::new(ProbeConfig::Identify(CONFIG), test_buffer());
     let signals = LoopSignals {
         setpoint: 0.1,
         ..LoopSignals::default()
@@ -504,7 +516,10 @@ fn probe_injects_the_offset_on_the_setpoint() {
     let setpoint = probe.step(DT, &signals);
     check!(setpoint > 0.1 && setpoint <= 0.1 + CONFIG.amplitude);
 
-    let fitted = identify(single_lag(20.0, 0.02, 0.0), IdentifyProbe::new(CONFIG));
+    let fitted = identify(
+        single_lag(20.0, 0.02, 0.0),
+        IdentifyProbe::new(CONFIG, test_buffer()),
+    );
     let status = ProbeStatus::from(fitted);
     assert!(matches!(
         status,

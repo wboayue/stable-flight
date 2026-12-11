@@ -178,45 +178,52 @@ impl From<IdentifyStatus> for ProbeStatus {
 /// the setpoint it returns.
 ///
 /// The host owns the loop and the handoff; the probe owns the signal and what it measures.
-/// Plain data, no allocation.
+/// It records into a lent [`ProbeBuffer`], held until [`into_buffer`](Self::into_buffer)
+/// hands it back. No allocation.
 ///
 /// # Examples
 ///
 /// ```
 /// use stable_flight::tuning::autotune::COPTER_RATE_STEP;
-/// use stable_flight::tuning::{LoopSignals, Probe, ProbeConfig};
+/// use stable_flight::tuning::{LoopSignals, Probe, ProbeBuffer, ProbeConfig};
 ///
-/// let mut probe = Probe::new(ProbeConfig::Step(COPTER_RATE_STEP));
+/// let buffer = Box::leak(Box::new(ProbeBuffer::new()));
+/// let mut probe = Probe::new(ProbeConfig::Step(COPTER_RATE_STEP), buffer);
 /// // Rolling right at 0.5 rad/s: the step is 1 rad/s above where it started.
 /// let signals = LoopSignals { setpoint: 0.0, error: -0.5, ..LoopSignals::default() };
 /// assert_eq!(probe.step(0.004, &signals), 0.5 + COPTER_RATE_STEP.amplitude);
 /// assert!(probe.status().is_running());
+/// let _buffer = probe.into_buffer(); // for the next probe
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Probe {
     kind: Kind,
 }
 
-// The identification's window (13 KB) makes its variant the largest; boxing it would
-// allocate, which core doesn't, and a host holds one probe at a time.
-#[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 enum Kind {
-    Step(StepProbe),
+    /// A step records nothing: it only holds the buffer for the next probe.
+    Step {
+        probe: StepProbe,
+        buffer: &'static mut ProbeBuffer,
+    },
     Identify(IdentifyProbe),
 }
 
 impl Probe {
-    /// A probe ready to run.
+    /// A probe ready to run, recording into `buffer`.
     ///
     /// # Panics
     ///
     /// If `config` is invalid ([`ProbeConfig::validate`]).
-    pub fn new(config: ProbeConfig) -> Self {
+    pub fn new(config: ProbeConfig, buffer: &'static mut ProbeBuffer) -> Self {
         let kind = match config {
-            ProbeConfig::Step(config) => Kind::Step(StepProbe::new(config)),
+            ProbeConfig::Step(config) => Kind::Step {
+                probe: StepProbe::new(config),
+                buffer,
+            },
             ProbeConfig::Identify(config) | ProbeConfig::IdentifyWing(config) => {
-                Kind::Identify(IdentifyProbe::new(config))
+                Kind::Identify(IdentifyProbe::new(config, buffer))
             }
         };
         Self { kind }
@@ -225,7 +232,7 @@ impl Probe {
     /// Whether the probe replaces the loop's setpoint outright (a step) rather than adding to
     /// it (an identification).
     pub(crate) fn replaces_setpoint(&self) -> bool {
-        matches!(self.kind, Kind::Step(_))
+        matches!(self.kind, Kind::Step { .. })
     }
 
     /// Advances the probe by `dt` seconds with the loop's `signals` and returns the setpoint
@@ -236,7 +243,7 @@ impl Probe {
     /// If `dt` is not positive and finite.
     pub fn step(&mut self, dt: f32, signals: &LoopSignals) -> f32 {
         match &mut self.kind {
-            Kind::Step(step) => step.step(dt, signals.measurement(), signals.saturated),
+            Kind::Step { probe, .. } => probe.step(dt, signals.measurement(), signals.saturated),
             Kind::Identify(identify) => {
                 let offset = identify.step(dt, signals.rate_radps, signals.last_moment);
                 signals.setpoint + offset
@@ -247,8 +254,87 @@ impl Probe {
     /// Where the probe stands; never [`ProbeStatus::Interrupted`], which only a host reports.
     pub fn status(&self) -> ProbeStatus {
         match &self.kind {
-            Kind::Step(step) => step.status().into(),
+            Kind::Step { probe, .. } => probe.status().into(),
             Kind::Identify(identify) => identify.status().into(),
         }
     }
+
+    /// Ends the probe and hands back its buffer.
+    pub fn into_buffer(self) -> &'static mut ProbeBuffer {
+        match self.kind {
+            Kind::Step { buffer, .. } => buffer,
+            Kind::Identify(identify) => identify.into_buffer(),
+        }
+    }
+}
+
+/// Samples a [`ProbeBuffer`] row holds: an [`IdentifyProbe`]'s window.
+pub(super) const PROBE_BUFFER_ROW: usize = super::identify::WINDOW_CAPACITY;
+
+/// Rows in a [`ProbeBuffer`]: an identification's rate, moment, and offset columns and its
+/// fit's scratch.
+const PROBE_BUFFER_ROWS: usize = 4;
+
+/// The memory a running probe records into and fits from: an identification's window and its
+/// fit's scratch, about 34 KB, lent to the probe for as long as it runs.
+///
+/// The stabilizers autotune tunes hold none of it while no probe runs. Whoever wires autotune
+/// lends one buffer to the [`FlightLoop`](crate::FlightLoop)
+/// ([`lend_probe_buffer`](crate::FlightLoop::lend_probe_buffer)), which moves it into each
+/// probe it starts and takes it back when the probe stops. It's `'static` because a probe
+/// holds it across ticks inside a stabilizer, which has no lifetime to borrow it for: a board
+/// keeps it in a `static`, a host can leak a boxed one.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight::tuning::ProbeBuffer;
+///
+/// // On a host; a board takes a `&'static mut` to a `static` instead.
+/// let buffer: &'static mut ProbeBuffer = Box::leak(Box::new(ProbeBuffer::new()));
+/// # let _ = buffer;
+/// ```
+#[derive(PartialEq)]
+pub struct ProbeBuffer {
+    /// Columns of samples or scratch; each probe says which row holds what.
+    pub(super) rows: [[f32; PROBE_BUFFER_ROW]; PROBE_BUFFER_ROWS],
+    /// One flag per sample.
+    pub(super) flags: [bool; PROBE_BUFFER_ROW],
+}
+
+impl ProbeBuffer {
+    /// A zeroed buffer; `const`, so a board can place one in a `static`.
+    pub const fn new() -> Self {
+        Self {
+            rows: [[0.0; PROBE_BUFFER_ROW]; PROBE_BUFFER_ROWS],
+            flags: [false; PROBE_BUFFER_ROW],
+        }
+    }
+
+    /// Zeroes it in place, so a probe starts as on a fresh buffer.
+    pub(super) fn clear(&mut self) {
+        for row in &mut self.rows {
+            row.fill(0.0);
+        }
+        self.flags.fill(false);
+    }
+}
+
+impl Default for ProbeBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Without its 34 KB of samples.
+impl core::fmt::Debug for ProbeBuffer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ProbeBuffer").finish_non_exhaustive()
+    }
+}
+
+/// A fresh buffer for a test, leaked.
+#[cfg(test)]
+pub(crate) fn test_buffer() -> &'static mut ProbeBuffer {
+    Box::leak(Box::default())
 }

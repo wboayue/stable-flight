@@ -11,6 +11,7 @@ use crate::tuning::autotune::{AutotuneEvent, AutotuneStatus, Outcome};
 use crate::tuning::plant::{
     CONTROL_RADPS2, DAMPING_PER_S, MomentMixer, Wing, wing_config as config,
 };
+use crate::tuning::probe::test_buffer;
 use crate::tuning::{IdentifyConfig, StepConfig, WingDesignConfig};
 use crate::{
     AbsoluteAttitudeCommand, Actuator, ActuatorCommand, AttitudeSetpoint, Command, Commander,
@@ -102,15 +103,26 @@ type WingLoop = FlightLoop<Hold, WingVehicle, LevelGuidance, PlaneStabilizer, Mo
 
 /// An armed loop flying the wing level for a second.
 fn flying() -> (WingLoop, Controls) {
+    flying_on(PlaneStabilizer::new(config()))
+}
+
+/// [`flying`] on `stabilizer`.
+fn flying_on<S: crate::Stabilizer>(
+    stabilizer: S,
+) -> (
+    FlightLoop<Hold, WingVehicle, LevelGuidance, S, MomentMixer, ()>,
+    Controls,
+) {
     let controls = Controls::default();
     let mut flight_loop = FlightLoop::new(
         Hold,
         WingVehicle(controls.clone()),
         LevelGuidance(controls.clone()),
-        PlaneStabilizer::new(config()),
+        stabilizer,
         MomentMixer,
         (),
     );
+    flight_loop.lend_probe_buffer(test_buffer());
     flight_loop.prime();
     for _ in 0..250 {
         flight_loop.step(Duration::from_secs_f32(DT));
@@ -250,6 +262,48 @@ fn a_transition_mid_stage_stops_it() {
             controls.transition.set(true);
         }
     });
+    check!(
+        events.last()
+            == Some(&AutotuneEvent::StageFailed {
+                target: PlaneLoop::Roll,
+                reason: AutotuneAbort::Interrupted,
+            }),
+        "{events:?}"
+    );
+}
+
+/// A VTOL's hover probe, started from outside mid-run, holds the one probe buffer: the run
+/// refuses to start, then fails its stage as interrupted when the probe can't start.
+#[test]
+fn a_probe_on_the_other_side_holding_the_buffer_fails_the_stage() {
+    use crate::stabilizers::copter::TunedLoop;
+    use crate::stabilizers::vtol::{TailsitterStabilizer, TailsitterStabilizerConfig};
+    use crate::tuning::ProbeConfig;
+    use crate::tuning::autotune::COPTER_RATE_STEP;
+
+    let (mut flight_loop, _) = flying_on(TailsitterStabilizer::new(TailsitterStabilizerConfig {
+        plane: config(),
+        ..Default::default()
+    }));
+    let hover_step = ProbeConfig::Step(COPTER_RATE_STEP);
+    let plan = [StagePlan::plane_step_test(PlaneLoop::Roll, &config())];
+    let mut autotune =
+        PlaneAutotune::new(&plan, PlaneEnvelope::for_plane(&config())).expect("valid plan");
+
+    check!(flight_loop.start_probe(TunedLoop::RollRate, hover_step) == Ok(()));
+    check!(autotune.start(&flight_loop) == Err(crate::tuning::autotune::StartError::NoProbeBuffer));
+    flight_loop.stop_probe::<TunedLoop>();
+
+    check!(autotune.start(&flight_loop) == Ok(()));
+    check!(flight_loop.start_probe(TunedLoop::RollRate, hover_step) == Ok(()));
+    let mut events = Vec::new();
+    for _ in 0..(30.0 / DT) as usize {
+        flight_loop.step(Duration::from_secs_f32(DT));
+        events.extend(autotune.update(&mut flight_loop, DT));
+        if !autotune.is_running() {
+            break;
+        }
+    }
     check!(
         events.last()
             == Some(&AutotuneEvent::StageFailed {

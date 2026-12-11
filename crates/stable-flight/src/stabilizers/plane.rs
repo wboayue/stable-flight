@@ -184,7 +184,7 @@ impl PlaneStabilizerConfig {
 /// assert!(output.moments.x > 0.0); // roll right
 /// assert_eq!(output.thrust, 0.6);
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct PlaneStabilizer {
     config: PlaneStabilizerConfig,
     rate: PlaneRateController,
@@ -395,12 +395,13 @@ impl Stabilizer for PlaneStabilizer {
     }
 
     /// Clears the rate integrals, those saved for attitude flight, and saturation, and ends
-    /// any autotune stage.
+    /// any autotune stage as interrupted (it keeps its buffer until
+    /// [`stop_probe`](crate::tuning::Tunable::stop_probe)).
     fn prime(&mut self, _state: &VehicleState) {
         self.rate.clear_integral();
         self.attitude_rate = None;
         self.saturation = Saturation::default();
-        self.stage = None;
+        self.end_stage();
         self.last_moments = Vec3::zeros();
     }
 
