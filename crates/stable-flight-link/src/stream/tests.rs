@@ -221,11 +221,14 @@ fn receive_into_a_short_buffer_drops_the_frame() {
 fn stream_in_counts_overlong_frames() {
     let mut queues = FrameQueues::<4, 2>::new();
     let (mut rx, _tx, mut input, _output) = queues.split();
+    check!(input.overlong() == 0);
 
-    input.receive(&[1u8; MAX_FRAME_LEN + 1]);
-    input.receive(&[0]);
+    for _ in 0..2 {
+        input.receive(&[1u8; MAX_FRAME_LEN + 1]);
+        input.receive(&[0]);
+    }
 
-    check!(input.overlong() == 1);
+    check!(input.overlong() == 2);
     check!(input.dropped() == 0);
     check!(rx.try_recv(&mut [0u8; MAX_FRAME_LEN]) == Ok(None));
 }
