@@ -46,6 +46,7 @@ mod stub;
 #[cfg(feature = "link-native")]
 mod usb;
 
+use core::mem::MaybeUninit;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::time::Duration;
@@ -239,7 +240,9 @@ mod app {
 
     #[local]
     struct Local {
-        flight: Flight,
+        /// In `init`'s `flight_slot`: RTIC moves `Local` by value, and a `Flight` inside it
+        /// would be copied through `init`'s stack frame.
+        flight: &'static mut Flight,
         poller: Poller,
         usb_link: UsbLink,
         leds: [Output<'static>; 3],
@@ -251,6 +254,7 @@ mod app {
     }
 
     #[init(local = [
+        flight_slot: MaybeUninit<Flight> = MaybeUninit::uninit(),
         link_storage: LinkStorage = LinkStorage::new(),
         imu_queue: Queue<ImuSample, IMU_QUEUE> = Queue::new(),
         baro_queue: Queue<BaroSample, BARO_QUEUE> = Queue::new(),
@@ -368,7 +372,9 @@ mod app {
             samples: mag_samples,
         };
 
-        let mut flight = FlightLoop::new(
+        // Written to its static slot: `init` holds only the `Flight` it builds, not the copies
+        // RTIC's by-value `Local` would add.
+        let flight = cx.local.flight_slot.write(FlightLoop::new(
             commander,
             ComposedVehicle::new(
                 Fused::new(
@@ -381,7 +387,7 @@ mod app {
             CopterStabilizer::new(CopterStabilizerConfig::default()),
             TableMixer::quad_x(),
             telemetry,
-        );
+        ));
         flight.prime();
 
         heartbeat::spawn().ok();
