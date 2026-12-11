@@ -25,6 +25,7 @@ pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> 
         DiagnosticsRequest::RawSensors => DiagnosticsReply::RawSensors(RawSensors {
             mag_ut: mag::RAW.get(),
             specific_force_mps2: imu::RAW_SPECIFIC_FORCE.get(),
+            baro_altitude_m: baro::RAW_ALTITUDE.get(),
         }),
         DiagnosticsRequest::Reboot { .. } => DiagnosticsReply::Reboot(RebootReply::Unsupported),
     }

@@ -14,7 +14,7 @@ use stable_flight_drivers::PressureAltitude;
 use stable_flight_drivers::bmp3xx::{self, Bmp3xx, Config, Odr, Oversampling};
 
 use crate::Mono;
-use crate::sensors::{BARO_QUEUE, TaskStats};
+use crate::sensors::{BARO_QUEUE, RawReading, TaskStats};
 
 bind_interrupts!(struct Irqs {
     I2C2_EV => i2c::EventInterruptHandler<I2C2>;
@@ -43,6 +43,9 @@ const RETRY_MS: u32 = 1_000;
 
 /// Reads, errors, and timing, for the diagnostics.
 pub static STATS: TaskStats = TaskStats::new();
+/// The newest height above the boot datum in m (up positive), before the estimator, for
+/// `fc_diag raw`.
+pub static RAW_ALTITUDE: RawReading<f32> = RawReading::new();
 
 /// The bus buffer the driver reads through: DMA1 reaches it in AXI SRAM, not on the stack in
 /// DTCM.
@@ -102,6 +105,7 @@ impl Baro {
                 continue;
             };
             if let Some(altitude_m) = altitude.update(reading.pressure_pa) {
+                RAW_ALTITUDE.set(altitude_m);
                 // A full queue means ticks aren't running; the next takes the newest anyway.
                 let _ = self.samples.enqueue(BaroSample { altitude_m });
             }

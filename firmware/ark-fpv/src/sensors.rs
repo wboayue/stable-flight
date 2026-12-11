@@ -9,7 +9,6 @@ use core::time::Duration;
 use cortex_m::peripheral::DWT;
 use critical_section::Mutex;
 use heapless::spsc::Consumer;
-use stable_flight::Vec3;
 use stable_flight::estimation::{BaroSample, ImuSample, MagSample, SensorFrame, Sensors};
 
 /// Tick samples queued from the IMU's interrupt; holds one fewer than this.
@@ -124,18 +123,18 @@ impl TaskStats {
 }
 
 /// A sensor's newest reading before calibration, for the diagnostics' raw-sensors reply.
-pub struct RawReading(Mutex<Cell<Option<Vec3>>>);
+pub struct RawReading<T>(Mutex<Cell<Option<T>>>);
 
-impl RawReading {
+impl<T: Copy> RawReading<T> {
     pub const fn new() -> Self {
         Self(Mutex::new(Cell::new(None)))
     }
 
-    pub fn set(&self, reading: Vec3) {
+    pub fn set(&self, reading: T) {
         critical_section::with(|cs| self.0.borrow(cs).set(Some(reading)));
     }
 
-    pub fn get(&self) -> Option<Vec3> {
+    pub fn get(&self) -> Option<T> {
         critical_section::with(|cs| self.0.borrow(cs).get())
     }
 }

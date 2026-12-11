@@ -143,6 +143,7 @@ fn full_raw_sensors() -> RawSensors {
     RawSensors {
         mag_ut: Some(Vec3::new(-4_915.2, 4_915.05, 0.15)),
         specific_force_mps2: Some(Vec3::new(f32::MAX, f32::MIN, -9.806_65)),
+        baro_altitude_m: Some(-1_234.5),
     }
 }
 

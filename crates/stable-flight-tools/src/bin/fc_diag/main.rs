@@ -513,7 +513,7 @@ fn crash_text(crash: Option<&CrashReport>) -> String {
     }
 }
 
-/// The raw readings as two lines.
+/// The raw readings, one line each.
 fn raw_text(raw: &RawSensors) -> String {
     let vector = |reading: Option<stable_flight_link::stable_flight::Vec3>| {
         reading.map_or_else(
@@ -521,9 +521,13 @@ fn raw_text(raw: &RawSensors) -> String {
             |v| format!("{:.2}, {:.2}, {:.2}", v.x, v.y, v.z),
         )
     };
+    let baro = raw
+        .baro_altitude_m
+        .map_or_else(|| "none".to_owned(), |m| format!("{m:.2}"));
     format!(
-        "mag (µT, sensor X Y Z, uncalibrated): {}\naccel (m/s², forward right down, no offset): {}",
+        "mag (µT, sensor X Y Z, uncalibrated): {}\naccel (m/s², forward right down, no offset): {}\nbaro (m above boot, up): {}",
         vector(raw.mag_ut),
-        vector(raw.specific_force_mps2)
+        vector(raw.specific_force_mps2),
+        baro
     )
 }
