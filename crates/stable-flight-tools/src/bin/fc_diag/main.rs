@@ -7,18 +7,25 @@
 //!   Arm blockers and the estimate's health are shown, not judged: a vehicle still aligning
 //!   reports them while healthy.
 //! - `crash`: why the flight controller last reset, and where it panicked; none from a simulator.
+//! - `raw`: the sensors' newest readings before calibration (the magnetometer in its own axes,
+//!   the accelerometer before its offset); none from a simulator.
+//! - `mag-cal`: reads the magnetometer for `--duration-s` (60) while someone turns the vehicle
+//!   through every orientation, then fits its hard- and soft-iron calibration
+//!   ([`stable_flight_tools::mag_fit`]) and prints it as a `MagCalibration` to paste
+//!   into the firmware. Progress goes to stderr.
 //! - `reboot`, `dfu`: restart the flight controller, into its bootloader for `dfu`. Refused while
 //!   armed; unsupported in SITL.
 //!
 //! `--json` prints one JSON object instead: `health` as `{"healthy", "unhealthy", "report"}`
 //! (`report` the bridge's `HealthReport`, arm blockers by name), `crash` as `{"crash"}` (`null`
-//! for none), `reboot` and `dfu` as `{"reboot", "accepted"}`, and a failed request as
+//! for none), `raw` as `{"raw"}`, `mag-cal` as `{"fit"}` (`hard_iron_ut`, `soft_iron` by rows,
+//! `field_ut`, `residual_ut`, `samples`, `coverage`) or `{"error", "samples"}` when it can't fit, `reboot` and `dfu` as `{"reboot", "accepted"}`, and a failed request as
 //! `{"error", "http_status"}` (`http_status` `null` when the bridge didn't answer).
 //!
 //! | Status | Meaning |
 //! |---|---|
-//! | 0 | answered: healthy, a crash report (or none), a reboot accepted |
-//! | 1 | answered no: unhealthy, or a reboot refused or unsupported |
+//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted |
+//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, or no fit |
 //! | 2 | usage error |
 //! | 3 | no answer: the bridge unreachable, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse |
 //!
@@ -27,20 +34,23 @@
 //! cargo run --bin fc_diag -- health
 //! cargo run --bin fc_diag -- --json health
 //! cargo run --bin fc_diag -- --bridge 192.168.1.30:14580 reboot
+//! cargo run --bin fc_diag -- mag-cal --duration-s 90
 //! ```
 
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::process;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use stable_flight_link::diagnostics::{
-    BusHealth, CrashReport, DiagnosticsReply, HealthReport, RebootReply, TaskHealth,
+    BusHealth, CrashReport, DiagnosticsReply, HealthReport, RawSensors, RebootReply, TaskHealth,
 };
 use stable_flight_link::stable_flight::estimation::{SensorKind, SensorStatus};
+use stable_flight_link::stable_flight::nalgebra::Vector3;
+use stable_flight_tools::mag_fit::{self, FitError, MagFit};
 use thiserror::Error;
 
 #[cfg(test)]
@@ -70,6 +80,18 @@ enum Request {
     Health,
     /// Why the flight controller last reset.
     Crash,
+    /// The sensors' newest readings before calibration.
+    Raw,
+    /// Fit the magnetometer's calibration while the vehicle is turned through every
+    /// orientation; exits 1 when it can't.
+    MagCal {
+        /// How long to read, in s.
+        #[arg(long = "duration-s", value_name = "S", default_value = "60")]
+        duration_s: u32,
+        /// How often to read, in Hz.
+        #[arg(long = "rate-hz", value_name = "HZ", default_value = "20")]
+        rate_hz: u32,
+    },
     /// Restart the flight controller; exits 1 unless it accepts.
     Reboot,
     /// Restart the flight controller into its bootloader, to flash it; exits 1 unless it
@@ -83,6 +105,7 @@ impl Request {
         match self {
             Request::Health => ("GET", "/diagnostics/health"),
             Request::Crash => ("GET", "/diagnostics/crash"),
+            Request::Raw | Request::MagCal { .. } => ("GET", "/diagnostics/raw-sensors"),
             Request::Reboot => ("POST", "/diagnostics/reboot"),
             Request::Dfu => ("POST", "/diagnostics/dfu"),
         }
@@ -110,12 +133,118 @@ const NO_ANSWER: i32 = 3;
 
 fn main() {
     let args = Args::parse();
-    let (text, status) = match ask(&args.bridge, args.command, args.timeout) {
-        Ok(reply) => answer(&reply, args.json),
-        Err(error) => failure(&error, args.json),
+    let (text, status) = match args.command {
+        Request::MagCal {
+            duration_s,
+            rate_hz,
+        } => mag_cal(&args, Duration::from_secs(u64::from(duration_s)), rate_hz),
+        request => match ask(&args.bridge, request, args.timeout) {
+            Ok(reply) => answer(&reply, args.json),
+            Err(error) => failure(&error, args.json),
+        },
     };
     println!("{text}");
     process::exit(status);
+}
+
+/// Reads the magnetometer at `rate_hz` for `duration`, then fits its calibration. Stops at
+/// the first request that gets no answer.
+fn mag_cal(args: &Args, duration: Duration, rate_hz: u32) -> (String, i32) {
+    let period = Duration::from_secs(1) / rate_hz.max(1);
+    let start = Instant::now();
+    let mut readings = Vec::new();
+    let mut last_progress = start;
+    eprintln!(
+        "mag-cal: turn the vehicle slowly through every orientation for {} s",
+        duration.as_secs()
+    );
+    while start.elapsed() < duration {
+        let tick = Instant::now();
+        match ask(&args.bridge, args.command, args.timeout) {
+            Ok(DiagnosticsReply::RawSensors(RawSensors {
+                mag_ut: Some(field),
+                ..
+            })) => readings.push(Vector3::new(field.x, field.y, field.z).cast::<f64>()),
+            Ok(_) => return no_magnetometer(args.json),
+            Err(error) => return failure(&error, args.json),
+        }
+        if last_progress.elapsed() >= Duration::from_secs(5) {
+            last_progress = Instant::now();
+            eprintln!(
+                "mag-cal: {} readings, {} s left",
+                readings.len(),
+                duration.saturating_sub(start.elapsed()).as_secs()
+            );
+        }
+        std::thread::sleep(period.saturating_sub(tick.elapsed()));
+    }
+    mag_cal_text(&mag_fit::fit(&readings), readings.len(), args.json)
+}
+
+/// The text for a reply with no magnetometer reading, and [`ANSWERED_NO`].
+fn no_magnetometer(as_json: bool) -> (String, i32) {
+    let why = "the flight controller reports no magnetometer reading";
+    let text = if as_json {
+        json!({ "error": why, "samples": 0 }).to_string()
+    } else {
+        format!("mag-cal: {why}")
+    };
+    (text, ANSWERED_NO)
+}
+
+/// The text for a fit (or why there is none) over `samples` readings, and its exit status.
+fn mag_cal_text(fit: &Result<MagFit, FitError>, samples: usize, as_json: bool) -> (String, i32) {
+    let fit = match fit {
+        Ok(fit) => fit,
+        Err(error) => {
+            let text = if as_json {
+                json!({ "error": error.to_string(), "samples": samples }).to_string()
+            } else {
+                format!("mag-cal: no fit from {samples} readings: {error}")
+            };
+            return (text, ANSWERED_NO);
+        }
+    };
+    let h = &fit.hard_iron_ut;
+    let rows: Vec<[f64; 3]> = (0..3)
+        .map(|r| {
+            [
+                fit.soft_iron[(r, 0)],
+                fit.soft_iron[(r, 1)],
+                fit.soft_iron[(r, 2)],
+            ]
+        })
+        .collect();
+    if as_json {
+        let text = json!({ "fit": {
+            "hard_iron_ut": [h.x, h.y, h.z],
+            "soft_iron": rows,
+            "field_ut": fit.field_ut,
+            "residual_ut": fit.residual_ut,
+            "samples": fit.samples,
+            "coverage": fit.coverage,
+        }})
+        .to_string();
+        return (text, ANSWERED);
+    }
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "mag-cal: {} readings, coverage {:.2}, field {:.1} µT, residual {:.2} µT\n",
+        fit.samples, fit.coverage, fit.field_ut, fit.residual_ut
+    );
+    let _ = writeln!(out, "MagCalibration {{");
+    let _ = writeln!(
+        out,
+        "    hard_iron_ut: Vec3::new({:.3}, {:.3}, {:.3}),",
+        h.x, h.y, h.z
+    );
+    let _ = writeln!(out, "    soft_iron: Matrix3::new(");
+    for row in &rows {
+        let _ = writeln!(out, "        {:.5}, {:.5}, {:.5},", row[0], row[1], row[2]);
+    }
+    let _ = write!(out, "    ),\n}}");
+    (out, ANSWERED)
 }
 
 /// Why a request got no answer.
@@ -217,6 +346,14 @@ fn answer(reply: &DiagnosticsReply, as_json: bool) -> (String, i32) {
                 json!({ "crash": crash }).to_string()
             } else {
                 crash_text(crash.as_ref())
+            };
+            (text, ANSWERED)
+        }
+        DiagnosticsReply::RawSensors(raw) => {
+            let text = if as_json {
+                json!({ "raw": raw }).to_string()
+            } else {
+                raw_text(raw)
             };
             (text, ANSWERED)
         }
@@ -374,4 +511,19 @@ fn crash_text(crash: Option<&CrashReport>) -> String {
         ),
         None => format!("reset: {:?}, no panic", crash.reset_cause),
     }
+}
+
+/// The raw readings as two lines.
+fn raw_text(raw: &RawSensors) -> String {
+    let vector = |reading: Option<stable_flight_link::stable_flight::Vec3>| {
+        reading.map_or_else(
+            || "none".to_owned(),
+            |v| format!("{:.2}, {:.2}, {:.2}", v.x, v.y, v.z),
+        )
+    };
+    format!(
+        "mag (µT, sensor X Y Z, uncalibrated): {}\naccel (m/s², forward right down, no offset): {}",
+        vector(raw.mag_ut),
+        vector(raw.specific_force_mps2)
+    )
 }

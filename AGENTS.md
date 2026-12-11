@@ -37,7 +37,7 @@ README owns its usage.
 | `stable-flight-sitl-xplane` | X-Plane backend: `XPlaneVehicle`, `LocalOrigin`, `ActuatorMapping`, `airframes`, `sweep`, `capture`, and the X-Plane examples | core, `xplane-bridge`; sitl as a dev-dependency |
 | `stable-flight-drivers` | Unpublished `no_std` sensor drivers over `embedded-hal`: `iim42653` (IMU), `bmp3xx` (baro), `lis2mdl` (mag), `AxisMap` (mounting to body frame), `ImuAverage`, `PressureAltitude`, `MagCalibration` | core, `embedded-hal`, `embedded-hal-async`, `libm`, `thiserror` |
 | `stable-flight-sim` | Unpublished `no_std` deterministic simulator: copter, plane, tailsitter, and quadplane models (lockstep `StateSource` + `Actuator`), wind, perturbations, `airframes`; closed-loop tests in `tests/` (wiring in `tests/common`) | core, `libm`, `thiserror` |
-| `stable-flight-tools` | Unpublished dev binaries: `plot_flight`, `generate_figure_eight`, `link_pilot`, `fc_diag`, `check_frames`, `watch_run`, `lap_stats`, `estimator_stats`, `log_to_csv`; `recording` (recorder CSV reader), `report` (`--format` output), `flight_log` (a flight log replayed), `stats` | core, sitl, link, sitl-realflight, sitl-xplane, `plotters`, `clap` |
+| `stable-flight-tools` | Unpublished dev binaries: `plot_flight`, `generate_figure_eight`, `link_pilot`, `fc_diag`, `check_frames`, `watch_run`, `lap_stats`, `estimator_stats`, `log_to_csv`; `recording` (recorder CSV reader), `report` (`--format` output), `flight_log` (a flight log replayed), `stats`, `mag_fit` (magnetometer calibration fit) | core, sitl, link, sitl-realflight, sitl-xplane, `plotters`, `clap` |
 
 - Other crates use core's `nalgebra` re-export (`stable_flight::nalgebra`) and `Vec2`/`Vec3`
   aliases. sitl re-exports only the core crate (`stable_flight_sitl::stable_flight`); import core
@@ -71,7 +71,7 @@ cargo mutants -p <crate> --test-package <crate> --all-features --in-diff <(git d
 just bridge                                   # native link ⇄ MAVLink for QGC (--link-bind/--link-peer/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle/--log)
 just fly-manual | fly-auto | fly-autotune      # RealFlight QuadCopterX: joystick, waypoint script, autotune (--airframe titan-cobra)
 just fly-companion | link-pilot                # copter flown from the link; link_pilot plays the companion (or just bridge + QGC)
-just fc-diag health | crash | reboot | dfu     # the FC's diagnostics through just bridge (--json: as data); exits 1 unhealthy or refused, 3 no answer
+just fc-diag health | crash | raw | reboot | dfu | mag-cal  # the FC's diagnostics through just bridge (--json: as data); mag-cal fits the mag's calibration while it's turned; exits 1 unhealthy, refused, or no fit, 3 no answer
 just fly-tailsitter | fly-tailsitter-auto | fly-tailsitter-companion  # RealFlight eXplora: joystick, script, link
 just fly-quadplane-auto                        # RealFlight Titan Cobra: script
 just fly-plane-autotune                        # RealFlight eXplora (--airframe titan-cobra): plane-side autotune from a tune hold at 100 m, home, land

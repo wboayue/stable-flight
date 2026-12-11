@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `GET /diagnostics/raw-sensors` (#132): the flight controller's sensors before calibration, for
+  `fc_diag mag-cal`.
+
 - `--link serial:<path>:<baud> | udp:<bind>,<peer>` (#216): the flight controller's link, over a
   serial port (the ARK FPV's USB port: `--link serial:/dev/ttyACM0:921600`) or UDP. Without it,
   `--link-bind`/`--link-peer` name the UDP link as before. The README covers running on a

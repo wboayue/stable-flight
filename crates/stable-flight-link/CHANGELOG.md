@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `diagnostics::firmware_version_from` (#839): a build stamp or version text cut to fit
   `FirmwareVersion` on a character boundary, so a stamp longer than the field keeps its commit
   and `-dirty`.
+- `DiagnosticsRequest::RawSensors` and `DiagnosticsReply::RawSensors` (#132): the sensors' newest
+  readings before calibration (magnetometer in its own axes, accelerometer before its offset),
+  for calibrations a companion fits.
 - `stream` (#155, #216): frames over a byte stream. `FrameReader` collects bytes into whole
   frames at each `0x00`, dropping and counting a run past `MAX_FRAME_LEN` and resyncing at the
   next delimiter. `FrameQueues` splits into the flight task's `QueueRx`/`QueueTx` (a `Link`) and
@@ -50,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking:** `PROTOCOL_VERSION` 17 (#804): the diagnostics messages.
+- **Breaking:** `PROTOCOL_VERSION` 18 (#132): `DiagnosticsRequest::RawSensors` and its reply.
 - **Breaking:** `Downlink::Heartbeat` carries `home` (#722), which `LinkPublisher` keeps on the
   flight controller from the latest arming (core `HomeTracker`), so a companion restarted in
   flight has the takeoff point; `PROTOCOL_VERSION` 16.

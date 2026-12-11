@@ -24,9 +24,14 @@ const MAX_REQUEST_HEAD: u64 = 8 * 1024;
 pub(crate) type Files = Vec<(String, Vec<u8>)>;
 
 /// The diagnostics routes: path, the method it takes, and the request it sends.
-const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 4] = [
+const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 5] = [
     ("/diagnostics/health", "GET", DiagnosticsRequest::Health),
     ("/diagnostics/crash", "GET", DiagnosticsRequest::CrashReport),
+    (
+        "/diagnostics/raw-sensors",
+        "GET",
+        DiagnosticsRequest::RawSensors,
+    ),
     (
         "/diagnostics/reboot",
         "POST",

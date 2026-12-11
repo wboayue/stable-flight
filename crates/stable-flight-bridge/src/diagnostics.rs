@@ -49,7 +49,8 @@ struct Sent {
 
 /// Sends one diagnostics request to the flight controller at a time and matches its reply.
 ///
-/// A reply carries no request id, only its [`Kind`]: health, crash report, or reboot, a
+/// A reply carries no request id, only its [`Kind`]: health, crash report, raw sensors, or
+/// reboot, a
 /// reboot and a reboot to the bootloader alike. So:
 ///
 /// - [`request`](Self::request) queues the uplink, or refuses with no flight controller or a
@@ -148,6 +149,7 @@ impl DiagnosticsService {
 enum Kind {
     Health,
     CrashReport,
+    RawSensors,
     Reboot,
 }
 
@@ -156,6 +158,7 @@ impl Kind {
         match request {
             DiagnosticsRequest::Health => Kind::Health,
             DiagnosticsRequest::CrashReport => Kind::CrashReport,
+            DiagnosticsRequest::RawSensors => Kind::RawSensors,
             DiagnosticsRequest::Reboot { .. } => Kind::Reboot,
         }
     }
@@ -164,6 +167,7 @@ impl Kind {
         match reply {
             DiagnosticsReply::Health(_) => Kind::Health,
             DiagnosticsReply::CrashReport(_) => Kind::CrashReport,
+            DiagnosticsReply::RawSensors(_) => Kind::RawSensors,
             DiagnosticsReply::Reboot(_) => Kind::Reboot,
         }
     }

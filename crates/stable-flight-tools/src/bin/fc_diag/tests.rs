@@ -147,7 +147,7 @@ fn health_prints_every_table_and_the_verdict() {
     report.sensors.baro.healthy = false;
     let (text, _) = answer(&DiagnosticsReply::Health(report), false);
     for line in [
-        "uptime 12.3 s, firmware 0123456789, protocol 17",
+        "uptime 12.3 s, firmware 0123456789, protocol 18",
         "arm blockers: none",
         "| imu | yes | yes | yes | 2500 | 0 | 4 | 250 |",
         "| gnss | no | no | no | 0 | 0 | — | 0 |",
@@ -252,6 +252,76 @@ fn crash_and_reboot_answers() {
 }
 
 #[test]
+fn raw_readings_print_or_say_none() {
+    use stable_flight_link::stable_flight::Vec3;
+    let full = RawSensors {
+        mag_ut: Some(Vec3::new(21.5, -3.25, 44.0)),
+        specific_force_mps2: Some(Vec3::new(0.1, 0.0, -9.81)),
+    };
+    let (text, status) = answer(&DiagnosticsReply::RawSensors(full), false);
+    check!(status == ANSWERED);
+    check!(text.contains("mag (µT, sensor X Y Z, uncalibrated): 21.50, -3.25, 44.00"));
+    check!(text.contains("accel (m/s², forward right down, no offset): 0.10, 0.00, -9.81"));
+    let (text, status) = answer(&DiagnosticsReply::RawSensors(RawSensors::default()), false);
+    check!(status == ANSWERED);
+    check!(text.matches("none").count() == 2);
+    let (text, _) = answer(&DiagnosticsReply::RawSensors(full), true);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["raw"]["mag_ut"][0] == 21.5);
+}
+
+/// A fit over a 48 µT field with hard iron, for the output tests.
+fn fitted() -> MagFit {
+    let readings: Vec<_> = (0..400)
+        .map(|i| {
+            let z = 1.0 - 2.0 * (f64::from(i) + 0.5) / 400.0;
+            let angle = f64::from(i) * 2.399_963;
+            let r = (1.0 - z * z).sqrt();
+            Vector3::new(r * angle.cos(), r * angle.sin(), z) * 48.0
+                + Vector3::new(12.0, -4.0, 31.0)
+        })
+        .collect();
+    mag_fit::fit(&readings).expect("fits")
+}
+
+#[test]
+fn mag_cal_prints_a_calibration_to_paste() {
+    let (text, status) = mag_cal_text(&Ok(fitted()), 400, false);
+    check!(status == ANSWERED);
+    check!(text.contains("400 readings"));
+    check!(text.contains("field 48.0 µT"));
+    check!(text.contains("hard_iron_ut: Vec3::new(12.000, -4.000, 31.000),"));
+    check!(text.contains("        1.00000, 0.00000, 0.00000,"));
+    check!(text.ends_with("    ),\n}"));
+}
+
+#[test]
+fn mag_cal_as_json_carries_the_fit() {
+    let (text, status) = mag_cal_text(&Ok(fitted()), 400, true);
+    check!(status == ANSWERED);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    let fit = &json["fit"];
+    check!((fit["hard_iron_ut"][2].as_f64().unwrap_or_default() - 31.0).abs() < 1e-6);
+    check!((fit["soft_iron"][1][1].as_f64().unwrap_or_default() - 1.0).abs() < 1e-6);
+    check!(fit["samples"] == 400);
+}
+
+#[test]
+fn mag_cal_without_a_fit_exits_1_with_why() {
+    let error = Err(FitError::TooFewSamples(12));
+    let (text, status) = mag_cal_text(&error, 12, false);
+    check!(status == ANSWERED_NO);
+    check!(text == "mag-cal: no fit from 12 readings: 12 readings; a fit takes 100");
+    let (text, status) = mag_cal_text(&error, 12, true);
+    check!(status == ANSWERED_NO);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["samples"] == 12);
+    let (text, status) = no_magnetometer(true);
+    check!(status == ANSWERED_NO);
+    check!(text.contains("no magnetometer"));
+}
+
+#[test]
 fn reads_a_reply_or_the_error_from_a_response() {
     let ok = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}",
@@ -345,6 +415,14 @@ fn asks_the_bridge_on_each_route() {
     let cases = [
         (Request::Health, "GET /diagnostics/health HTTP/1.1"),
         (Request::Crash, "GET /diagnostics/crash HTTP/1.1"),
+        (Request::Raw, "GET /diagnostics/raw-sensors HTTP/1.1"),
+        (
+            Request::MagCal {
+                duration_s: 60,
+                rate_hz: 20,
+            },
+            "GET /diagnostics/raw-sensors HTTP/1.1",
+        ),
         (Request::Reboot, "POST /diagnostics/reboot HTTP/1.1"),
         (Request::Dfu, "POST /diagnostics/dfu HTTP/1.1"),
     ];
