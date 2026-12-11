@@ -16,8 +16,8 @@ descend touching down upright at 1.0 m/s (run 7 of PR #739). **Data:** #736. Fro
 touchdown, the vertical acceleration read more than 0.75 m/s² on 36% of ticks, up to 5.9 m/s²
 (97 m/s² at the impact), and was never under it for 1 s in the 77 s on the ground. Its mean over
 any 0.06 s read no lower than −0.43 m/s², and over any 0.1–0.2 s no lower than −0.25 m/s².
-Replayed through `DescendTouchdown` at its defaults, the readings read touchdown 2.2 s after
-landing.
+Replayed offline through a 0.1–1 s filter, with the fall read on the cut's mean, the readings
+read touchdown 2.2 s after landing.
 
 **So:** an estimator that starts its alignment over on one accelerometer reading outside a 10%
 gate never aligns there; `ComplementaryFilter` leaves such readings out of its tilt instead. A
