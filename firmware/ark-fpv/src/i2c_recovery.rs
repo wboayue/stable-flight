@@ -23,14 +23,18 @@ pub const FREQUENCY: Hertz = Hertz::khz(400);
 pub const TRANSFER_TIMEOUT_MS: u64 = 10;
 
 /// Reads failed in a row that restart the bus and the chip: one failure (a NACK, a glitch) is
-/// skipped, three at 50 Hz (60 ms) aren't a glitch.
+/// skipped, three at 50 Hz (60 ms) aren't a glitch. A timeout restarts at once (see
+/// [`FailureCount::restart_after`]).
 pub const FAILURES_BEFORE_RESTART: u8 = 3;
 
 /// Most SCL pulses a clear sends: a slave mid-byte needs at most 8 to finish it and a 9th for
-/// its acknowledge, and PX4 allows 10.
+/// its acknowledge, and PX4 allows 11.
 const MAX_CLEAR_PULSES: u8 = 10;
 /// Half an SCL period while clearing, in µs: 100 kHz, slow enough for any I2C slave.
 const HALF_PERIOD_US: u32 = 5;
+/// Half periods a clear waits for a slave stretching SCL low before a pulse, as PX4 waits about
+/// 100 µs; past them the clear gives up and leaves the bus to the restart.
+const MAX_STRETCH_HALF_PERIODS: u8 = 20;
 
 /// The I2C settings both sensor buses use: [`FREQUENCY`], and a failed transfer after
 /// [`TRANSFER_TIMEOUT_MS`] instead of the driver's default second.
@@ -54,10 +58,16 @@ pub enum Stopped {
 pub struct FailureCount(u8);
 
 impl FailureCount {
-    /// Counts a read; `true` once [`FAILURES_BEFORE_RESTART`] have failed in a row.
-    pub fn restart_after(&mut self, ok: bool) -> bool {
+    /// Counts a read; `true` once [`FAILURES_BEFORE_RESTART`] have failed in a row, or at once
+    /// when it `timed_out`.
+    ///
+    /// A timeout restarts at once because a transfer dropped at its timeout leaves the
+    /// peripheral holding the bus (no STOP sent, BUSY set), and embassy-stm32's next transfer
+    /// spins on BUSY, blocking every priority-1 task, until its own timeout: waiting for three
+    /// would block for two of those 10 ms spins.
+    pub fn restart_after(&mut self, ok: bool, timed_out: bool) -> bool {
         self.0 = if ok { 0 } else { self.0.saturating_add(1) };
-        self.0 >= FAILURES_BEFORE_RESTART
+        timed_out || self.0 >= FAILURES_BEFORE_RESTART
     }
 }
 
@@ -65,8 +75,9 @@ impl FailureCount {
 /// [`MAX_CLEAR_PULSES`]), then sends a STOP. Call it with the bus's I2C peripheral dropped; the
 /// pins are left to the next `I2c::new`.
 ///
-/// Blocks for at most about 120 µs: it runs only on a bus that already failed, in the lowest
-/// priority task, and a timer per 5 µs half period would cost more than it waits.
+/// Blocks for at most about 120 µs, plus up to 100 µs a pulse for a slave stretching the clock:
+/// it runs only on a bus that already failed, in the lowest priority task, and a timer per 5 µs
+/// half period would cost more than it waits.
 pub fn clear_bus(scl: Peri<'_, impl Pin>, sda: Peri<'_, impl Pin>) {
     // Open drain, released: the bus's pull-ups hold both lines high unless a slave pulls one.
     let mut scl = OutputOpenDrain::new(scl, Level::High, Speed::Low);
@@ -79,6 +90,9 @@ pub fn clear_bus(scl: Peri<'_, impl Pin>, sda: Peri<'_, impl Pin>) {
         scl.set_low();
         half_period();
         scl.set_high();
+        if !wait_for_release(&scl) {
+            return;
+        }
         half_period();
     }
     // A START then a STOP (SDA falls, then rises, with SCL high) ends whatever transaction the
@@ -87,6 +101,18 @@ pub fn clear_bus(scl: Peri<'_, impl Pin>, sda: Peri<'_, impl Pin>) {
     half_period();
     sda.set_high();
     half_period();
+}
+
+/// Waits up to [`MAX_STRETCH_HALF_PERIODS`] for a slave stretching the clock to release SCL;
+/// `false` if it never does.
+fn wait_for_release(scl: &OutputOpenDrain<'_>) -> bool {
+    for _ in 0..MAX_STRETCH_HALF_PERIODS {
+        if scl.is_high() {
+            return true;
+        }
+        half_period();
+    }
+    scl.is_high()
 }
 
 fn half_period() {

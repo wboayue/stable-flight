@@ -12,8 +12,9 @@ RTIC owns scheduling and `embassy-stm32` the hardware, without the Embassy execu
 `TableMixer::quad_x`) at 250 Hz (I-cache on), paced by the IMU (`src/imu.rs`): the IIM-42653 on
 SPI1 samples at 1 kHz, its data-ready interrupt reads each sample, and every fourth spawns a
 tick on the four's mean. The barometer (BMP388 on I2C2, `src/baro.rs`) and magnetometer
-(IIS2MDC on I2C4, `src/mag.rs`) read at 50 Hz over DMA, each transfer failing after 10 ms; three
-failed reads in a row clear the bus and restart the chip (`src/i2c_recovery.rs`); the motors are placeholders
+(IIS2MDC on I2C4, `src/mag.rs`) read at 50 Hz over DMA, each transfer failing after 10 ms; a
+timeout or three failed reads in a row clear the bus and restart the chip
+(`src/i2c_recovery.rs`); the motors are placeholders
 (`src/stub.rs`); the companion link runs over USB (`link-native`, the default):
 
 | Component | Now | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/stable-flight/milestone/3)) |
@@ -127,9 +128,9 @@ Bench check, over USB through `just bridge --link serial:<port>:921600`:
    heading (`yaw`, from a `--log` flight log) follows the board through a full turn and reads
    north, east, south, and west within 15° of a phone compass.
 6. Bus recovery, on a `just fw-flash link-native,bench-bus-stall` build: 15 s after boot,
-   `just fc-diag health` shows Baro and Mag back near 50 Hz with 1 slip each (a restart), and
-   `I2c(2)` and `I2c(4)` with 3 errors each (the timed-out reads). Reflash the default build
-   after.
+   `just fc-diag health` shows Baro and Mag back near 50 Hz with 1 slip each (a restart), a
+   longest run near 10 000 µs (the timed-out read), and `I2c(2)` and `I2c(4)` with 1 error each.
+   Reflash the default build after.
 
 ### Magnetometer calibration
 

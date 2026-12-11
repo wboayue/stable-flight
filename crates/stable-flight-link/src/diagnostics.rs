@@ -281,7 +281,9 @@ pub struct TaskHealth {
     pub max_run_us: u32,
     /// Runs since boot that took longer than its period, saturating.
     pub overruns: u32,
-    /// Runs since boot that started a period or more late, saturating.
+    /// Runs since boot that started a period or more late, saturating. A sensor task the host
+    /// restarts when its sensor stops answering counts each restart here, as a run that came
+    /// many periods late.
     pub slips: u32,
 }
 
