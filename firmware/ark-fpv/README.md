@@ -18,14 +18,14 @@ default):
 | Component | Now | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/stable-flight/milestone/3)) |
 |---|---|---|
 | Commander | `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/stable-flight/issues/134)) |
-| State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU, with the barometer and magnetometer held level and pointing north | the barometer and magnetometer ([#131](https://github.com/wboayue/stable-flight/issues/131), [#132](https://github.com/wboayue/stable-flight/issues/132)), all of them checked together ([#133](https://github.com/wboayue/stable-flight/issues/133)) |
+| State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU (SPI1), barometer (I2C2), and magnetometer (I2C4) | all of them checked together ([#133](https://github.com/wboayue/stable-flight/issues/133)) |
 | Actuator | `NullActuator`: discards motor commands | ESC output (PWM/DShot) |
 | Telemetry | `LinkPublisher` over USB: heartbeat 5 Hz, state and output 50 Hz, record 10 Hz. Without `link-native`, `()` | |
 
 No motors are driven. The estimator is the one the board will fly on, so its flash and timing
 are real: it adds 64.3 KB of flash (46.6 KB to 110.9 KB) and 6 KB of RAM, and fusion-nav
 measures its worst IMU step on this board at 280 µs, against the 4 ms tick. The IMU adds 5.7 KB
-(202.3 KB to 208.1 KB with the link).
+(202.3 KB to 208.1 KB with the link), the barometer and magnetometer 20.5 KB more (228.6 KB).
 
 ## Build
 
