@@ -54,12 +54,11 @@ row says so.
   (ark-fpv-discovery README; bench 2026-12-08).
 - USB enumerates with VBUS sensing on PA9 as `1209:0001` (bench 2026-12-10, macOS
   `/dev/cu.usbmodem*`).
-- Without a debug probe, a fault record can be read back over DFU from flash, not RAM: the ROM
-  bootloader refuses `dfu-util -U` at an SRAM address (`SET_ADDRESS not correctly executed`) and
-  uploads flash, so a scratch `HardFault` handler that writes the stacked PC, SP, and fault
-  registers to an unused sector (bank 2 sector 7, `0x081E0000`) gives them back after a reset
-  into DFU (bench 2026-12-10). A stack overflow into the statics showed as a dark board with no
-  USB device.
+- The ROM DFU bootloader uploads flash but not RAM: `dfu-util -U` at an SRAM address fails
+  with `SET_ADDRESS not correctly executed` (bench 2026-12-10). A fault record read back without
+  a probe goes through flash ([board-debug](../../.claude/skills/board-debug/SKILL.md)).
+- A stack overflow into the statics showed as a dark board with no USB device (bench 2026-12-10,
+  #829).
 
 ## Open
 
