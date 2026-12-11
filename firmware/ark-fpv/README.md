@@ -49,7 +49,7 @@ fail to build.
 | `link-native` | on | The companion link over USB (below): a link-fed `FailsafeCommander`, telemetry, and params |
 | `bench-armed` | off | Arms the stub commander, without the link, for timing checks |
 
-The link adds 47.1 KB of flash (155.0 KB to 202.1 KB, text + data) and 16.6 KB of RAM (static
+The link adds 47.3 KB of flash (155.0 KB to 202.3 KB, text + data) and 16.6 KB of RAM (static
 data, the frame queues and the USB task's buffers): `just fw-size`.
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints
@@ -69,8 +69,12 @@ just bridge --link serial:/dev/cu.usbmodem14101:921600   # macOS: ls /dev/cu.usb
 The baud rate is ignored. The board boots into its failsafe hold (disarmed) and takes the
 companion's commands once its frames have flowed for a second; when they stop for a second it
 holds again (`FailsafeConfig::default`), and the heartbeat's `link_ok` reads `false`. Unplugging
-and replugging the cable (or restarting the bridge) reconnects without a reboot; frames queued
-while nobody listened are dropped. A USB task below the flight task does the I/O through two
+and replugging the cable (on battery power) or restarting the bridge reconnects without a
+reboot. The board writes only while a host program has the port open (DTR set: the bridge sets
+it when it opens the port and clears it when it closes), dropping frames as they queue
+otherwise, so a reconnected bridge starts from current telemetry; a frame the host stopped
+reading in the middle of reaches the next reader broken and fails its CRC. A frame the host was
+cut off sending in the middle of is dropped at the next connection. A USB task below the flight task does the I/O through two
 frame queues, so the flight loop never waits on the bus; a full transmit queue drops the newest
 frame, counted in the publisher's `send_errors`. Params are served between ticks. Diagnostics
 requests go unanswered until [#805](https://github.com/wboayue/stable-flight/issues/805). The

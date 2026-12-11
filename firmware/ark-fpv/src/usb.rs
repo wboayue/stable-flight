@@ -14,7 +14,7 @@ use embassy_futures::join::join3;
 use embassy_stm32::peripherals::{PA11, PA12, USB_OTG_FS};
 use embassy_stm32::usb::{self, Driver, InterruptHandler};
 use embassy_stm32::{Peri, bind_interrupts};
-use embassy_time::Timer;
+use embassy_time::{Duration, Timer, with_timeout};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, Receiver, Sender, State};
 use embassy_usb::driver::EndpointError;
 use embassy_usb::{Builder, UsbDevice};
@@ -153,12 +153,14 @@ fn build<'d>(
     (builder.build(), tx, rx)
 }
 
-/// Feeds what the host writes into `input`, a packet at a time, across every connection. A
-/// frame the cable cut in two fails its CRC on the flight task and costs only that frame.
+/// Feeds what the host writes into `input`, a packet at a time, across every connection. Each
+/// connection starts a new frame, so a frame the host was cut off in the middle of costs only
+/// that frame.
 async fn receive<'d>(rx: &mut Receiver<'d, UsbDriver<'d>>, input: &mut StreamIn<'_>) -> ! {
     let mut packet = [0u8; MAX_PACKET_LEN];
     loop {
         rx.wait_connection().await;
+        input.reset();
         // Until the host goes away (unplugged, or a bus reset).
         while let Ok(len) = rx.read_packet(&mut packet).await {
             input.receive(&packet[..len]);
@@ -166,26 +168,43 @@ async fn receive<'d>(rx: &mut Receiver<'d, UsbDriver<'d>>, input: &mut StreamIn<
     }
 }
 
-/// How long `send` waits for a frame when the queue is empty: the downlink's added latency.
+/// How long `send` waits before looking again when there's nothing to write, or nobody to read
+/// it: the downlink's added latency.
 const POLL_MS: u64 = 1;
+/// How long one frame's write may take before `send` gives up on it: far longer than the host
+/// takes to read a frame (at most 6 packets, polled every 1 ms frame) while it reads at all.
+const WRITE_TIMEOUT_MS: u64 = 50;
 
-/// Writes the frames the flight task queued on `output` to the host, oldest first. Each new
-/// connection starts from an empty queue: what queued while nobody listened is stale. A frame
-/// whose write fails (the host went away) is dropped.
+/// Writes the frames the flight task queued on `output` to the host, oldest first, while a host
+/// program has the port open (DTR set: the bridge opening it sets DTR, closing it clears it).
+/// With the port closed, or the cable out, frames are dropped as they queue: they'd be stale by
+/// the time anyone reads them, and the queue stays free for the next connection's frames.
+///
+/// A host that stops reading leaves a write waiting forever (it no longer polls the endpoint),
+/// so each frame's write gives up after [`WRITE_TIMEOUT_MS`]; that frame is dropped, and its
+/// packets already in the endpoint's FIFO reach the next reader as a broken first frame, which
+/// fails its CRC.
 async fn send<'d>(tx: &mut Sender<'d, UsbDriver<'d>>, output: &mut StreamOut<'_>) -> ! {
     loop {
         tx.wait_connection().await;
-        while output.peek().is_some() {
-            output.pop();
-        }
         loop {
+            if !tx.dtr() {
+                output.clear();
+                Timer::after_millis(POLL_MS).await;
+                continue;
+            }
             let Some(frame) = output.peek() else {
                 Timer::after_millis(POLL_MS).await;
                 continue;
             };
-            let written = write_frame(tx, frame).await;
+            let written = with_timeout(
+                Duration::from_millis(WRITE_TIMEOUT_MS),
+                write_frame(tx, frame),
+            )
+            .await;
             output.pop();
-            if written.is_err() {
+            // The host went away (unplugged, or a bus reset): wait for it to come back.
+            if let Ok(Err(_)) = written {
                 break;
             }
         }
