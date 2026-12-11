@@ -177,16 +177,17 @@ fn passes_a_bus_fault_on() {
 }
 
 #[test]
-fn read_scales_little_endian_counts_to_microtesla() {
+fn read_scales_little_endian_counts_to_microtesla_with_z_negated() {
     let rows = [
-        // (X, Y, Z counts, µT)
+        // (X, Y, Z counts, µT along X, Y, and -Z: the chip's left-handed axes made right-handed)
         ([0, 0, 0], [0.0, 0.0, 0.0]),
         // 1.5 mG = 0.15 µT a count; the Earth's ~50 µT is about 333 counts.
-        ([1, -1, 333], [0.15, -0.15, 49.95]),
+        ([1, -1, 333], [0.15, -0.15, -49.95]),
         (
             [i16::MAX, i16::MIN, 0x0102],
-            [32_767.0 * 0.15, -32_768.0 * 0.15, 258.0 * 0.15],
+            [32_767.0 * 0.15, -32_768.0 * 0.15, -258.0 * 0.15],
         ),
+        ([0, 0, i16::MIN], [0.0, 0.0, 32_768.0 * 0.15]),
     ];
     for (counts, field_ut) in rows {
         let log = log();

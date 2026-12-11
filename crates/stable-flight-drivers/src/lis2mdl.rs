@@ -174,7 +174,11 @@ impl<'b, I: I2c> Lis2mdl<'b, I> {
         self.start_continuous(odr, delay).await
     }
 
-    /// Reads the newest field, in µT along the chip's X, Y, and Z.
+    /// Reads the newest field, in µT along the chip's X and Y and against its Z.
+    ///
+    /// The chip's axes, as its datasheet draws them, are left-handed: negating Z makes them a
+    /// right-handed frame that a rotation can map onto the body, as PX4's `iis2mdc` and
+    /// ArduPilot's `AP_Compass_IIS2MDC` drivers do.
     ///
     /// # Errors
     ///
@@ -186,7 +190,7 @@ impl<'b, I: I2c> Lis2mdl<'b, I> {
             .await
             .map_err(Error::I2c)?;
         let count = |i: usize| f32::from(i16::from_le_bytes([data[i], data[i + 1]]));
-        Ok(Vec3::new(count(0), count(2), count(4)) * UT_PER_COUNT)
+        Ok(Vec3::new(count(0), count(2), -count(4)) * UT_PER_COUNT)
     }
 
     async fn await_reset(&mut self, delay: &mut impl DelayNs) -> Result<(), Error<I::Error>> {

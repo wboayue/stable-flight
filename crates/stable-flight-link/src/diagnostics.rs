@@ -101,7 +101,7 @@ pub enum DiagnosticsReply {
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct RawSensors {
-    /// The magnetometer's field, in µT along its own X, Y, and Z, before hard- and soft-iron
+    /// The magnetometer's field, in µT along its driver's axes, before hard- and soft-iron
     /// calibration and its mounting rotation; `None` without a magnetometer.
     pub mag_ut: Option<Vec3>,
     /// What the accelerometer feels, in m/s² along forward, right, and down, before its
