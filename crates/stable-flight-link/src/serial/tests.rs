@@ -64,6 +64,22 @@ fn read_main(main: &mut TTYPort, len: usize) -> Vec<u8> {
     bytes
 }
 
+/// Reads `main` until `expected` appears in what it read, or the deadline passes.
+fn read_main_until(main: &mut TTYPort, expected: &[u8]) -> bool {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 512];
+    let start = Instant::now();
+    while start.elapsed() < DEADLINE {
+        if let Ok(n) = main.read(&mut chunk) {
+            bytes.extend_from_slice(&chunk[..n]);
+        }
+        if bytes.windows(expected.len()).any(|w| w == expected) {
+            return true;
+        }
+    }
+    false
+}
+
 fn status(text: &str) -> Vec<u8> {
     encode_vec(&Downlink::Status(text.try_into().expect("fits")))
 }
@@ -245,21 +261,14 @@ fn lost_port_is_reported_then_reopened() {
 
     check!(lost);
     let frame = status("back");
-    // Write until the reopened link hears it: until the link reopens the other end, writes
-    // fail (nothing holds it open) or go nowhere.
-    let start = Instant::now();
-    let mut received = Vec::new();
-    while received.is_empty() && start.elapsed() < DEADLINE {
-        let _ = main.write_all(&frame);
-        received = receive_for(&mut rx, Duration::from_millis(100));
-    }
-    check!(received.first() == Some(&frame));
+    check!(write_until_heard(&mut main, &mut rx, &frame));
 
-    // The writer has the reopened port too.
+    // The writer has the reopened port too. The frames written before the reopen met the
+    // terminal's default settings, which echo input back to the main end: read past that echo
+    // to the uplink.
     let uplink = encode_vec(&Uplink::Control(Control::Arm(false)));
     tx.send(&uplink).expect("queued");
-    let written = read_main(&mut main, uplink.len());
-    check!(written == uplink);
+    check!(read_main_until(&mut main, &uplink));
 
     let _ = std::fs::remove_file(&link_path);
 }
@@ -290,15 +299,27 @@ fn port_away_for_several_reopen_attempts_comes_back() {
     // Reported once, however long it's away.
     check!(errors == 1);
     let frame = status("back again");
-    let start = Instant::now();
-    let mut received = Vec::new();
-    while received.is_empty() && start.elapsed() < DEADLINE {
-        let _ = main.write_all(&frame);
-        received = receive_for(&mut rx, Duration::from_millis(100));
-    }
-    check!(received.first() == Some(&frame));
+    check!(write_until_heard(&mut main, &mut rx, &frame));
 
     let _ = std::fs::remove_file(&link_path);
+}
+
+/// Writes `frame` to `main` until `rx` hears it whole, or the deadline passes. Until the link
+/// reopens the port, writes fail (nothing holds it open), go nowhere, or meet the terminal's
+/// default line discipline, which rewrites some bytes (carriage return to newline): only a write
+/// after the link set the port raw arrives intact.
+fn write_until_heard(main: &mut TTYPort, rx: &mut SerialRx, frame: &[u8]) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < DEADLINE {
+        let _ = main.write_all(frame);
+        if receive_for(rx, Duration::from_millis(100))
+            .iter()
+            .any(|f| f == frame)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Every frame received within `wait`.
