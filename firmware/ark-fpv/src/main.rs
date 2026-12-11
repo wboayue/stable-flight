@@ -128,6 +128,9 @@ static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// 1 kHz samples, two and a half ticks. Shorter than a vehicle takes to tip over; long enough
 /// that interrupt latency never trips it.
 const IMU_STALL_MS: u32 = 10;
+/// Checks `imu_watchdog` skips after a restart: 100 ms for the chip to start sampling again,
+/// past the gyro's start-up time of tens of ms.
+const IMU_RESTART_GRACE_CHECKS: u32 = 10;
 /// IMU restarts after its data ready stopped (`imu_watchdog`, [`Imu::restart`]).
 static IMU_RESTARTS: AtomicU32 = AtomicU32::new(0);
 /// Set by `imu_watchdog` when [`IMU_STALL_MS`] passed with no IMU read; `imu_ready`, pended,
@@ -460,20 +463,28 @@ mod app {
 
     /// Every [`IMU_STALL_MS`], restarts the IMU if it made no read since the last check: an
     /// INT1 left latched, or a chip that reset and lost its setup, sends no more data ready,
-    /// and with it no ticks. It pends `imu_ready`, which owns the IMU, with [`IMU_STALLED`] set.
+    /// and with it no ticks. It pends `imu_ready`, which owns the IMU, with [`IMU_STALLED`] set,
+    /// then waits [`IMU_RESTART_GRACE_CHECKS`] checks for the chip to start sampling.
     #[task(priority = 1)]
     async fn imu_watchdog(_: imu_watchdog::Context) {
         let mut last_reads = IMU_READS.load(Ordering::Relaxed);
-        let mut next = Mono::now();
+        let mut grace_checks = 0;
         loop {
-            next += rtic_monotonics::fugit::ExtU32::millis(IMU_STALL_MS);
-            Mono::delay_until(next).await;
+            // From now, not from the last deadline: a late wake mustn't run two checks
+            // microseconds apart, which no IMU read could land between.
+            Mono::delay(rtic_monotonics::fugit::ExtU32::millis(IMU_STALL_MS)).await;
             let reads = IMU_READS.load(Ordering::Relaxed);
-            if reads == last_reads {
+            let stalled = reads == last_reads;
+            last_reads = reads;
+            if grace_checks > 0 {
+                grace_checks -= 1;
+                continue;
+            }
+            if stalled {
                 IMU_STALLED.store(true, Ordering::Relaxed);
                 cortex_m::peripheral::NVIC::pend(pac::Interrupt::EXTI2);
+                grace_checks = IMU_RESTART_GRACE_CHECKS;
             }
-            last_reads = reads;
         }
     }
 
