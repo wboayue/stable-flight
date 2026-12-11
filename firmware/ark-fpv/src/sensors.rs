@@ -65,6 +65,8 @@ fn newest<T, const N: usize>(queue: &mut Consumer<'static, T, N>) -> Option<T> {
 pub struct TaskStats {
     reads: AtomicU32,
     errors: AtomicU32,
+    /// Bus restarts after reads failed in a row.
+    restarts: AtomicU32,
     /// The longest read, in DWT cycles: the bus transfer, waits for the bus included.
     max_read_cycles: AtomicU32,
     reads_last_second: AtomicU32,
@@ -76,6 +78,7 @@ impl TaskStats {
         Self {
             reads: AtomicU32::new(0),
             errors: AtomicU32::new(0),
+            restarts: AtomicU32::new(0),
             max_read_cycles: AtomicU32::new(0),
             reads_last_second: AtomicU32::new(0),
             reads_at_last_second: AtomicU32::new(0),
@@ -97,6 +100,11 @@ impl TaskStats {
         self.errors.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Counts a restart of the bus and the chip after reads failed in a row.
+    pub fn restarted(&self) {
+        self.restarts.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Stores the reads since the last call; the heartbeat calls it once a second.
     pub fn mark_second(&self) {
         let reads = self.reads();
@@ -112,6 +120,11 @@ impl TaskStats {
     #[cfg(feature = "link-native")]
     pub fn errors(&self) -> u32 {
         self.errors.load(Ordering::Relaxed)
+    }
+
+    #[cfg(any(feature = "link-native", feature = "bench-bus-stall"))]
+    pub fn restarts(&self) -> u32 {
+        self.restarts.load(Ordering::Relaxed)
     }
 
     #[cfg(feature = "link-native")]

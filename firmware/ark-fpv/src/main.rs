@@ -20,8 +20,8 @@
 //! |---------------|------------------------------|------|---------------------------------------------|
 //! | `imu_ready`   | IMU data ready (EXTI2), 1 kHz | 3    | read the IMU; spawn a tick every 4th sample |
 //! | `flight_step` | spawned by `imu_ready`       | 2    | one `FlightLoop` tick                       |
-//! | `baro_task`   | every 20 ms                  | 1    | read the barometer (I2C2, DMA1)             |
-//! | `mag_task`    | every 20 ms                  | 1    | read the magnetometer (I2C4, BDMA)          |
+//! | `baro_task`   | every 20 ms                  | 1    | baro over I2C2, DMA1; restart a stuck bus   |
+//! | `mag_task`    | every 20 ms                  | 1    | mag over I2C4, BDMA; restart a stuck bus    |
 //! | `imu_watchdog`| every 10 ms                  | 1    | restart the IMU if it stopped reading       |
 //! | `heartbeat`   | every 1 s                    | 1    | toggle green; blue = on rate, red = off     |
 //! | `usb_link`    | USB interrupt, 1 ms          | 1    | the link's frames over USB (`link-native`)  |
@@ -38,6 +38,7 @@
 mod baro;
 #[cfg(feature = "link-native")]
 mod diagnostics;
+mod i2c_recovery;
 mod imu;
 mod mag;
 mod sensors;

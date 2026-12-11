@@ -12,7 +12,8 @@ RTIC owns scheduling and `embassy-stm32` the hardware, without the Embassy execu
 `TableMixer::quad_x`) at 250 Hz (I-cache on), paced by the IMU (`src/imu.rs`): the IIM-42653 on
 SPI1 samples at 1 kHz, its data-ready interrupt reads each sample, and every fourth spawns a
 tick on the four's mean. The barometer (BMP388 on I2C2, `src/baro.rs`) and magnetometer
-(IIS2MDC on I2C4, `src/mag.rs`) read at 50 Hz over DMA; the motors are placeholders
+(IIS2MDC on I2C4, `src/mag.rs`) read at 50 Hz over DMA, each transfer failing after 10 ms; three
+failed reads in a row clear the bus and restart the chip (`src/i2c_recovery.rs`); the motors are placeholders
 (`src/stub.rs`); the companion link runs over USB (`link-native`, the default):
 
 | Component | Now | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/stable-flight/milestone/3)) |
@@ -52,6 +53,7 @@ fail to build.
 |---|---|---|
 | `link-native` | on | The companion link over USB (below): a link-fed `FailsafeCommander`, telemetry, and params |
 | `bench-armed` | off | Arms the stub commander, without the link, for timing checks |
+| `bench-bus-stall` | off | Stalls the baro and mag buses once, 10 s after they start, for the bus recovery check (bench check 6) |
 
 The link adds 48.5 KB of flash (180.2 KB to 228.7 KB, text + data) and 20.2 KB of RAM (static
 data, the frame queues and the USB task's buffers): `just fw-size`.
@@ -124,6 +126,10 @@ Bench check, over USB through `just bridge --link serial:<port>:921600`:
 5. Magnetometer, level and away from the desk (steel and the laptop bend the field): the
    heading (`yaw`, from a `--log` flight log) follows the board through a full turn and reads
    north, east, south, and west within 15° of a phone compass.
+6. Bus recovery, on a `just fw-flash link-native,bench-bus-stall` build: 15 s after boot,
+   `just fc-diag health` shows Baro and Mag back near 50 Hz with 1 slip each (a restart), and
+   `I2c(2)` and `I2c(4)` with 3 errors each (the timed-out reads). Reflash the default build
+   after.
 
 ### Magnetometer calibration
 
