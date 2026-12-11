@@ -56,8 +56,10 @@ const READ_CHUNK: usize = 1024;
 /// error from [`SerialRx`]'s next receive, then reopened at the same path every 0.5 s until
 /// it's back; frames sent meanwhile are dropped. A queue that fills
 /// (the other side stopped reading) drops frames: received ones silently, sent ones with a
-/// [`WouldBlock`](ErrorKind::WouldBlock) error. Dropping [`SerialRx`] stops the reader within
-/// 0.1 s, dropping [`SerialTx`] the writer.
+/// [`WouldBlock`](ErrorKind::WouldBlock) error. Dropping [`SerialRx`] stops the reader and
+/// closes its port within 0.1 s, or, while it waits to reopen a lost port, within 0.5 s (its
+/// wait), having opened the port once more if it came back meanwhile; dropping [`SerialTx`]
+/// stops the writer.
 #[derive(Debug)]
 pub struct SerialLink {
     rx: SerialRx,
@@ -108,9 +110,14 @@ impl SerialLink {
     }
 }
 
-/// Opens `path` at `baud` with [`IO_TIMEOUT`] on each read and write.
+/// Opens `path` at `baud` with [`IO_TIMEOUT`] on each read and write, and sets DTR: a USB-CDC
+/// device such as the ARK FPV writes only while DTR says a program has the port open (opening a
+/// tty sets it on Linux and macOS; this doesn't rely on that). A port without modem lines (a
+/// pseudo-terminal) refuses DTR, which changes nothing.
 fn open_port(path: &str, baud: u32) -> io::Result<Box<dyn SerialPort>> {
-    Ok(serialport::new(path, baud).timeout(IO_TIMEOUT).open()?)
+    let mut port = serialport::new(path, baud).timeout(IO_TIMEOUT).open()?;
+    let _ = port.write_data_terminal_ready(true);
+    Ok(port)
 }
 
 /// Receiving half of a [`SerialLink`].
