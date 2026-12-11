@@ -116,6 +116,14 @@ impl FrameReader {
         self.overlong
     }
 
+    /// Drops the frame in progress, for a stream that broke off mid-frame (a port closed or
+    /// unplugged): the next byte starts a new frame instead of finishing one with bytes from
+    /// another connection. Keeps [`overlong`](Self::overlong).
+    pub fn reset(&mut self) {
+        self.len = 0;
+        self.discarding = false;
+    }
+
     /// Closes the frame in progress at its delimiter: the frame if it holds anything.
     fn end_frame(&mut self) -> Option<&[u8]> {
         let len = self.len;
@@ -290,6 +298,12 @@ impl StreamIn<'_> {
     pub fn overlong(&self) -> u32 {
         self.reader.overlong()
     }
+
+    /// Drops the frame in progress, at a new connection (see [`FrameReader::reset`]). Frames
+    /// already queued stay.
+    pub fn reset(&mut self) {
+        self.reader.reset();
+    }
 }
 
 /// The I/O task's sending end of [`FrameQueues`]: the frames [`QueueTx`] queued, oldest first.
@@ -307,5 +321,10 @@ impl StreamOut<'_> {
     /// Drops the oldest frame, once written.
     pub fn pop(&mut self) {
         self.frames.dequeue();
+    }
+
+    /// Drops every queued frame: nobody is reading, so they'd be stale by the time anyone is.
+    pub fn clear(&mut self) {
+        while self.frames.dequeue().is_some() {}
     }
 }
