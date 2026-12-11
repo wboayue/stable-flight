@@ -48,7 +48,7 @@ fn largest_task(task: TaskId) -> TaskHealth {
 /// longest.
 fn largest_report() -> HealthReport {
     let sensor = largest_sensor();
-    let tasks = [
+    let tasks: [TaskId; MAX_TASKS] = [
         TaskId::FlightLoop,
         TaskId::Imu,
         TaskId::Baro,
@@ -56,9 +56,12 @@ fn largest_report() -> HealthReport {
         TaskId::Gnss,
         TaskId::Usb,
     ];
-    let buses = [
+    let buses: [BusId; MAX_BUSES] = [
         BusId::Spi(u8::MAX),
         BusId::I2c(u8::MAX),
+        BusId::I2c(u8::MAX),
+        BusId::Uart(u8::MAX),
+        BusId::Uart(u8::MAX),
         BusId::Uart(u8::MAX),
     ];
     HealthReport {

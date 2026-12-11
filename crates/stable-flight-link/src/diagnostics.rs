@@ -156,8 +156,9 @@ pub fn firmware_version_from(text: &str) -> FirmwareVersion {
 /// Most [`HealthReport::tasks`] rows.
 pub const MAX_TASKS: usize = 6;
 
-/// Most [`HealthReport::buses`] rows.
-pub const MAX_BUSES: usize = 3;
+/// Most [`HealthReport::buses`] rows: a board's IMU, barometer, and magnetometer buses, and
+/// UARTs for satellite navigation, the receiver, and telemetry.
+pub const MAX_BUSES: usize = 6;
 
 /// How the flight controller is doing: the answer to [`DiagnosticsRequest::Health`].
 ///

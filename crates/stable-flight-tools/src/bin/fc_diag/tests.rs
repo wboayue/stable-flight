@@ -2,6 +2,7 @@ use std::net::TcpListener;
 use std::thread;
 
 use assert2::check;
+use stable_flight_link::PROTOCOL_VERSION;
 use stable_flight_link::diagnostics::{
     BusId, CrashReport, LinkHealth, PanicLocation, ResetCause, TaskId,
 };
@@ -146,8 +147,9 @@ fn health_prints_every_table_and_the_verdict() {
     let mut report = report();
     report.sensors.baro.healthy = false;
     let (text, _) = answer(&DiagnosticsReply::Health(report), false);
+    let first = format!("uptime 12.3 s, firmware 0123456789, protocol {PROTOCOL_VERSION}");
     for line in [
-        "uptime 12.3 s, firmware 0123456789, protocol 18",
+        first.as_str(),
         "arm blockers: none",
         "| imu | yes | yes | yes | 2500 | 0 | 4 | 250 |",
         "| gnss | no | no | no | 0 | 0 | — | 0 |",
