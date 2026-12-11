@@ -85,7 +85,9 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
     }
 }
 
-/// A sensor task's row: its longest run is its longest read, the wait for the bus included.
+/// A sensor task's row: its longest run is its longest read, the wait for the bus included, and
+/// a slip is a restart of its bus after reads failed in a row, as the IMU's row counts its
+/// restarts.
 fn sensor_task(task: TaskId, stats: &TaskStats, target_rate_hz: u32) -> TaskHealth {
     TaskHealth {
         task,
@@ -94,7 +96,7 @@ fn sensor_task(task: TaskId, stats: &TaskStats, target_rate_hz: u32) -> TaskHeal
         rate_hz: stats.reads_last_second() as f32,
         max_run_us: stats.max_read_cycles() / CYCLES_PER_US,
         overruns: 0,
-        slips: 0,
+        slips: stats.restarts(),
     }
 }
 

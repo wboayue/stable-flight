@@ -27,6 +27,10 @@ link-native = ["dep:embassy-usb", "dep:embassy-futures", "dep:stable-flight-link
 # Arms `HoldCommander` so every tick runs guidance, the stabilizer, and the mixer: for bench
 # timing checks (blue LED) only. Never combine with real ESC output (#135).
 bench-armed = []
+# Stalls the barometer's and magnetometer's buses once, 10 s after they start, by masking their
+# I2C event interrupts: no transfer completes until the bus restarts. For the bench check of bus
+# recovery (#841) only.
+bench-bus-stall = []
 
 [dependencies]
 # `fusion-nav`: the board estimator (#133 feeds it the board's sensors).

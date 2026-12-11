@@ -6,7 +6,6 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use cortex_m::peripheral::DWT;
 use embassy_stm32::i2c::{self, I2c};
 use embassy_stm32::peripherals::{BDMA_CH0, BDMA_CH1, I2C4, PF14, PF15};
-use embassy_stm32::time::Hertz;
 use embassy_stm32::{Peri, bind_interrupts, dma};
 use heapless::spsc::Producer;
 use rtic_monotonics::fugit::ExtU32;
@@ -18,6 +17,7 @@ use stable_flight_drivers::lis2mdl::{self, Lis2mdl, Odr};
 use stable_flight_drivers::{AxisMap, MagCalibration};
 
 use crate::Mono;
+use crate::i2c_recovery::{self, FailureCount, Stopped};
 use crate::sensors::{MAG_QUEUE, RawReading, TaskStats};
 
 bind_interrupts!(struct Irqs {
@@ -32,8 +32,6 @@ const ODR: Odr = Odr::Hz50;
 /// Readings a second, for the diagnostics.
 #[cfg(feature = "link-native")]
 pub const RATE_HZ: u32 = ODR.hz();
-/// Fast mode, the chip's top rate.
-const I2C_FREQUENCY: Hertz = Hertz::khz(400);
 /// Wait before trying again to start a chip that didn't answer, in ms.
 const RETRY_MS: u32 = 1_000;
 /// Wait between setting the bus up and its first transfer, in ms: without it the first
@@ -99,14 +97,29 @@ pub struct Mag {
 }
 
 impl Mag {
-    /// Starts the magnetometer once the bus has settled ([`BUS_SETTLE_MS`]), retrying every
-    /// [`RETRY_MS`] until it answers, then reads it at [`ODR`] for as long as the board runs:
-    /// each reading is kept raw for the diagnostics, then calibrated, turned into the body
-    /// frame, and queued. A failed read is counted and skipped. I2C4's interrupts run at whatever
-    /// NVIC priority they were given before this.
+    /// Starts the magnetometer, then reads it at [`ODR`] for as long as the board runs: each
+    /// reading is kept raw for the diagnostics, then calibrated, turned into the body frame, and
+    /// queued. A failed read is counted and skipped;
+    /// [`FAILURES_BEFORE_RESTART`](i2c_recovery::FAILURES_BEFORE_RESTART) in a row, or a start
+    /// the chip doesn't answer, clear the bus and start the chip again (a failed start after
+    /// [`RETRY_MS`]). I2C4's interrupts run at whatever NVIC priority they were given before
+    /// this.
     pub async fn run(&mut self) -> ! {
-        let mut config = i2c::Config::default();
-        config.frequency = I2C_FREQUENCY;
+        loop {
+            match self.serve().await {
+                Stopped::StartFailed => {
+                    STATS.start_failed();
+                    Mono::delay(RETRY_MS.millis()).await;
+                }
+                Stopped::ReadsFailed => STATS.restarted(),
+            }
+            i2c_recovery::clear_bus(self.pins.scl.reborrow(), self.pins.sda.reborrow());
+        }
+    }
+
+    /// Sets the bus up, waits [`BUS_SETTLE_MS`], starts the chip, and reads it until it stops
+    /// answering.
+    async fn serve(&mut self) -> Stopped {
         let pins = &mut self.pins;
         let bus = I2c::new(
             pins.i2c.reborrow(),
@@ -115,23 +128,28 @@ impl Mag {
             pins.tx_dma.reborrow(),
             pins.rx_dma.reborrow(),
             Irqs,
-            config,
+            i2c_recovery::config(),
         );
-        let mut mag = Lis2mdl::new(bus, self.buffer);
+        let mut mag = Lis2mdl::new(bus, &mut *self.buffer);
         Mono::delay(BUS_SETTLE_MS.millis()).await;
-        while mag.init(ODR, &mut embassy_time::Delay).await.is_err() {
-            STATS.start_failed();
-            Mono::delay(RETRY_MS.millis()).await;
+        if mag.init(ODR, &mut embassy_time::Delay).await.is_err() {
+            return Stopped::StartFailed;
         }
 
         let period = (1_000 / ODR.hz()).millis();
         let mut next = Mono::now();
+        let mut failures = FailureCount::default();
         loop {
             next += period;
             Mono::delay_until(next).await;
+            #[cfg(feature = "bench-bus-stall")]
+            i2c_recovery::stall_for_bench(&STATS, embassy_stm32::pac::Interrupt::I2C4_EV);
             let start = DWT::cycle_count();
             let reading = mag.read().await;
             STATS.read(start, reading.is_ok());
+            if failures.restart_after(reading.is_ok()) {
+                return Stopped::ReadsFailed;
+            }
             let Ok(raw_ut) = reading else {
                 continue;
             };

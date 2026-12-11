@@ -4,7 +4,6 @@
 use cortex_m::peripheral::DWT;
 use embassy_stm32::i2c::{self, I2c};
 use embassy_stm32::peripherals::{DMA1_CH0, DMA1_CH1, I2C2, PF0, PF1};
-use embassy_stm32::time::Hertz;
 use embassy_stm32::{Peri, bind_interrupts, dma};
 use heapless::spsc::Producer;
 use rtic_monotonics::fugit::ExtU32;
@@ -14,6 +13,7 @@ use stable_flight_drivers::PressureAltitude;
 use stable_flight_drivers::bmp3xx::{self, Bmp3xx, Config, Odr, Oversampling};
 
 use crate::Mono;
+use crate::i2c_recovery::{self, FailureCount, Stopped};
 use crate::sensors::{BARO_QUEUE, RawReading, TaskStats};
 
 bind_interrupts!(struct Irqs {
@@ -35,8 +35,6 @@ const CONFIG: Config = Config {
 /// Readings a second, for the diagnostics.
 #[cfg(feature = "link-native")]
 pub const RATE_HZ: u32 = 1_000_000 / CONFIG.odr.period_us();
-/// Fast mode, the chip's top rate.
-const I2C_FREQUENCY: Hertz = Hertz::khz(400);
 /// Readings skipped before the altitude datum: the chip's first second after start-up reads
 /// about 25 Pa (2 m) high on this board (spec sheet, `docs/hardware/bmp3xx.md`).
 const SETTLE_READINGS: u16 = 50;
@@ -73,13 +71,29 @@ pub struct Baro {
 }
 
 impl Baro {
-    /// Starts the barometer, retrying every [`RETRY_MS`] until it answers, then reads it at
-    /// its rate for as long as the board runs. After [`SETTLE_READINGS`], the next
-    /// [`DATUM_READINGS`] set the altitude datum; each after that queues an altitude above it. A failed read is counted and
-    /// skipped. I2C2's interrupts run at whatever NVIC priority they were given before this.
+    /// Starts the barometer, then reads it at its rate for as long as the board runs. After
+    /// [`SETTLE_READINGS`], the next [`DATUM_READINGS`] set the altitude datum; each after that
+    /// queues an altitude above it. A failed read is counted and skipped;
+    /// [`FAILURES_BEFORE_RESTART`](i2c_recovery::FAILURES_BEFORE_RESTART) in a row, or a start
+    /// the chip doesn't answer, clear the bus and start the chip again (a failed start after
+    /// [`RETRY_MS`]). The datum outlives a restart. I2C2's interrupts run at whatever NVIC
+    /// priority they were given before this.
     pub async fn run(&mut self) -> ! {
-        let mut config = i2c::Config::default();
-        config.frequency = I2C_FREQUENCY;
+        let mut altitude = PressureAltitude::new(SETTLE_READINGS, DATUM_READINGS);
+        loop {
+            match self.serve(&mut altitude).await {
+                Stopped::StartFailed => {
+                    STATS.start_failed();
+                    Mono::delay(RETRY_MS.millis()).await;
+                }
+                Stopped::ReadsFailed => STATS.restarted(),
+            }
+            i2c_recovery::clear_bus(self.pins.scl.reborrow(), self.pins.sda.reborrow());
+        }
+    }
+
+    /// Sets the bus up, starts the chip, and reads it until it stops answering.
+    async fn serve(&mut self, altitude: &mut PressureAltitude) -> Stopped {
         let pins = &mut self.pins;
         let bus = I2c::new(
             pins.i2c.reborrow(),
@@ -88,23 +102,27 @@ impl Baro {
             pins.tx_dma.reborrow(),
             pins.rx_dma.reborrow(),
             Irqs,
-            config,
+            i2c_recovery::config(),
         );
-        let mut baro = Bmp3xx::new(bus, ADDRESS, self.buffer);
-        while baro.init(CONFIG, &mut embassy_time::Delay).await.is_err() {
-            STATS.start_failed();
-            Mono::delay(RETRY_MS.millis()).await;
+        let mut baro = Bmp3xx::new(bus, ADDRESS, &mut *self.buffer);
+        if baro.init(CONFIG, &mut embassy_time::Delay).await.is_err() {
+            return Stopped::StartFailed;
         }
 
-        let mut altitude = PressureAltitude::new(SETTLE_READINGS, DATUM_READINGS);
         let period = (CONFIG.odr.period_us() / 1_000).millis();
         let mut next = Mono::now();
+        let mut failures = FailureCount::default();
         loop {
             next += period;
             Mono::delay_until(next).await;
+            #[cfg(feature = "bench-bus-stall")]
+            i2c_recovery::stall_for_bench(&STATS, embassy_stm32::pac::Interrupt::I2C2_EV);
             let start = DWT::cycle_count();
             let reading = baro.read().await;
             STATS.read(start, reading.is_ok());
+            if failures.restart_after(reading.is_ok()) {
+                return Stopped::ReadsFailed;
+            }
             let Ok(reading) = reading else {
                 continue;
             };
