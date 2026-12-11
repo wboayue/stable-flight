@@ -44,7 +44,7 @@ rtic-monotonics = { version = "3.1", features = ["cortex-m-systick"] }
 # panic handler use its `pac` re-export. `time-driver-tim12`: embassy-time's timer for driver
 # timeouts, named so a release can't move it onto a motor timer (#135).
 embassy-stm32 = { version = "0.6", default-features = false, features = [
-    "stm32h743vi",
+    "stm32h743ii",
     "rt",
     "unstable-pac",
     "time-driver-tim12",
