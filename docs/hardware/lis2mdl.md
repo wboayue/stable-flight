@@ -31,9 +31,9 @@ GPS](ark-sam-gps.md)'s IIS2MDC. Driver: `stable-flight-drivers::lis2mdl` (#132).
   NACKed at every boot, cold or after NRST; waiting 20 ms first clears it (bench 2026-12-11, a
   debug build reporting the failed step). I2C2's barometer doesn't show it.
 - On the bare ARK FPV (bench 2026-12-11, `fc_diag mag-cal`, two 60 s runs): the board's hard
-  iron is about (−27, −56, −12) µT in the driver's axes, repeating within 1.1 µT between runs;
-  soft iron within 5% of identity; residual 0.75 and 2.7 µT against a 45 µT field.
+  iron is about (−27, −56, −12) µT in the driver's axes, repeating within 1.1 µT per axis between
+  runs; soft iron within 6% of identity; residual 0.75 and 2.7 µT against a 45 µT field.
 - Calibrated, level, and turned by hand: north reads X+, east Y−, and down Z+ (Z− inverted),
-  so the board needs no rotation; the estimator's heading tracks the turn within 2° held and
-  9° turning at about 36°/s. On the desk, near the laptop, the same board reads 67 µT: steel
-  and electronics within a foot or so bend the field.
+  so the board needs no rotation. Once converged, the estimator's heading tracks the turn within
+  2° held and 9° turning at about 36°/s. On the desk, near the laptop, the same board reads
+  67 µT: steel and electronics within a foot or so bend the field.

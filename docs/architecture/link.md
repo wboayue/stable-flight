@@ -124,7 +124,8 @@ and a disarm reverts.
 ### Diagnostics over the link
 
 A companion, or an agent judging a bench check or a flight, asks the flight controller how it
-is doing (`DiagnosticsRequest::Health`), why it last reset (`CrashReport`), or for a reboot
+is doing (`DiagnosticsRequest::Health`), why it last reset (`CrashReport`), for its sensors'
+newest readings before calibration (`RawSensors`, what a calibration fits), or for a reboot
 (`Reboot { to_bootloader }`), and gets one `Downlink::Diagnostics` back. The host takes the
 requests from `FcPoller::diagnostics_request` between ticks and answers with
 `FcPoller::reply_diagnostics`; the publisher sends the answer on its next tick, as autotune
@@ -159,7 +160,7 @@ reports go.
 * **The companion asks over HTTP, through the bridge.** The bridge owns the link's companion
   port, so a client beside it (QGC flying, an agent checking health) can't speak the link
   itself. Its HTTP server, already serving QGC's metadata, sends each request and waits for the
-  reply (2 s, one in flight): `GET /diagnostics/health` and `/crash`, `POST /diagnostics/reboot`
+  reply (2 s, one in flight): `GET /diagnostics/health`, `/crash`, and `/raw-sensors`, `POST /diagnostics/reboot`
   and `/dfu`, the reply as JSON, and a missing flight controller, a busy request, or a timeout
   as an HTTP error. A reply carries no request id, only its kind, so after a timeout a request
   of that kind waits one more timeout, or for the late reply, which is dropped; an id would need

@@ -27,6 +27,6 @@ Bosch barometers, the [ARK FPV](ark-fpv.md)'s barometer. Driver:
 | Fact | Value | Source |
 |---|---|---|
 | Start-up bias | The first second after start-up (×8 pressure, 50 Hz) reads about 25 Pa (2 m) high: a datum taken over it put the board 2.0–2.3 m above itself at rest; skipping it, -0.1 to 0.2 m. The board's `PressureAltitude` skips that second (`SETTLE_READINGS`) | ARK FPV bench 2026-12-11, `fc_diag raw` from boot |
-| Warm-up drift | Up about 0.3 m over the first minute at rest | same bench |
+| Warm-up drift | Up about 0.25 m over the first minute at rest | same bench |
 | Noise | About ±0.25 m between readings at 50 Hz, ×8 pressure | same bench |
 | Tracking | A ~1.3 m raise: raw +1.31 m, the estimator +1.34 m, both flat through a 10 s hold | same bench |

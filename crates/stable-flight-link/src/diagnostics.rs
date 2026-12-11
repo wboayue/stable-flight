@@ -80,7 +80,6 @@ pub enum DiagnosticsReply {
     Reboot(RebootReply),
 }
 
-/// What became of a [`DiagnosticsRequest::Reboot`].
 /// The sensors' newest readings before calibration: what a calibration fits.
 ///
 /// # Examples
@@ -114,6 +113,7 @@ pub struct RawSensors {
     pub baro_altitude_m: Option<f32>,
 }
 
+/// What became of a [`DiagnosticsRequest::Reboot`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RebootReply {
