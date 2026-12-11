@@ -5,7 +5,8 @@
 //! mock bus. Readings come out in the part's own axes; an [`AxisMap`] (a board fact: how the
 //! part is mounted) turns them into the body frame the
 //! [`SensorFrame`](stable_flight::estimation::SensorFrame) contract asks for, and
-//! [`ImuAverage`] averages a fast IMU down to the loop rate.
+//! [`ImuAverage`] averages a fast IMU down to the loop rate, and [`SamplePeriod`] measures the
+//! loop's real period when the IMU's clock paces it.
 //!
 //! Drivers:
 //!
@@ -13,9 +14,14 @@
 
 #![no_std]
 
+#[cfg(test)]
+extern crate std;
+
 pub mod average;
 pub mod axis_map;
 pub mod iim42653;
+pub mod sample_period;
 
 pub use average::ImuAverage;
 pub use axis_map::{AxisMap, SignedAxis};
+pub use sample_period::SamplePeriod;
