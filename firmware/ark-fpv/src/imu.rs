@@ -9,6 +9,7 @@ use embassy_stm32::peripherals::{PA5, PB5, PF2, PG9, PI9, SPI1};
 use embassy_stm32::spi::{self, Spi, mode::Master};
 use embassy_stm32::time::Hertz;
 use embedded_hal_bus::spi::{ExclusiveDevice, NoDelay};
+use stable_flight::Vec3;
 use stable_flight::estimation::ImuSample;
 use stable_flight_drivers::iim42653::{Iim42653, Odr};
 use stable_flight_drivers::{AxisMap, ImuAverage, SignedAxis};
@@ -23,6 +24,10 @@ const SPI_FREQUENCY: Hertz = Hertz(12_500_000);
 /// by hand rotation on the bench; ArduPilot names the mounting `ROTATION_YAW_270`, Betaflight
 /// `CW90_DEG_FLIP`, from their own axis conventions.
 const MOUNT: AxisMap = AxisMap::new(SignedAxis::PosX, SignedAxis::NegY, SignedAxis::NegZ);
+
+/// The accelerometer's offset, in m/s² along forward, right, and down, taken off each reading.
+/// TODO(#827): measured by a six-position calibration; zero until then.
+const ACCEL_OFFSET_MPS2: Vec3 = Vec3::new(0.0, 0.0, 0.0);
 
 /// Data ready's EXTI line: PF2 is line 2.
 const DRDY_LINE: usize = 2;
@@ -92,8 +97,9 @@ impl Imu {
     /// completion interrupt would cost, and the IMU paces the loop, so nothing waits on it.
     pub fn on_data_ready(&mut self) -> Result<Option<ImuSample>, ()> {
         pac::EXTI.pr(0).write(|w| w.set_line(DRDY_LINE, true));
-        let reading = self.driver.read().map_err(|_| ())?;
-        Ok(self.average.push(reading.to_body(&MOUNT)))
+        let mut sample = self.driver.read().map_err(|_| ())?.to_body(&MOUNT);
+        sample.specific_force_mps2 -= ACCEL_OFFSET_MPS2;
+        Ok(self.average.push(sample))
     }
 }
 
