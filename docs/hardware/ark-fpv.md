@@ -12,6 +12,7 @@ Flight controller: [ARK FPV](https://arkelectron.com/product/ark-fpv/). Firmware
 | Flash | 2 MB at `0x08000000` | `firmware/ark-fpv/memory.x` |
 | Stack | 128 KB DTCM at `0x20000000`, alone: an overflow faults rather than overwriting statics | `firmware/ark-fpv/memory.x` |
 | Statics | 512 KB AXI SRAM at `0x24000000` (DMA-reachable; DTCM isn't) | `firmware/ark-fpv/memory.x`; RM0433 memory map |
+| BDMA buffers | 64 KB SRAM4 at `0x38000000`, the only RAM the BDMA (I2C4's DMA) reaches; a `NOLOAD` section inserted after `.uninit`, since cortex-m-rt zeroes everything up to `__ebss` and a section after `.bss` moves `__ebss` into SRAM4 (startup then faults on the unmapped gap, LEDs dark; bench 2026-12-10) | `firmware/ark-fpv/memory.x`; RM0433 bus matrix; cortex-m-rt `link.x` |
 
 ## Connections
 
