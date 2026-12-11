@@ -259,25 +259,17 @@ impl Reader {
 }
 
 /// The writer thread: writes each queued frame to the latest port until the link's
-/// [`SerialTx`] is dropped. A write that times out drops its frame; one that fails otherwise
-/// drops the port until the reader reopens it.
+/// [`SerialTx`] is dropped. A write that fails drops its frame: it timed out (nobody is reading),
+/// or the port is gone until the reader reopens it and hands the writer the new one.
 fn write_frames(
-    port: Box<dyn SerialPort>,
+    mut port: Box<dyn SerialPort>,
     frames: &Receiver<Vec<u8>>,
     ports: &Receiver<Box<dyn SerialPort>>,
 ) {
-    let mut port = Some(port);
     for frame in frames {
         if let Some(reopened) = ports.try_iter().last() {
-            port = Some(reopened);
+            port = reopened;
         }
-        let Some(current) = port.as_mut() else {
-            continue;
-        };
-        match current.write_all(&frame) {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::TimedOut => {}
-            Err(_) => port = None,
-        }
+        let _ = port.write_all(&frame);
     }
 }

@@ -112,6 +112,49 @@ fn link_is_both_halves() {
 }
 
 #[test]
+fn quiet_port_is_not_a_lost_port() {
+    let (mut main, path) = pty();
+    let (mut rx, _tx) = open(&path).into_halves();
+
+    // Several read timeouts pass with nothing on the wire.
+    let quiet_until = Instant::now() + 3 * IO_TIMEOUT;
+    while Instant::now() < quiet_until {
+        check!(rx.try_recv(&mut [0u8; MAX_FRAME_LEN]).is_ok());
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    let frame = status("after the quiet");
+    main.write_all(&frame).expect("written");
+    check!(receive(&mut rx, 1) == [frame]);
+}
+
+#[test]
+fn writes_resume_once_the_other_end_reads_again() {
+    // Nobody reads the main end until the writer's queue is full and its writes time out.
+    let (mut main, path) = pty();
+    let (_rx, mut tx) = open(&path).into_halves();
+    let filler = vec![1u8; MAX_FRAME_LEN - 1];
+    let start = Instant::now();
+    while tx.send(&filler).is_ok() && start.elapsed() < DEADLINE {}
+
+    // Drain everything queued, then a new frame still gets through.
+    let marker = status("still writing");
+    let start = Instant::now();
+    let mut seen = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let mut sent = false;
+    while start.elapsed() < DEADLINE && !seen.ends_with(&marker) {
+        if let Ok(n) = main.read(&mut chunk) {
+            seen.extend_from_slice(&chunk[..n]);
+        }
+        if !sent {
+            sent = tx.send(&marker).is_ok();
+        }
+    }
+    check!(seen.ends_with(&marker));
+}
+
+#[test]
 fn receive_into_a_short_buffer_drops_the_frame() {
     let (mut main, path) = pty();
     let (mut rx, _tx) = open(&path).into_halves();
