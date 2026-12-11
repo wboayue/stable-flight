@@ -1,7 +1,9 @@
-//! Stable Flight firmware for the ARK FPV (STM32H743) — stub.
+//! Stable Flight firmware for the ARK FPV (STM32H743).
 //!
-//! Runs the core `FlightLoop` at [`LOOP_RATE_HZ`] on the SysTick monotonic with placeholder
-//! sensors and motors (see [`stub`]): nothing is read or driven. With `link-native` (the
+//! Runs the core `FlightLoop` at [`LOOP_RATE_HZ`], paced by the IMU: its data-ready interrupt
+//! reads each sample, and every [`IMU_SAMPLES_PER_TICK`]th spawns a tick on their mean
+//! ([`imu`]). The barometer, magnetometer, and motors are placeholders ([`sensors`], [`stub`]).
+//! With `link-native` (the
 //! default) a companion flies it over the USB port ([`usb`]): a `FailsafeCommander` flies the
 //! link's commands while they're fresh and holds otherwise, telemetry goes out over the link,
 //! and params are served between ticks. Without it, the stub `HoldCommander` flies alone with no
@@ -12,21 +14,26 @@
 //! [ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery); the memory map
 //! (`memory.x`) is in the [spec sheet](https://github.com/wboayue/stable-flight/blob/main/docs/hardware/ark-fpv.md).
 //!
-//! | Task          | Trigger                  | Prio | Role                                        |
-//! |---------------|--------------------------|------|---------------------------------------------|
-//! | `flight_step` | every [`LOOP_PERIOD_MS`] | 2    | one `FlightLoop` tick                       |
-//! | `heartbeat`   | every 1 s                | 1    | toggle green; blue = on rate, red = off     |
-//! | `usb_link`    | USB interrupt, 1 ms      | 1    | the link's frames over USB (`link-native`)  |
+//! | Task          | Trigger                      | Prio | Role                                        |
+//! |---------------|------------------------------|------|---------------------------------------------|
+//! | `imu_ready`   | IMU data ready (EXTI2), 1 kHz | 3    | read the IMU; spawn a tick every 4th sample |
+//! | `flight_step` | spawned by `imu_ready`       | 2    | one `FlightLoop` tick                       |
+//! | `heartbeat`   | every 1 s                    | 1    | toggle green; blue = on rate, red = off     |
+//! | `usb_link`    | USB interrupt, 1 ms          | 1    | the link's frames over USB (`link-native`)  |
 //!
-//! Driver interrupts (DMA, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], above
-//! the tasks: their handlers are short and only wake whoever awaits them.
+//! Driver interrupts (DMA, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], the
+//! same level as `imu_ready` and above the other tasks: their handlers are short and only wake
+//! whoever awaits them.
 //!
-//! A panic disables interrupts and lights red alone. The IMU data-ready interrupt will pace
-//! `flight_step` once the sensors land: TODO(#130).
+//! A panic disables interrupts and lights red alone; so does an IMU that doesn't start.
 
 #![no_std]
 #![no_main]
 
+#[cfg(feature = "link-native")]
+mod diagnostics;
+mod imu;
+mod sensors;
 mod stub;
 #[cfg(feature = "link-native")]
 mod usb;
@@ -35,6 +42,7 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 
+use cortex_m::peripheral::DWT;
 use embassy_stm32::gpio::{Level, Output, Speed};
 use embassy_stm32::interrupt::{InterruptExt, Priority};
 use embassy_stm32::pac;
@@ -63,7 +71,11 @@ use stable_flight_link::stream::{QueueRx, QueueTx};
 #[cfg(feature = "link-native")]
 use usb::UsbLink;
 
-use stub::{HeldSensors, NullActuator};
+use heapless::spsc::{Producer, Queue};
+use imu::{Imu, ImuPins};
+use sensors::{BoardSensors, IMU_QUEUE};
+use stable_flight::estimation::ImuSample;
+use stub::NullActuator;
 
 #[cfg(all(feature = "bench-armed", feature = "link-native"))]
 compile_error!(
@@ -80,17 +92,41 @@ const SYS_CLOCK_HZ: u32 = 400_000_000;
 /// Embassy's default is P0, the highest; keeping P0 to P12 free leaves room above the drivers
 /// for hard timing such as DShot (#135).
 const DRIVER_IRQ_PRIORITY: Priority = Priority::P13;
-/// Flight loop rate. The 1 kHz monotonic schedules whole milliseconds, so it must divide 1000.
-const LOOP_RATE_HZ: u32 = 250;
-const LOOP_PERIOD_MS: u32 = 1_000 / LOOP_RATE_HZ;
-const _: () = assert!(1_000 % LOOP_RATE_HZ == 0, "LOOP_RATE_HZ must divide 1000");
-/// Ticks per heartbeat that still count as on-rate (one tick of phase slack either way).
-const ON_RATE_TICKS: core::ops::RangeInclusive<u32> = LOOP_RATE_HZ - 1..=LOOP_RATE_HZ + 1;
+/// IMU samples averaged into each tick.
+const IMU_SAMPLES_PER_TICK: u16 = 4;
+/// Flight loop rate: the IMU's rate over [`IMU_SAMPLES_PER_TICK`].
+const LOOP_RATE_HZ: u32 = imu::ODR.hz() / IMU_SAMPLES_PER_TICK as u32;
+const _: () = assert!(
+    imu::ODR.hz().is_multiple_of(IMU_SAMPLES_PER_TICK as u32),
+    "the loop rate must divide the IMU's rate"
+);
+/// The tick's nominal period, `dt`.
+const TICK: Duration = Duration::from_micros(1_000_000 / LOOP_RATE_HZ as u64);
+/// Ticks per heartbeat second that still count as on-rate: the IMU's clock against the MCU's,
+/// plus one tick of phase slack. TODO(#130): set from the drift measured on the bench.
+const ON_RATE_TICKS: core::ops::RangeInclusive<u32> =
+    LOOP_RATE_HZ * 98 / 100..=LOOP_RATE_HZ * 102 / 100;
+/// DWT cycles per µs: the core clock's.
+const CYCLES_PER_US: u32 = SYS_CLOCK_HZ / 1_000_000;
 
 /// Flight loop ticks since boot; `heartbeat` checks the rate from its per-second delta.
 static TICKS: AtomicU32 = AtomicU32::new(0);
-/// Ticks that finished after their next slot was due; any in a heartbeat window shows red.
+/// Ticks dropped because the last was still running when the IMU's next mean came; any in a
+/// heartbeat window shows red.
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
+/// IMU reads since boot, and those SPI failed.
+static IMU_READS: AtomicU32 = AtomicU32::new(0);
+static IMU_ERRORS: AtomicU32 = AtomicU32::new(0);
+/// DWT cycle count when the IMU read that completed the current tick's sample began.
+static TICK_SAMPLE_CYCLES: AtomicU32 = AtomicU32::new(0);
+/// The longest from that read to the end of its tick, in DWT cycles: the IMU read, the spawn,
+/// and the `FlightLoop` step (#322).
+static MAX_TICK_CYCLES: AtomicU32 = AtomicU32::new(0);
+/// The longest IMU read, in DWT cycles.
+static MAX_IMU_CYCLES: AtomicU32 = AtomicU32::new(0);
+/// Ticks and IMU reads in the heartbeat's last second.
+static TICKS_LAST_SECOND: AtomicU32 = AtomicU32::new(0);
+static IMU_READS_LAST_SECOND: AtomicU32 = AtomicU32::new(0);
 
 /// The companion's commands while fresh, a position hold while not (and from boot until the
 /// first frame arrives).
@@ -112,7 +148,7 @@ type Poller = ();
 
 type Flight = FlightLoop<
     Commander,
-    ComposedVehicle<Fused<HeldSensors, FusionNav>, NullActuator>,
+    ComposedVehicle<Fused<BoardSensors, FusionNav>, NullActuator>,
     CopterGuidance,
     CopterStabilizer,
     TableMixer<4>,
@@ -178,15 +214,23 @@ mod app {
         poller: Poller,
         usb_link: UsbLink,
         leds: [Output<'static>; 3],
+        imu: Imu,
+        imu_samples: Producer<'static, ImuSample, IMU_QUEUE>,
     }
 
-    #[init(local = [link_storage: LinkStorage = LinkStorage::new()])]
+    #[init(local = [
+        link_storage: LinkStorage = LinkStorage::new(),
+        imu_queue: Queue<ImuSample, IMU_QUEUE> = Queue::new(),
+    ])]
     fn init(cx: init::Context) -> (Shared, Local) {
         let mut core = cx.core;
         // Code runs from flash with wait states; the I-cache hides them. The D-cache stays
         // off until DMA buffers get a coherency plan.
         core.SCB.enable_icache();
         Mono::start(core.SYST, SYS_CLOCK_HZ);
+        // The cycle counter times the IMU read and the tick (#322).
+        core.DCB.enable_trace();
+        core.DWT.enable_cycle_counter();
 
         let p = embassy_stm32::init(embassy_config());
         // embassy-time's timer enables its interrupt at P0 and takes no priority setting.
@@ -240,9 +284,25 @@ mod app {
             (stub::HoldCommander, (), (), UsbLink)
         };
 
+        let imu_pins = ImuPins {
+            spi: p.SPI1,
+            sck: p.PA5,
+            mosi: p.PB5,
+            miso: p.PG9,
+            cs: p.PI9,
+            drdy: p.PF2,
+        };
+        let Ok(imu) = Imu::new(imu_pins, IMU_SAMPLES_PER_TICK) else {
+            panic!("the IMU didn't start");
+        };
+        let (imu_samples, imu_consumer) = cx.local.imu_queue.split();
+
         let mut flight = FlightLoop::new(
             commander,
-            ComposedVehicle::new(Fused::new(HeldSensors, FusionNav::default()), NullActuator),
+            ComposedVehicle::new(
+                Fused::new(BoardSensors::new(imu_consumer), FusionNav::default()),
+                NullActuator,
+            ),
             CopterGuidance::new(CopterGuidanceConfig::default()),
             CopterStabilizer::new(CopterStabilizerConfig::default()),
             TableMixer::quad_x(),
@@ -250,7 +310,6 @@ mod app {
         );
         flight.prime();
 
-        flight_step::spawn().ok();
         heartbeat::spawn().ok();
 
         (
@@ -260,52 +319,67 @@ mod app {
                 poller,
                 usb_link,
                 leds,
+                imu,
+                imu_samples,
             },
         )
     }
 
-    /// Steps the flight loop on an absolute schedule (`delay_until`), so work time doesn't
-    /// stretch the period. A tick that runs into the next slot counts an overrun and drops the
-    /// missed slots rather than running catch-up steps back to back, so the task always
-    /// yields and a slow loop shows up as a low tick count. Each step records the measured time
-    /// since the previous one started, so telemetry streams keep their rates through an overrun.
-    /// Before each step the link is read (`link-native`): its commands reach this tick, and
-    /// param writes apply between ticks.
-    #[task(priority = 2, local = [flight, poller])]
-    async fn flight_step(cx: flight_step::Context) {
-        let period = rtic_monotonics::fugit::ExtU32::millis(LOOP_PERIOD_MS);
-        let dt = Duration::from_millis(u64::from(LOOP_PERIOD_MS));
-        let mut next = Mono::now();
-        // When the previous step started; the first step records the nominal period.
-        let mut last_step = None;
-
-        loop {
-            let step_start = Mono::now();
-            let elapsed = match last_step.replace(step_start) {
-                Some(last) => Duration::from_millis(u64::from((step_start - last).as_millis())),
-                None => dt,
-            };
-            poll_link(cx.local.poller, cx.local.flight);
-            cx.local.flight.step_timed(dt, elapsed);
-            TICKS.fetch_add(1, Ordering::Relaxed);
-
-            next += period;
-            let now = Mono::now();
-            if now >= next {
-                OVERRUNS.fetch_add(1, Ordering::Relaxed);
-                next = now + period;
-            }
-            Mono::delay_until(next).await;
+    /// Reads the IMU on each data-ready edge; every [`IMU_SAMPLES_PER_TICK`]th sample, queues
+    /// their mean for [`BoardSensors`] and spawns a tick. A tick still running then is an
+    /// overrun: the new one is dropped, and its sample waits for the next.
+    #[task(binds = EXTI2, priority = 3, local = [imu, imu_samples])]
+    fn imu_ready(cx: imu_ready::Context) {
+        let read_start = DWT::cycle_count();
+        let sample = cx.local.imu.on_data_ready();
+        MAX_IMU_CYCLES.fetch_max(
+            DWT::cycle_count().wrapping_sub(read_start),
+            Ordering::Relaxed,
+        );
+        IMU_READS.fetch_add(1, Ordering::Relaxed);
+        let Ok(sample) = sample else {
+            IMU_ERRORS.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        let Some(sample) = sample else {
+            return;
+        };
+        // A full queue means ticks aren't running; the next one takes the newest anyway.
+        let _ = cx.local.imu_samples.enqueue(sample);
+        if flight_step::spawn().is_ok() {
+            TICK_SAMPLE_CYCLES.store(read_start, Ordering::Relaxed);
+        } else {
+            OVERRUNS.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    /// Toggles green every second, and lights blue if the flight loop ran [`LOOP_RATE_HZ`]
-    /// times without an overrun in the last second, red if not.
+    /// One flight-loop tick on the IMU's newest sample, with the nominal `dt` and the measured
+    /// time since the previous tick started, so telemetry streams keep their rates through an
+    /// overrun. Before the step the link is read (`link-native`): its commands reach this
+    /// tick, param writes apply between ticks, and diagnostics requests are answered.
+    #[task(priority = 2, local = [flight, poller, last_start: Option<u32> = None])]
+    async fn flight_step(cx: flight_step::Context) {
+        let start = DWT::cycle_count();
+        let elapsed = match cx.local.last_start.replace(start) {
+            Some(last) => cycles_to_duration(start.wrapping_sub(last)),
+            None => TICK,
+        };
+        poll_link(cx.local.poller, cx.local.flight);
+        cx.local.flight.step_timed(TICK, elapsed);
+        TICKS.fetch_add(1, Ordering::Relaxed);
+        let tick_cycles =
+            DWT::cycle_count().wrapping_sub(TICK_SAMPLE_CYCLES.load(Ordering::Relaxed));
+        MAX_TICK_CYCLES.fetch_max(tick_cycles, Ordering::Relaxed);
+    }
+
+    /// Toggles green every second, and lights blue if the flight loop ran [`ON_RATE_TICKS`]
+    /// times without an overrun or an IMU error in the last second, red if not.
     #[task(priority = 1, local = [leds])]
     async fn heartbeat(cx: heartbeat::Context) {
         let leds = cx.local.leds;
         let mut last_ticks = TICKS.load(Ordering::Relaxed);
-        let mut last_overruns = OVERRUNS.load(Ordering::Relaxed);
+        let mut last_reads = IMU_READS.load(Ordering::Relaxed);
+        let mut last_faults = faults();
         let mut green_on = false;
         let mut next = Mono::now();
 
@@ -314,11 +388,14 @@ mod app {
             Mono::delay_until(next).await;
 
             let ticks = TICKS.load(Ordering::Relaxed);
-            let overruns = OVERRUNS.load(Ordering::Relaxed);
-            let on_rate = ON_RATE_TICKS.contains(&ticks.wrapping_sub(last_ticks))
-                && overruns == last_overruns;
+            let reads = IMU_READS.load(Ordering::Relaxed);
+            let tick_rate = ticks.wrapping_sub(last_ticks);
+            TICKS_LAST_SECOND.store(tick_rate, Ordering::Relaxed);
+            IMU_READS_LAST_SECOND.store(reads.wrapping_sub(last_reads), Ordering::Relaxed);
+            let on_rate = ON_RATE_TICKS.contains(&tick_rate) && faults() == last_faults;
             last_ticks = ticks;
-            last_overruns = overruns;
+            last_reads = reads;
+            last_faults = faults();
 
             green_on = !green_on;
             // Level::Low lights an LED.
@@ -335,11 +412,27 @@ mod app {
     }
 }
 
-/// Routes the link's waiting frames (commands to the commander's queue) and serves params from
-/// `flight`. A receive error can't happen: the router's buffer holds any frame.
+/// Overruns and IMU errors since boot: any new one turns the heartbeat red.
+fn faults() -> u32 {
+    OVERRUNS
+        .load(Ordering::Relaxed)
+        .wrapping_add(IMU_ERRORS.load(Ordering::Relaxed))
+}
+
+fn cycles_to_duration(cycles: u32) -> Duration {
+    Duration::from_micros(u64::from(cycles / CYCLES_PER_US))
+}
+
+/// Routes the link's waiting frames (commands to the commander's queue), serves params from
+/// `flight`, and answers diagnostics requests. A receive error can't happen: the router's
+/// buffer holds any frame.
 #[cfg(feature = "link-native")]
 fn poll_link(poller: &mut Poller, flight: &mut Flight) {
     let _ = poller.poll(flight);
+    while let Some(request) = poller.diagnostics_request() {
+        let reply = diagnostics::answer(request, flight, poller);
+        let _ = poller.reply_diagnostics(reply);
+    }
 }
 
 #[cfg(not(feature = "link-native"))]
