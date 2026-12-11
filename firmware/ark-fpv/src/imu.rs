@@ -14,6 +14,8 @@ use stable_flight::estimation::ImuSample;
 use stable_flight_drivers::iim42653::{Iim42653, Odr};
 use stable_flight_drivers::{AxisMap, ImuAverage, SignedAxis};
 
+use crate::sensors::RawReading;
+
 /// How often the IMU samples, and so how often data ready fires.
 pub const ODR: Odr = Odr::Hz1000;
 
@@ -29,6 +31,10 @@ const MOUNT: AxisMap = AxisMap::new(SignedAxis::PosY, SignedAxis::NegX, SignedAx
 /// The accelerometer's offset, in m/s² along forward, right, and down, taken off each reading.
 /// TODO(#827): measured by a six-position calibration; zero until then.
 const ACCEL_OFFSET_MPS2: Vec3 = Vec3::new(0.0, 0.0, 0.0);
+
+/// The newest reading's specific force in the body frame, before [`ACCEL_OFFSET_MPS2`], for
+/// the six-position calibration (#827).
+pub static RAW_SPECIFIC_FORCE: RawReading = RawReading::new();
 
 /// Data ready's EXTI line: PF2 is line 2.
 const DRDY_LINE: usize = 2;
@@ -104,6 +110,7 @@ impl Imu {
             Err(_) => self.driver.read().map_err(|_| ())?,
         };
         let mut sample = reading.to_body(&MOUNT);
+        RAW_SPECIFIC_FORCE.set(sample.specific_force_mps2);
         sample.specific_force_mps2 -= ACCEL_OFFSET_MPS2;
         Ok(self.average.push(sample))
     }

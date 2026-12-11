@@ -8,7 +8,20 @@ MEMORY
   /* AXI SRAM: statics (.data, .bss, RTIC's resources). The DMA controllers reach it; they
      don't reach DTCM. */
   RAM   : ORIGIN = 0x24000000, LENGTH = 512K
+  /* SRAM4 (D3 domain): the only RAM the BDMA reaches, so I2C4's (the magnetometer's) bus
+     buffer. */
+  SRAM4 : ORIGIN = 0x38000000, LENGTH = 64K
 }
+
+SECTIONS
+{
+  /* NOLOAD: startup neither copies nor zeroes it; its users initialize what they read. */
+  .sram4 (NOLOAD) : ALIGN(4)
+  {
+    *(.sram4 .sram4.*);
+    . = ALIGN(4);
+  } > SRAM4
+} INSERT AFTER .bss;
 
 _stack_start = ORIGIN(DTCM) + LENGTH(DTCM);
 _stack_end = ORIGIN(DTCM);

@@ -1,45 +1,141 @@
-//! The board's sensors as the flight loop's [`Sensors`].
+//! The board's sensors as the flight loop's [`Sensors`]: each reading queued by its task, the
+//! newest taken each tick; plus the counters and raw readings the diagnostics report.
 
+use core::cell::Cell;
 use core::hint::black_box;
+use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 
+use cortex_m::peripheral::DWT;
+use critical_section::Mutex;
 use heapless::spsc::Consumer;
 use stable_flight::Vec3;
 use stable_flight::estimation::{BaroSample, ImuSample, MagSample, SensorFrame, Sensors};
 
 /// Tick samples queued from the IMU's interrupt; holds one fewer than this.
 pub const IMU_QUEUE: usize = 3;
+/// Barometer and magnetometer readings queued from their tasks; each holds one fewer. They read
+/// at 50 Hz against a 250 Hz tick, so one waits at most.
+pub const BARO_QUEUE: usize = 3;
+pub const MAG_QUEUE: usize = 3;
 
-/// The IMU's tick samples from its interrupt, with the barometer and magnetometer held level
-/// and pointing north until their drivers land: TODO(#131), TODO(#132). The held readings pass
-/// through `black_box`, so the optimizer can't fold the estimator's updates on them away.
+/// The IMU's tick samples from its interrupt, and the barometer's and magnetometer's readings
+/// from their tasks, on the tick after each arrives.
 pub struct BoardSensors {
     imu: Consumer<'static, ImuSample, IMU_QUEUE>,
+    baro: Consumer<'static, BaroSample, BARO_QUEUE>,
+    mag: Consumer<'static, MagSample, MAG_QUEUE>,
 }
 
 impl BoardSensors {
-    pub fn new(imu: Consumer<'static, ImuSample, IMU_QUEUE>) -> Self {
-        Self { imu }
+    pub fn new(
+        imu: Consumer<'static, ImuSample, IMU_QUEUE>,
+        baro: Consumer<'static, BaroSample, BARO_QUEUE>,
+        mag: Consumer<'static, MagSample, MAG_QUEUE>,
+    ) -> Self {
+        Self { imu, baro, mag }
     }
 }
 
 impl Sensors for BoardSensors {
-    /// The newest IMU sample, or none if none arrived since the last tick (the estimator
-    /// counts the gap). An older one still queued (a tick ran late) is dropped.
+    /// Each sensor's newest reading since the last tick, or none if none arrived (the
+    /// estimator counts the IMU's gaps; the barometer and magnetometer read slower than the
+    /// tick, so most ticks have none). Older ones still queued (a tick ran late) are dropped.
     fn sample(&mut self, _dt: Duration) -> SensorFrame {
-        let mut imu = None;
-        while let Some(sample) = self.imu.dequeue() {
-            imu = Some(sample);
-        }
         SensorFrame {
-            imu,
-            baro: Some(black_box(BaroSample { altitude_m: 0.0 })),
-            mag: Some(black_box(MagSample {
-                field_ut: Vec3::new(20.0, 0.0, 45.0),
-            })),
+            imu: newest(&mut self.imu),
+            baro: newest(&mut self.baro),
+            mag: newest(&mut self.mag),
             // TODO(#129): the receiver's driver. Behind `black_box` so the estimator's GNSS
             // paths stay linked and the flash cost is the real one.
             gnss: black_box(None),
         }
+    }
+}
+
+/// The last item queued, emptying the queue.
+fn newest<T, const N: usize>(queue: &mut Consumer<'static, T, N>) -> Option<T> {
+    let mut newest = None;
+    while let Some(item) = queue.dequeue() {
+        newest = Some(item);
+    }
+    newest
+}
+
+/// A sensor task's counters since boot, for the diagnostics' task and bus rows.
+pub struct TaskStats {
+    reads: AtomicU32,
+    errors: AtomicU32,
+    /// The longest read, in DWT cycles: the bus transfer, waits for the bus included.
+    max_read_cycles: AtomicU32,
+    reads_last_second: AtomicU32,
+    reads_at_last_second: AtomicU32,
+}
+
+impl TaskStats {
+    pub const fn new() -> Self {
+        Self {
+            reads: AtomicU32::new(0),
+            errors: AtomicU32::new(0),
+            max_read_cycles: AtomicU32::new(0),
+            reads_last_second: AtomicU32::new(0),
+            reads_at_last_second: AtomicU32::new(0),
+        }
+    }
+
+    /// Counts a read begun at DWT cycle `start`, and whether the bus failed it.
+    pub fn read(&self, start: u32, ok: bool) {
+        self.max_read_cycles
+            .fetch_max(DWT::cycle_count().wrapping_sub(start), Ordering::Relaxed);
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        if !ok {
+            self.errors.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Counts a failed start, which no read counts.
+    pub fn start_failed(&self) {
+        self.errors.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Stores the reads since the last call; the heartbeat calls it once a second.
+    pub fn mark_second(&self) {
+        let reads = self.reads();
+        let last = self.reads_at_last_second.swap(reads, Ordering::Relaxed);
+        self.reads_last_second
+            .store(reads.wrapping_sub(last), Ordering::Relaxed);
+    }
+
+    pub fn reads(&self) -> u32 {
+        self.reads.load(Ordering::Relaxed)
+    }
+
+    pub fn errors(&self) -> u32 {
+        self.errors.load(Ordering::Relaxed)
+    }
+
+    pub fn max_read_cycles(&self) -> u32 {
+        self.max_read_cycles.load(Ordering::Relaxed)
+    }
+
+    pub fn reads_last_second(&self) -> u32 {
+        self.reads_last_second.load(Ordering::Relaxed)
+    }
+}
+
+/// A sensor's newest reading before calibration, for the diagnostics' raw-sensors reply.
+pub struct RawReading(Mutex<Cell<Option<Vec3>>>);
+
+impl RawReading {
+    pub const fn new() -> Self {
+        Self(Mutex::new(Cell::new(None)))
+    }
+
+    pub fn set(&self, reading: Vec3) {
+        critical_section::with(|cs| self.0.borrow(cs).set(Some(reading)));
+    }
+
+    pub fn get(&self) -> Option<Vec3> {
+        critical_section::with(|cs| self.0.borrow(cs).get())
     }
 }

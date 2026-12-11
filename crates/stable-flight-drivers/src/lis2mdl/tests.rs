@@ -78,13 +78,15 @@ fn init_checks_resets_and_starts_in_order() {
 
 #[test]
 fn init_sets_each_odr() {
+    // (rate, its Hz, CFG_REG_A with temperature compensation and continuous mode)
     let rows = [
-        (Odr::Hz10, 0x80),
-        (Odr::Hz20, 0x84),
-        (Odr::Hz50, 0x88),
-        (Odr::Hz100, 0x8C),
+        (Odr::Hz10, 10, 0x80),
+        (Odr::Hz20, 20, 0x84),
+        (Odr::Hz50, 50, 0x88),
+        (Odr::Hz100, 100, 0x8C),
     ];
-    for (odr, config) in rows {
+    for (odr, hz, config) in rows {
+        check!(odr.hz() == hz);
         let log = log();
         let mut mag = Lis2mdl::new(chip(&log, 0, 0), buffer());
         check!(block_on(mag.init(odr, &mut MockDelay(log.clone()))) == Ok(()));

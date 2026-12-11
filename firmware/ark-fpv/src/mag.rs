@@ -1,0 +1,133 @@
+//! The IIS2MDC magnetometer on I2C4 (SCL PF14, SDA PF15, address 0x1E), read by an async task
+//! over the BDMA ([spec sheet](https://github.com/wboayue/stable-flight/blob/main/docs/hardware/lis2mdl.md)).
+
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use cortex_m::peripheral::DWT;
+use embassy_stm32::i2c::{self, I2c};
+use embassy_stm32::peripherals::{BDMA_CH0, BDMA_CH1, I2C4, PF14, PF15};
+use embassy_stm32::time::Hertz;
+use embassy_stm32::{Peri, bind_interrupts, dma};
+use heapless::spsc::Producer;
+use rtic_monotonics::fugit::ExtU32;
+use rtic_monotonics::systick::prelude::*;
+use stable_flight::Vec3;
+use stable_flight::estimation::MagSample;
+use stable_flight::nalgebra::Matrix3;
+use stable_flight_drivers::lis2mdl::{self, Lis2mdl, Odr};
+use stable_flight_drivers::{AxisMap, MagCalibration};
+
+use crate::Mono;
+use crate::sensors::{MAG_QUEUE, RawReading, TaskStats};
+
+bind_interrupts!(struct Irqs {
+    I2C4_EV => i2c::EventInterruptHandler<I2C4>;
+    I2C4_ER => i2c::ErrorInterruptHandler<I2C4>;
+    BDMA_CHANNEL0 => dma::InterruptHandler<BDMA_CH0>;
+    BDMA_CHANNEL1 => dma::InterruptHandler<BDMA_CH1>;
+});
+
+/// How often the magnetometer measures.
+const ODR: Odr = Odr::Hz50;
+/// Readings a second, for the diagnostics.
+pub const RATE_HZ: u32 = ODR.hz();
+/// Fast mode, the chip's top rate.
+const I2C_FREQUENCY: Hertz = Hertz::khz(400);
+/// Wait before trying again to start a chip that didn't answer, in ms.
+const RETRY_MS: u32 = 1_000;
+
+/// Which of the driver's axes (the chip's, Z negated) points forward, right, and down on the
+/// ARK FPV. TODO(#132): PX4's `boards/ark/fpv` starts the IIS2MDC with no rotation after its
+/// driver negates Z, which is this; confirm on the bench.
+const MOUNT: AxisMap = AxisMap::IDENTITY;
+
+/// The board's hard and soft iron, in the driver's axes. TODO(#132): fitted by
+/// `fc_diag mag-cal` on the bench; no correction until then.
+const CALIBRATION: MagCalibration = MagCalibration {
+    hard_iron_ut: Vec3::new(0.0, 0.0, 0.0),
+    soft_iron: Matrix3::new(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+};
+
+/// Reads, errors, and timing, for the diagnostics.
+pub static STATS: TaskStats = TaskStats::new();
+/// The newest field in the driver's axes, before calibration, for `fc_diag mag-cal`.
+pub static RAW: RawReading = RawReading::new();
+
+/// The bus buffer the driver reads through.
+pub type BusBuffer = [u8; lis2mdl::BUS_BUFFER_BYTES];
+
+/// In SRAM4: I2C4 is served only by the BDMA, which reaches SRAM4 and no other RAM (RM0433,
+/// "Bus matrix"). The section is `NOLOAD` (`memory.x`), so the bytes start undefined, which a
+/// `u8` buffer the driver writes before reading doesn't mind.
+#[unsafe(link_section = ".sram4")]
+static mut BUS_BUFFER: BusBuffer = [0; lis2mdl::BUS_BUFFER_BYTES];
+static BUS_BUFFER_TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// The bus buffer, the first time; `None` after.
+pub fn take_bus_buffer() -> Option<&'static mut BusBuffer> {
+    if BUS_BUFFER_TAKEN.swap(true, Ordering::Relaxed) {
+        return None;
+    }
+    // SAFETY: the flag above hands this reference out once, so it's the only one.
+    Some(unsafe { &mut *core::ptr::addr_of_mut!(BUS_BUFFER) })
+}
+
+/// The magnetometer's peripheral, pins, and DMA channels.
+pub struct MagPins {
+    pub i2c: Peri<'static, I2C4>,
+    pub scl: Peri<'static, PF14>,
+    pub sda: Peri<'static, PF15>,
+    pub tx_dma: Peri<'static, BDMA_CH0>,
+    pub rx_dma: Peri<'static, BDMA_CH1>,
+}
+
+/// The magnetometer task's state.
+pub struct Mag {
+    pub pins: MagPins,
+    pub buffer: &'static mut BusBuffer,
+    /// Where fields go, for [`BoardSensors`](crate::sensors::BoardSensors).
+    pub samples: Producer<'static, MagSample, MAG_QUEUE>,
+}
+
+impl Mag {
+    /// Starts the magnetometer, retrying every [`RETRY_MS`] until it answers, then reads it at
+    /// [`ODR`] for as long as the board runs: each reading is kept raw for the diagnostics,
+    /// then calibrated, turned into the body frame, and queued. A failed read is counted and
+    /// skipped. I2C4's interrupts run at whatever NVIC priority they were given before this.
+    pub async fn run(&mut self) -> ! {
+        let mut config = i2c::Config::default();
+        config.frequency = I2C_FREQUENCY;
+        let pins = &mut self.pins;
+        let bus = I2c::new(
+            pins.i2c.reborrow(),
+            pins.scl.reborrow(),
+            pins.sda.reborrow(),
+            pins.tx_dma.reborrow(),
+            pins.rx_dma.reborrow(),
+            Irqs,
+            config,
+        );
+        let mut mag = Lis2mdl::new(bus, self.buffer);
+        while mag.init(ODR, &mut embassy_time::Delay).await.is_err() {
+            STATS.start_failed();
+            Mono::delay(RETRY_MS.millis()).await;
+        }
+
+        let period = (1_000 / ODR.hz()).millis();
+        let mut next = Mono::now();
+        loop {
+            next += period;
+            Mono::delay_until(next).await;
+            let start = DWT::cycle_count();
+            let reading = mag.read().await;
+            STATS.read(start, reading.is_ok());
+            let Ok(raw_ut) = reading else {
+                continue;
+            };
+            RAW.set(raw_ut);
+            let field_ut = MOUNT.to_body(&CALIBRATION.apply(&raw_ut));
+            // A full queue means ticks aren't running; the next takes the newest anyway.
+            let _ = self.samples.enqueue(MagSample { field_ut });
+        }
+    }
+}
