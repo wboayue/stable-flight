@@ -48,6 +48,8 @@ row says so.
 - A dim red LED stays lit whenever the board has power, apart from the status red: it stays on
   while the firmware holds PE3 off, and the status red shows as a brighter red (bench
   2026-12-08, a scratch firmware cycling PE3/PE4/PE5).
+- Bench signals use green and blue: from a few feet away the status red can't be told from the
+  dim red, so a code that needs red to read reads wrong (bench 2026-12-10).
 - dfu-util's `:leave` doesn't reliably start the firmware; boot with NRST or a USB replug
   (ark-fpv-discovery README; bench 2026-12-08).
 - USB enumerates with VBUS sensing on PA9 as `1209:0001` (bench 2026-12-10, macOS

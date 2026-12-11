@@ -336,7 +336,10 @@ file takes the level of its row; a new file takes its module's.
   flight-check skill). The check confirms the sim tests; it doesn't replace them.
 - Firmware and driver PRs run the board suite on the board (`just board-check`,
   [#820](https://github.com/wboayue/stable-flight/issues/820), planned; until then the ark-fpv
-  README's LED bench check); a new driver adds its check to it.
+  README's LED bench check) on the PR's head before it merges, and the PR body records it; a new
+  driver adds its check to it. Host checks don't show the board boots: #825 passed them all and
+  the board stayed dark (#829). A board that misbehaves without a probe:
+  [`.claude/skills/board-debug`](.claude/skills/board-debug/SKILL.md).
 - **Before any simulator run, or reading one's CSV or log, follow
   [`.claude/skills/flight-check`](.claude/skills/flight-check/SKILL.md):** scripted runs,
   tick-rate screening, comparable runs, stopping, and per-simulator setup. The measured facts
