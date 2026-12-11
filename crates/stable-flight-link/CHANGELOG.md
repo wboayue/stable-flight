@@ -12,7 +12,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `diagnostics::firmware_version_from` (#839): a build stamp or version text cut to fit
   `FirmwareVersion` on a character boundary, so a stamp longer than the field keeps its commit
   and `-dirty`.
-
 - `stream` (#155, #216): frames over a byte stream. `FrameReader` collects bytes into whole
   frames at each `0x00`, dropping and counting a run past `MAX_FRAME_LEN` and resyncing at the
   next delimiter. `FrameQueues` splits into the flight task's `QueueRx`/`QueueTx` (a `Link`) and
