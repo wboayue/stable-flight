@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tuning::ProbeBuffer` (#828): the memory a probe records into and fits from (about 34 KB),
+  lent only while a probe runs. `FlightLoop::lend_probe_buffer` lends it where autotune is wired,
+  `FlightLoop::probe_buffer_free` says whether a probe can start, `tuning::StoppedProbe` hands it
+  back from `Tunable::stop_probe`, and `tuning::NoProbeBuffer` is why a probe can't start.
 - GNSS in the pipeline (#809): `SensorFrame::gnss`, a `GnssSample` (a `GnssFix`, latitude and
   longitude in `f64` degrees, ellipsoid height, NED velocity, horizontal, vertical, and speed
   accuracies, satellites, and the solution's age), with `GnssSample::is_usable` (a finite 3D
@@ -138,6 +142,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** autotune memory is lent, not held (#828). On the ARK FPV `CopterStabilizer` drops from
+  27,264 to 688 bytes and `PlaneStabilizer` from 26,860 to 284. `Tunable::start_probe` takes a
+  `&'static mut ProbeBuffer` and returns the probe it replaced, and `Tunable::stop_probe` returns
+  a `StoppedProbe` (loop, status, buffer); `Probe::new`, `IdentifyProbe::new`, and
+  `WingIdentifyProbe::new` take the buffer, and `into_buffer` hands it back.
+  `FlightLoop::start_probe` returns `Result<(), NoProbeBuffer>`, `Supervisor::start` refuses with
+  `StartError::NoProbeBuffer` when no buffer is free, and a host that runs autotune lends one
+  with `FlightLoop::lend_probe_buffer`. `Probe`, `IdentifyProbe`, `WingIdentifyProbe`, and
+  `PlaneStabilizer` are no longer `Clone`.
+- **Breaking (behavior):** priming a stabilizer (a re-arm, or a quadplane side starting to fly)
+  ends its autotune stage as `ProbeStatus::Interrupted` and keeps it, with its buffer, until
+  `stop_probe`, where it dropped the stage (#828). A supervisor fails the stage as interrupted
+  either way.
 - **Breaking:** `SensorFrame` has a `gnss` field, `SensorModelConfig` a `gnss` field, and
   `FusionNavConfig` its GNSS gate, noise floors, and antenna fields (#809); struct literals
   without `..Default::default()` add them.

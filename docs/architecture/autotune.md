@@ -20,6 +20,27 @@ feedback and a search from the start gains were rejected (see the [design search
   (`Tunable<TunedLoop>` and `Tunable<PlaneLoop>`). A probe flies only while its side flies
   alone: the other side's setpoint or a transition (a quadplane's blend, a tailsitter's ramp)
   interrupts it, since a handoff isn't a loop to measure.
+* **Probe buffer** (`tuning::ProbeBuffer`): an identification records its window (2048 ticks of
+  rate, moment, and offset) and fits it with scratch of the same length, about 34 KB; the wing
+  fit uses a prefix of the same rows. No stabilizer holds that memory: whoever wires autotune
+  lends one `&'static mut ProbeBuffer` to the `FlightLoop` (`lend_probe_buffer`), which moves it
+  into each probe it starts and takes it back when the probe stops (`StoppedProbe`). A stage
+  that priming ends keeps it until stopped, so a re-arm can't lose it. One buffer serves a
+  VTOL's two sides, which never probe at once; a probe on one side holding it refuses the
+  other's (`NoProbeBuffer`), and `Supervisor::start` refuses a run with none free
+  (`StartError::NoProbeBuffer`). A board places it in a `static` only once it wires autotune; a
+  host leaks a boxed one. `'static` because a probe holds it across ticks inside a stabilizer,
+  which has no lifetime to borrow it for. Rejected:
+  * the window inline in each stabilizer, as it was: 27 KB in every `CopterStabilizer` and
+    `PlaneStabilizer` whether or not autotune ever runs, twice in a VTOL, and copied through the
+    stack wherever a `FlightLoop` is built by value (the ARK FPV's `init` frame reached 81,920 B,
+    #828);
+  * building the stabilizer and `FlightLoop` in place with `unsafe` field-by-field constructors,
+    which got the same board under 16 KB (12,224 B measured) but put `unsafe` in high-criticality
+    code, where a field a constructor misses compiles and is undefined behavior, and still
+    carried the 27 KB per stabilizer;
+  * a lifetime parameter on the stabilizers borrowing the buffer, which would reach every
+    stabilizer, `View`, and `FlightLoop` type for memory only autotune touches.
 * **Step response** (`tuning::StepProbe`): holds the setpoint at the starting measurement plus
   the step for a fixed window, so steps compare on equal terms, and reports `StepMetrics`
   normalized to the step (overshoot, 10–90% rise, settling, bounce-back after the peak, final

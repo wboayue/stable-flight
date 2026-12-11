@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An autotune start a flight controller refuses for want of a probe buffer shows as
+  "AutoTune: not started: no probe buffer" (#828).
 - `GET /diagnostics/raw-sensors` (#132): the flight controller's sensors before calibration, for
   `fc_diag mag-cal`.
 
