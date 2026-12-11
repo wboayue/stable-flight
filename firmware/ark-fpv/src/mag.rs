@@ -100,10 +100,9 @@ impl Mag {
     /// Starts the magnetometer, then reads it at [`ODR`] for as long as the board runs: each
     /// reading is kept raw for the diagnostics, then calibrated, turned into the body frame, and
     /// queued. A failed read is counted and skipped;
-    /// [`FAILURES_BEFORE_RESTART`](i2c_recovery::FAILURES_BEFORE_RESTART) in a row, or a start
-    /// the chip doesn't answer, clear the bus and start the chip again (a failed start after
-    /// [`RETRY_MS`]). I2C4's interrupts run at whatever NVIC priority they were given before
-    /// this.
+    /// [`FAILURES_BEFORE_RESTART`](i2c_recovery::FAILURES_BEFORE_RESTART) in a row, a timeout, or a
+    /// start the chip doesn't answer, clear the bus and start the chip again (a failed start after
+    /// [`RETRY_MS`]). I2C4's interrupts run at whatever NVIC priority they were given before this.
     pub async fn run(&mut self) -> ! {
         loop {
             match self.serve().await {
@@ -147,7 +146,8 @@ impl Mag {
             let start = DWT::cycle_count();
             let reading = mag.read().await;
             STATS.read(start, reading.is_ok());
-            if failures.restart_after(reading.is_ok()) {
+            let timed_out = matches!(reading, Err(lis2mdl::Error::I2c(i2c::Error::Timeout)));
+            if failures.restart_after(reading.is_ok(), timed_out) {
                 return Stopped::ReadsFailed;
             }
             let Ok(raw_ut) = reading else {

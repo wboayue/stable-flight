@@ -35,8 +35,9 @@ const CONFIG: Config = Config {
 /// Readings a second, for the diagnostics.
 #[cfg(feature = "link-native")]
 pub const RATE_HZ: u32 = 1_000_000 / CONFIG.odr.period_us();
-/// Readings skipped before the altitude datum: the chip's first second after start-up reads
-/// about 25 Pa (2 m) high on this board (spec sheet, `docs/hardware/bmp3xx.md`).
+/// Readings skipped after each start, the first before the altitude datum: the chip's first
+/// second after start-up reads about 25 Pa (2 m) high on this board (spec sheet,
+/// `docs/hardware/bmp3xx.md`), and a restart's soft reset starts it up again.
 const SETTLE_READINGS: u16 = 50;
 /// Readings averaged into the altitude datum: the second second's.
 const DATUM_READINGS: u16 = 50;
@@ -71,15 +72,16 @@ pub struct Baro {
 }
 
 impl Baro {
-    /// Starts the barometer, then reads it at its rate for as long as the board runs. After
-    /// [`SETTLE_READINGS`], the next [`DATUM_READINGS`] set the altitude datum; each after that
-    /// queues an altitude above it. A failed read is counted and skipped;
-    /// [`FAILURES_BEFORE_RESTART`](i2c_recovery::FAILURES_BEFORE_RESTART) in a row, or a start
-    /// the chip doesn't answer, clear the bus and start the chip again (a failed start after
-    /// [`RETRY_MS`]). The datum outlives a restart. I2C2's interrupts run at whatever NVIC
-    /// priority they were given before this.
+    /// Starts the barometer, then reads it at its rate for as long as the board runs. Each start
+    /// skips [`SETTLE_READINGS`]; after the first start's, the next [`DATUM_READINGS`] set the
+    /// altitude datum, and each after that queues an altitude above it. A failed read is counted
+    /// and skipped; [`FAILURES_BEFORE_RESTART`](i2c_recovery::FAILURES_BEFORE_RESTART) in a row, a
+    /// timeout, or a start the chip doesn't answer, clear the bus and start the chip again (a
+    /// failed start after [`RETRY_MS`]). The datum outlives a restart. I2C2's interrupts run at
+    /// whatever NVIC priority they were given before this.
     pub async fn run(&mut self) -> ! {
-        let mut altitude = PressureAltitude::new(SETTLE_READINGS, DATUM_READINGS);
+        // `serve` skips the settling readings after every start, so the datum skips none.
+        let mut altitude = PressureAltitude::new(0, DATUM_READINGS);
         loop {
             match self.serve(&mut altitude).await {
                 Stopped::StartFailed => {
@@ -92,7 +94,8 @@ impl Baro {
         }
     }
 
-    /// Sets the bus up, starts the chip, and reads it until it stops answering.
+    /// Sets the bus up, starts the chip, and reads it until it stops answering, skipping the
+    /// first [`SETTLE_READINGS`] it reads.
     async fn serve(&mut self, altitude: &mut PressureAltitude) -> Stopped {
         let pins = &mut self.pins;
         let bus = I2c::new(
@@ -112,6 +115,7 @@ impl Baro {
         let period = (CONFIG.odr.period_us() / 1_000).millis();
         let mut next = Mono::now();
         let mut failures = FailureCount::default();
+        let mut settling = SETTLE_READINGS;
         loop {
             next += period;
             Mono::delay_until(next).await;
@@ -120,12 +124,17 @@ impl Baro {
             let start = DWT::cycle_count();
             let reading = baro.read().await;
             STATS.read(start, reading.is_ok());
-            if failures.restart_after(reading.is_ok()) {
+            let timed_out = matches!(reading, Err(bmp3xx::Error::I2c(i2c::Error::Timeout)));
+            if failures.restart_after(reading.is_ok(), timed_out) {
                 return Stopped::ReadsFailed;
             }
             let Ok(reading) = reading else {
                 continue;
             };
+            if settling > 0 {
+                settling -= 1;
+                continue;
+            }
             if let Some(altitude_m) = altitude.update(reading.pressure_pa) {
                 RAW_ALTITUDE.set(altitude_m);
                 // A full queue means ticks aren't running: this reading is dropped, and the
