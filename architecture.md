@@ -48,6 +48,11 @@ Missions stay off the flight controller. If it held the mission, every replan wo
 re-upload, and after the companion went quiet it would fly on with a plan nobody can correct. The failsafe flies instead: a hold, or in plane a loiter
 then return to launch ([#468](https://github.com/wboayue/stable-flight/issues/468)).
 
+**Pay for autotune only while tuning.** Autotune is in every build, but the components it tunes
+hold none of its memory: whoever wires autotune lends the flight loop one probe buffer, which a
+probe holds only while it runs. A vehicle that never tunes reserves nothing for it, and no tick
+pays for it ([probe buffer](docs/architecture/autotune.md#autotune)).
+
 Agents tune and analyze the stack: unattended on the in-repo simulator, and on RealFlight and
 X-Plane once a person has confirmed the loaded model and given the go. Its interfaces serve a
 program as well as a person:
