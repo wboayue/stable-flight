@@ -29,7 +29,7 @@ README owns its usage.
 | Crate | Role | Key dependencies |
 |---|---|---|
 | `stable-flight` (core) | `no_std` flight control: pipeline traits and types (`lib.rs`), `FlightLoop`, `commanders`, `composition`, `controllers`, `estimation` (`Sensors`, `Estimator`, `complementary`, `synthetic`, `wind`), `guidance`, `home`, `stabilizers`, `mixers`, `params` (+ `params::metadata`, feature `param-metadata`), `timing`, `tuning` (autotune), `view`, `testing` (feature) | `nalgebra` (`libm`), `libm`, `thiserror`, `log`; `serde` (feature) |
-| `stable-flight-link` | `no_std` FC ⇄ companion protocol: messages, COBS frames, router, publisher, `ParamServer`, `autotune` (requests, reports), `FcLink` (wires them), `flight_log` (the downlink saved as frames), `UdpLink` (`std`), `loopback` (`testing`) | core (`serde`), `postcard`, `heapless`, `cobs`, `crc` |
+| `stable-flight-link` | `no_std` FC ⇄ companion protocol: messages, COBS frames, router, publisher, `ParamServer`, `autotune` (requests, reports), `FcLink` (wires them), `flight_log` (the downlink saved as frames), `stream` (frames over a byte stream: `FrameReader`, `FrameQueues`), `UdpLink` (`std`), `SerialLink` (`serial`), `loopback` (`testing`) | core (`serde`), `postcard`, `heapless`, `cobs`, `crc`; `serialport` (`serial`) |
 | `stable-flight-mavlink` | Pure builders from core values to MAVLink payloads, plus origin, land, and ground trackers; `testing::MockConnection` | core, `mavlink` (`emit-extensions`: struct literals need v2 extension fields) |
 | `stable-flight-bridge` | Companion binary: native link ⇄ MAVLink v2 for ground stations (FC as sysid 1/compid 1); pure `Bridge` services, `Pump` for I/O, `http` for QGC param metadata and the `/diagnostics/*` routes | link (`std`), core (`param-metadata`), `stable-flight-mavlink`, `mavlink`, `crc`, `serde_json`, `thiserror`, `clap` |
 | `stable-flight-sitl` | Simulator-independent SITL: commanders (joystick, Spektrum, script), `RealTimeRunner`, `TickRate`, `RunSummary`, `ShutdownSignal`, `recorder`, `sidecar` (files beside a recording), `estimation` (an estimate recorded beside the truth), `diagnostics` (answers the link's diagnostics requests) | core, link, `gilrs`, `signal-hook`, `serde`, `serde_json` |
@@ -63,7 +63,7 @@ README owns its usage.
 just build | just test | just lint            # build; cargo test --workspace --all-features; clippy + rustdoc, -D warnings
 cargo fmt --all
 just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), sim; then fw-build
-just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash
+just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash (a features argument replaces the default `link-native`)
 just cover                                    # line + branch coverage (cargo-llvm-cov, pinned nightly) → target/llvm-cov/html
 cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml); CARGO_TARGET_DIR unset
 cargo mutants -p <crate> --test-package <crate> --all-features --in-diff <(git diff origin/main...)  # a crate other than core or sim: without --test-package only core + sim tests run, and every mutant reads missed

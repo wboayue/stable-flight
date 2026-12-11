@@ -24,7 +24,7 @@ Flight controller: [ARK FPV](https://arkelectron.com/product/ark-fpv/). Firmware
 | RC input | | USART6 (TX PC6, RX PC7) | board map (#134) |
 | Motors | M1–M4 (bidirectional-capable) | PI0, PH12, PH11, PH10: TIM5 CH4, CH3, CH2, CH1 | board map (#135) |
 | Motors | M5–M8 | PI5, PI6, PI7, PI2: TIM8 CH1, CH2, CH3, CH4 | board map (#135) |
-| USB | OTG, PA11 (DM), PA12 (DP); DFU bootloader `0483:df11` | | ark-fpv-discovery; bench 2026-12-08 |
+| USB | OTG_FS (embassy `USB_OTG_FS`, interrupt `OTG_FS`), PA11 (DM), PA12 (DP); VBUS sense PA9; DFU bootloader `0483:df11` | | ark-fpv-discovery; ArduPilot `hwdef/ARK_FPV/common.inc` (`PA9 VBUS`); bench 2026-12-08 |
 
 Board map: ark-fpv-discovery `docs/ark-fpv-board.md`, compiled from ArduPilot
 `hwdef/ARK_FPV/hwdef.dat` and Betaflight `configs/ARK_FPV/config.h`; where the two disagree, the
@@ -37,6 +37,8 @@ row says so.
 | System clock | HSI 64 MHz / 4 × 50 = 800 MHz VCO, P / 2 = 400 MHz, VOS1; AHB 200 MHz, APB 100 MHz | `firmware/ark-fpv/src/main.rs` (`embassy_config`) |
 | SPI1 kernel clock | PLL1_Q, VCO / 8 = 100 MHz | `embassy_config` |
 | USB clock | HSI48, CRS-trimmed from USB start-of-frame | `embassy_config` |
+| USB device | Full speed (12 Mbit/s), CDC-ACM, 64-byte bulk packets; VID:PID `1209:0001` (pid.codes test ID, as ark-fpv-discovery uses); self-powered; VBUS sensing on (embassy requires it for a board powered other than by the cable) | `firmware/ark-fpv/src/usb.rs`; embassy-usb-synopsys-otg `Config::vbus_detection` |
+| USB interrupt | NVIC P13 (`DRIVER_IRQ_PRIORITY`), above the flight task | `firmware/ark-fpv/src/main.rs` |
 | CSI | on: the I/O compensation cell needs it | embassy-stm32 `rcc/h.rs` |
 | Flashing | hold BOOT0, tap NRST, release BOOT0; `dfu-util` to `0x08000000`; then NRST or a USB replug | ark-fpv-discovery README; bench 2026-12-08 |
 
@@ -49,6 +51,10 @@ row says so.
   (ark-fpv-discovery README; bench 2026-12-08).
 
 ## Open
+
+- USB enumeration with VBUS sensing on PA9 (#155): ArduPilot declares the pin, but our firmware
+  hasn't enumerated on the bench yet. If the board never appears on the host, turn
+  `vbus_detection` off in `usb.rs` (ark-fpv-discovery's USB stack enumerates without sensing).
 
 - GPS port pin order: assumed Pixhawk standard (pin 2 FC TX → GPS RX, pin 3 FC RX ← GPS TX);
   ARK's FPV pinout page (#129).
