@@ -1,0 +1,45 @@
+# stable-flight-drivers
+
+`no_std` sensor drivers for Stable Flight boards. Unpublished.
+
+Each driver sets its part up and turns registers into SI readings over an
+[`embedded-hal`](https://docs.rs/embedded-hal/1) bus, so it runs on any board's HAL and is
+tested on the host against a mock bus. Board crates only wire pins, interrupts, and timing
+(AGENTS.md, **Layout**).
+
+| Item | What |
+|---|---|
+| `iim42653` | TDK InvenSense IIM-42653 gyro and accelerometer on SPI: reset, identity check, ±2000 °/s and ±16 g at 200 Hz to 1 kHz, data-ready latched on INT1, readings in the chip's axes ([spec sheet](../../docs/hardware/iim-42653.md)) |
+| `AxisMap` | A sensor's mounting: which of its axes points forward, right, and down. Refuses a mirror image |
+| `ImuAverage` | Averages every N IMU samples into one, for a loop slower than the IMU |
+
+## Usage
+
+On each data-ready interrupt, read the IMU, map it into the body frame, and hand the loop the
+mean of the samples since its last tick:
+
+```rust
+use stable_flight_drivers::iim42653::{Iim42653, Odr};
+use stable_flight_drivers::{AxisMap, ImuAverage, SignedAxis};
+
+/// The chip's +X right, +Y forward, +Z up (an example; measure the board's).
+const MOUNT: AxisMap = AxisMap::new(SignedAxis::PosY, SignedAxis::PosX, SignedAxis::NegZ);
+
+let mut imu = Iim42653::new(spi);
+imu.init(Odr::Hz1000, &mut delay)?;
+let mut average = ImuAverage::new(4); // 1 kHz into a 250 Hz loop
+
+// In the data-ready interrupt:
+if let Some(sample) = average.push(imu.read()?.to_body(&MOUNT)) {
+    // Run a flight-loop tick on `sample`.
+}
+```
+
+`read` acknowledges the latched interrupt: call it on every edge, or INT1 stays high and no
+edge comes again.
+
+## Testing
+
+`cargo test -p stable-flight-drivers`: each driver against a mock bus that acts as the chip's
+register file, checking the init sequence, the identity check, bus faults, and the scaling at
+zero, one count, and full scale.

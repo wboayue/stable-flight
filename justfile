@@ -25,6 +25,7 @@ embedded: && fw-build
     cargo build -p stable-flight --features fusion-nav --target thumbv7em-none-eabihf
     cargo build -p stable-flight-link --target thumbv7em-none-eabihf
     cargo build -p stable-flight-link --features testing --target thumbv7em-none-eabihf
+    cargo build -p stable-flight-drivers --target thumbv7em-none-eabihf
     cargo build -p stable-flight-sim --target thumbv7em-none-eabihf
 
 # Release build of the ARK FPV firmware (default features: `link-native`, the USB link); `features` replaces the defaults, so `just fw-build bench-armed` builds the stub armed, without the link, for timing checks
