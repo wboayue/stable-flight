@@ -23,7 +23,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [The eXplora's wash pitches it nose down, harder past the stall nose first](explora-wash-pitch.md) | 2026-11-05 | #399, #661 |
 | [A host stall skews an estimator flown on synthesized sensors](stalls-skew-synthesized-imu.md) | 2026-12-05 | #729, #725 |
 | [RealFlight reports false body rates on the ground](realflight-ground-rates.md) | 2026-12-05 | #728, #79 |
-| [RealFlight's vertical acceleration on the ground jumps past 10% of 1 g](realflight-ground-acceleration.md) | 2026-12-06 | #728 |
+| [RealFlight's vertical acceleration on the ground jumps past 10% of 1 g](realflight-ground-acceleration.md) | 2026-12-06 | #728, #736 |
 | [The QuadCopterX's thrust goes as motor command^1.85](quadcopterx-thrust.md) | 2026-12-07 | #360 |
 | [The Titan Cobra rolls into its sideways drift late in a hover angle step](titan-cobra-hover-roll-in.md) | 2026-12-07 | #569 |
 | [X-Plane's simulator clock runs ahead of the wall clock](xplane-sim-clock-runs-fast.md) | 2026-12-08 | #701 |
