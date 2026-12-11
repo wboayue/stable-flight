@@ -1,0 +1,21 @@
+[package]
+name = "stable-flight-drivers"
+description = "no_std sensor drivers for Stable Flight boards: register setup and parsing over embedded-hal, with readings in the body frame"
+readme = "README.md"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+stable-flight = { path = "../stable-flight" }
+# The bus and delay traits a board's HAL implements (embassy-stm32 on the ARK FPV).
+embedded-hal = "1.0"
+thiserror.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+assert2.workspace = true

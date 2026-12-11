@@ -20,4 +20,5 @@ does with the hardware (LED meanings, task rates) stays in the board's firmware 
 | Sheet | What |
 |---|---|
 | [ARK FPV](ark-fpv.md) | Flight controller (STM32H743) |
+| [IIM-42653](iim-42653.md) | IMU (gyro and accelerometer), on the ARK FPV |
 | [ARK SAM GPS](ark-sam-gps.md) | GNSS (u-blox SAM-M10Q) and magnetometer (IIS2MDC) |

@@ -18,7 +18,7 @@ Flight controller: [ARK FPV](https://arkelectron.com/product/ark-fpv/). Firmware
 | Function | Part | Bus / pin | Source |
 |---|---|---|---|
 | Status LEDs | red, green, blue | PE3, PE4, PE5; active low | ark-fpv-discovery; bench 2026-12-08 |
-| IMU | IIM-42653 | SPI1 (SCK PA5, MISO PG9, MOSI PB5), CS PI9, data-ready PF2 (EXTI); SPI clock 2–16 MHz | board map (#130) |
+| IMU | [IIM-42653](iim-42653.md) | SPI1 (SCK PA5, MISO PG9, MOSI PB5), CS PI9, data-ready PF2 (EXTI); SPI clock 2–16 MHz | board map (#130) |
 | Barometer | BMP388 or BMP390 (register-compatible; ArduPilot names both) | I2C2 (SCL PF1, SDA PF0), address 0x76 | board map (#131) |
 | Magnetometer | IIS2MDC (ArduPilot) or LIS2MDL (Betaflight): same ST family | I2C4 (SCL PF14, SDA PF15), address 0x1E | board map (#132) |
 | GPS port | 6-pin JST-GH | GNSS UART USART1 (FC TX PB6, FC RX PB7); external compass I2C1 (SCL PB8, SDA PB9) | board map (#129) |

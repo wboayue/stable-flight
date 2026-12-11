@@ -35,6 +35,7 @@ README owns its usage.
 | `stable-flight-sitl` | Simulator-independent SITL: commanders (joystick, Spektrum, script), `RealTimeRunner`, `TickRate`, `RunSummary`, `ShutdownSignal`, `recorder`, `sidecar` (files beside a recording), `estimation` (an estimate recorded beside the truth), `diagnostics` (answers the link's diagnostics requests) | core, link, `gilrs`, `signal-hook`, `serde`, `serde_json` |
 | `stable-flight-sitl-realflight` | RealFlight backend: `RealFlightVehicle`, `ActuatorMapping`, `airframes`, `capture`, and the RealFlight examples | core, `realflight-bridge`; sitl and link as dev-dependencies |
 | `stable-flight-sitl-xplane` | X-Plane backend: `XPlaneVehicle`, `LocalOrigin`, `ActuatorMapping`, `airframes`, `sweep`, `capture`, and the X-Plane examples | core, `xplane-bridge`; sitl as a dev-dependency |
+| `stable-flight-drivers` | Unpublished `no_std` sensor drivers over `embedded-hal`: `iim42653` (IMU), `AxisMap` (mounting to body frame), `ImuAverage` | core, `embedded-hal`, `thiserror` |
 | `stable-flight-sim` | Unpublished `no_std` deterministic simulator: copter, plane, tailsitter, and quadplane models (lockstep `StateSource` + `Actuator`), wind, perturbations, `airframes`; closed-loop tests in `tests/` (wiring in `tests/common`) | core, `libm`, `thiserror` |
 | `stable-flight-tools` | Unpublished dev binaries: `plot_flight`, `generate_figure_eight`, `link_pilot`, `fc_diag`, `check_frames`, `watch_run`, `lap_stats`, `estimator_stats`, `log_to_csv`; `recording` (recorder CSV reader), `report` (`--format` output), `flight_log` (a flight log replayed), `stats` | core, sitl, link, sitl-realflight, sitl-xplane, `plotters`, `clap` |
 
@@ -62,7 +63,7 @@ README owns its usage.
 ```bash
 just build | just test | just lint            # build; cargo test --workspace --all-features; clippy + rustdoc, -D warnings
 cargo fmt --all
-just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), sim; then fw-build
+just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), drivers, sim; then fw-build
 just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash (a features argument replaces the default `link-native`)
 just cover                                    # line + branch coverage (cargo-llvm-cov, pinned nightly) → target/llvm-cov/html
 cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml); CARGO_TARGET_DIR unset
@@ -313,7 +314,7 @@ file takes the level of its row; a new file takes its module's.
 
 | Level | A fault can | Code |
 |---|---|---|
-| **High** | crash the vehicle, fly it away, or keep it from disarming | core `flight_loop`, `commanders/{failsafe,estimator_failsafe,touchdown}`, `estimation` (not `synthetic`, `test_support`), `controllers`, `guidance`, `stabilizers` (not `*/tuning`), `mixers`, `math`, `view`, `composition`, `lib.rs`; `firmware/<board>` (no host tests: flown, not measured) |
+| **High** | crash the vehicle, fly it away, or keep it from disarming | core `flight_loop`, `commanders/{failsafe,estimator_failsafe,touchdown}`, `estimation` (not `synthetic`, `test_support`), `controllers`, `guidance`, `stabilizers` (not `*/tuning`), `mixers`, `math`, `view`, `composition`, `lib.rs`; `stable-flight-drivers`; `firmware/<board>` (no host tests: flown, not measured) |
 | **Medium** | spoil a flight or a tune that High code then catches | core `tuning`, `stabilizers/*/tuning`, `params` and every `*/params.rs`, `timing`, other `commanders`; `stable-flight-link`, `stable-flight-mavlink` |
 | **Low** | cost a simulator run or a ground station view | sitl and its backends, bridge, tools, sim, core `testing` and `estimation/{synthetic,test_support}` |
 
