@@ -13,15 +13,21 @@ MEMORY
   SRAM4 : ORIGIN = 0x38000000, LENGTH = 64K
 }
 
+/* After .uninit, not .bss: cortex-m-rt zeroes from __sbss to __ebss, and a section inserted
+   after .bss pushes __ebss past it, so startup would zero the unmapped gap up to SRAM4 and
+   fault before init. NOLOAD: startup neither copies nor zeroes it; its users initialize what
+   they read. */
 SECTIONS
 {
-  /* NOLOAD: startup neither copies nor zeroes it; its users initialize what they read. */
   .sram4 (NOLOAD) : ALIGN(4)
   {
     *(.sram4 .sram4.*);
     . = ALIGN(4);
   } > SRAM4
-} INSERT AFTER .bss;
+} INSERT AFTER .uninit;
+
+ASSERT(__ebss <= ORIGIN(RAM) + LENGTH(RAM), "
+memory.x: .bss zeroing (__sbss to __ebss) runs past RAM; insert sections after .uninit, not .bss");
 
 _stack_start = ORIGIN(DTCM) + LENGTH(DTCM);
 _stack_end = ORIGIN(DTCM);
