@@ -43,6 +43,9 @@ mod message;
 pub mod params;
 pub mod publisher;
 pub mod router;
+#[cfg(feature = "serial")]
+pub mod serial;
+pub mod stream;
 #[cfg(feature = "std")]
 pub mod udp;
 

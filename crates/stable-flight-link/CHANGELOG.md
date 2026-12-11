@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `stream` (#155, #216): frames over a byte stream. `FrameReader` collects bytes into whole
+  frames at each `0x00`, dropping and counting a run past `MAX_FRAME_LEN` and resyncing at the
+  next delimiter. `FrameQueues` splits into the flight task's `QueueRx`/`QueueTx` (a `Link`) and
+  the I/O task's `StreamIn` (bytes in) and `StreamOut` (frames out), over two lock-free SPSC
+  queues; a full transmit queue refuses the newest frame with `SendError::QueueFull`, which a
+  `LinkPublisher` counts in `send_errors`.
+- `serial::SerialLink` (`serial` feature, #216): a `Link` over a serial port (a board's USB-CDC
+  port, a UART), its blocking I/O in a reader and a writer thread; a lost port is reported once
+  and reopened.
 - Diagnostics over the link (#804): `Uplink::Diagnostics(DiagnosticsRequest::{Health,
   CrashReport, Reboot { to_bootloader }})`, each answered with one
   `Downlink::Diagnostics(DiagnosticsReply)`: a `HealthReport` (uptime, versions, core's
