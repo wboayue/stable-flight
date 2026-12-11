@@ -1,0 +1,23 @@
+# BMP388 / BMP390
+
+Bosch barometers, the [ARK FPV](ark-fpv.md)'s barometer. Driver:
+`stable-flight-drivers::bmp3xx` (#131).
+
+## Identity
+
+| Item | Value | Source |
+|---|---|---|
+| Parts | BMP388 and BMP390: register-compatible, CHIP_ID (0x00) 0x50 and 0x60 | Bosch BMP388 and BMP390 datasheets |
+| I2C address | 0x76 with SDO low (the ARK FPV), 0x77 high | datasheet; [ARK FPV](ark-fpv.md#connections) |
+
+## Configuration
+
+| Register | Value | Why | Source |
+|---|---|---|---|
+| CMD (0x7E) | 0xB6 soft reset, then 2 ms start-up (the driver waits 5) | a reflash restarts the MCU, not the baro | datasheet |
+| NVM_PAR_T1..P11 (0x31..0x45) | 21 bytes, little-endian; each coefficient its register over a power of two (T1 ·2⁸ … P11 /2⁶⁵) | temperature and pressure compensation | datasheet, calibration coefficients and floating-point compensation |
+| OSR (0x1C) | temperature log2(factor) in bits 5:3, pressure in 2:0; default ×1 and ×8 | the datasheet's recommended drone settings | datasheet |
+| ODR (0x1D) | odr_sel: 200 Hz halved odr_sel times; default 50 Hz | | datasheet |
+| PWR_CTRL (0x1B) | 0x33: normal mode (bits 5:4), temperature and pressure on | | datasheet |
+| Data, 0x04..0x09 | pressure then temperature, each 24-bit little-endian | | datasheet |
+| Measurement time | 234 + (392 + 2020·osr_p) + (163 + 2020·osr_t) µs; must fit in the ODR period or the chip refuses the config | | datasheet, measurement time |

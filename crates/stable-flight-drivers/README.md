@@ -10,6 +10,10 @@ tested on the host against a mock bus. Board crates only wire pins, interrupts, 
 | Item | What |
 |---|---|
 | `iim42653` | TDK InvenSense IIM-42653 gyro and accelerometer on SPI: reset, identity check, ±2000 °/s and ±16 g at 200 Hz to 1 kHz, data-ready latched on INT1, readings in the chip's axes ([spec sheet](../../docs/hardware/iim-42653.md)) |
+| `bmp3xx` | Bosch BMP388 and BMP390 barometers on async I2C: reset, chip ID, factory calibration, normal mode, compensated Pa and °C ([spec sheet](../../docs/hardware/bmp3xx.md)) |
+| `lis2mdl` | ST LIS2MDL and IIS2MDC magnetometers on async I2C: reset, continuous mode checked until it takes, µT in the chip's axes ([spec sheet](../../docs/hardware/lis2mdl.md)) |
+| `PressureAltitude` | Height above the pressure where the board booted (standard atmosphere) |
+| `MagCalibration` | Hard- and soft-iron correction in the magnetometer's axes |
 | `AxisMap` | A sensor's mounting: which of its axes points forward, right, and down. Refuses a mirror image |
 | `ImuAverage` | Averages every N IMU samples into one, for a loop slower than the IMU |
 | `SamplePeriod` | The loop's real period when a sensor's clock paces it, measured against the MCU's and smoothed, for `dt` |
@@ -38,6 +42,10 @@ if let Some(sample) = average.push(imu.read()?.to_body(&MOUNT)) {
 
 `read` acknowledges the latched interrupt: call it on every edge, or INT1 stays high and no
 edge comes again.
+
+The I2C drivers are async (AGENTS.md: bus I/O is non-blocking) and move every byte through a
+buffer the caller hands in, sized by each module's `BUS_BUFFER_BYTES`. On a board whose stack
+isn't reachable by DMA (the ARK FPV's DTCM), place that buffer where DMA reaches.
 
 ## Testing
 

@@ -72,7 +72,7 @@ The repository is a Cargo workspace:
 | [`stable-flight-sitl`](crates/stable-flight-sitl) | Simulator-independent software-in-the-loop harness: commanders, the real-time `RealTimeRunner` + `ShutdownSignal`, and the per-tick `CsvRecorder` |
 | [`stable-flight-sitl-realflight`](crates/stable-flight-sitl-realflight) | RealFlight backend: `RealFlightVehicle`, tuned `airframes`, and the RealFlight examples |
 | [`stable-flight-sitl-xplane`](crates/stable-flight-sitl-xplane) | X-Plane backend: `XPlaneVehicle` over UDP datarefs, frame conversion, local-origin tracking, raw state captures, the tuned Alia 250, and the X-Plane examples |
-| [`stable-flight-drivers`](crates/stable-flight-drivers) | Sensor drivers (unpublished) over `embedded-hal`: the IIM-42653 IMU, mounting into the body frame, averaging to the loop rate. `no_std` |
+| [`stable-flight-drivers`](crates/stable-flight-drivers) | Sensor drivers (unpublished) over `embedded-hal`: the IIM-42653 IMU, BMP3xx barometer, and LIS2MDL magnetometer; mounting into the body frame, IMU averaging, pressure altitude, mag calibration. `no_std` |
 | [`stable-flight-sim`](crates/stable-flight-sim) | Deterministic rigid-body multirotor, airplane, tailsitter, and quadplane simulator (unpublished) for closed-loop tests in `cargo test` and CI. `no_std` |
 | [`stable-flight-tools`](crates/stable-flight-tools) | Developer binaries (unpublished): `plot_flight`, `generate_figure_eight`, `link_pilot`, `fc_diag` (the flight controller's diagnostics through the bridge), `check_frames`, `log_to_csv` (a flight log to a recorder CSV), and the flight-check tools `watch_run`, `lap_stats`, and `estimator_stats` |
 
