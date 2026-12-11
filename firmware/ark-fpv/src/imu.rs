@@ -20,10 +20,11 @@ pub const ODR: Odr = Odr::Hz1000;
 /// SPI1 clock: PLL1_Q's 100 MHz over 8, inside the board's 2–16 MHz.
 const SPI_FREQUENCY: Hertz = Hertz(12_500_000);
 
-/// Which IIM-42653 axis points forward, right, and down on the ARK FPV. TODO(#130): measured
-/// by hand rotation on the bench; ArduPilot names the mounting `ROTATION_YAW_270`, Betaflight
-/// `CW90_DEG_FLIP`, from their own axis conventions.
-const MOUNT: AxisMap = AxisMap::new(SignedAxis::PosX, SignedAxis::NegY, SignedAxis::NegZ);
+/// Which IIM-42653 axis points forward, right, and down on the ARK FPV: chip +Y forward, -X
+/// right, +Z down. PX4's `boards/ark/fpv` starts the driver with `ROTATION_ROLL_180_YAW_270`
+/// after its `IIM4265X` driver flips the chip's Y and Z, which composes to this; a bench board
+/// lying flat reads gravity along +Z down (#130).
+const MOUNT: AxisMap = AxisMap::new(SignedAxis::PosY, SignedAxis::NegX, SignedAxis::PosZ);
 
 /// The accelerometer's offset, in m/s² along forward, right, and down, taken off each reading.
 /// TODO(#827): measured by a six-position calibration; zero until then.
