@@ -27,6 +27,9 @@ GPS](ark-sam-gps.md)'s IIS2MDC. Driver: `stable-flight-drivers::lis2mdl` (#132).
 - The first continuous-mode write after a reset often doesn't take: MD reads back idle and the
   outputs freeze. Writing it again until it reads back continuous works (ark-fpv-discovery's
   driver); the driver gives up after 10 tries.
+- On the ARK FPV's I2C4, the first transfer straight after the bus is set up (WHO_AM_I) is
+  NACKed at every boot, cold or after NRST; waiting 20 ms first clears it (bench 2026-12-11, a
+  debug build reporting the failed step). I2C2's barometer doesn't show it.
 - On the bare ARK FPV (bench 2026-12-11, `fc_diag mag-cal`, two 60 s runs): the board's hard
   iron is about (−27, −56, −12) µT in the driver's axes, repeating within 1.1 µT between runs;
   soft iron within 5% of identity; residual 0.75 and 2.7 µT against a 45 µT field.

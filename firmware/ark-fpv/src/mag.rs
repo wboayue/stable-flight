@@ -35,6 +35,9 @@ pub const RATE_HZ: u32 = ODR.hz();
 const I2C_FREQUENCY: Hertz = Hertz::khz(400);
 /// Wait before trying again to start a chip that didn't answer, in ms.
 const RETRY_MS: u32 = 1_000;
+/// Wait between setting the bus up and its first transfer, in ms: without it the first
+/// transfer is NACKed at every boot, cold or after a reset, and 20 ms clears it (#132).
+const BUS_SETTLE_MS: u32 = 20;
 
 /// Which of the driver's axes (the chip's, Z negated) points forward, right, and down on the
 /// ARK FPV: all of them, as PX4's `boards/ark/fpv` starts the IIS2MDC with no rotation after its
@@ -95,10 +98,11 @@ pub struct Mag {
 }
 
 impl Mag {
-    /// Starts the magnetometer, retrying every [`RETRY_MS`] until it answers, then reads it at
-    /// [`ODR`] for as long as the board runs: each reading is kept raw for the diagnostics,
-    /// then calibrated, turned into the body frame, and queued. A failed read is counted and
-    /// skipped. I2C4's interrupts run at whatever NVIC priority they were given before this.
+    /// Starts the magnetometer once the bus has settled ([`BUS_SETTLE_MS`]), retrying every
+    /// [`RETRY_MS`] until it answers, then reads it at [`ODR`] for as long as the board runs:
+    /// each reading is kept raw for the diagnostics, then calibrated, turned into the body
+    /// frame, and queued. A failed read is counted and skipped. I2C4's interrupts run at whatever
+    /// NVIC priority they were given before this.
     pub async fn run(&mut self) -> ! {
         let mut config = i2c::Config::default();
         config.frequency = I2C_FREQUENCY;
@@ -113,6 +117,7 @@ impl Mag {
             config,
         );
         let mut mag = Lis2mdl::new(bus, self.buffer);
+        Mono::delay(BUS_SETTLE_MS.millis()).await;
         while mag.init(ODR, &mut embassy_time::Delay).await.is_err() {
             STATS.start_failed();
             Mono::delay(RETRY_MS.millis()).await;
