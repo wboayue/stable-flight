@@ -27,7 +27,9 @@ each LED state will mean before asking for it.
 2. **Bisect by features:** `just fw-flash <features>` with the suspect feature off (for the
    USB link, `bench-armed`). If that build blinks, the fault is in what the feature adds.
 3. **Size the stack** before anything slower: `just fw-size` prints the largest frames and the
-   stack's headroom. A frame near the stack's size corrupts statics or faults (#829).
+   stack's headroom. A frame near the stack's size corrupts statics or faults (#829). A big
+   `init` frame can be a large `Local` field copied through it (RTIC moves `Local` by value):
+   build it into an `#[init(local)]` slot and hold a `&'static mut` (#828).
 4. **LED markers:** write GPIOE's BSRR directly (`0x5802_1018`; PE4 green, PE5 blue, active
    low) at each step of the suspect path, each step a distinct steady state. For code inside a
    dependency, copy the crate into the scratch worktree and point `[patch.crates-io]` at it.
