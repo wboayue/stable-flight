@@ -44,7 +44,9 @@ impl Default for MagCalibration {
 }
 
 impl MagCalibration {
-    /// A raw reading, in µT in the sensor's axes, with the vehicle's field taken out.
+    /// A raw reading, in µT in the sensor's axes, with the vehicle's field taken out. A reading
+    /// with a NaN or infinite axis comes out non-finite, never as a finite field, so the
+    /// estimator, which drops non-finite fields, never takes it for one.
     pub fn apply(&self, raw_ut: &Vec3) -> Vec3 {
         self.soft_iron * (raw_ut - self.hard_iron_ut)
     }

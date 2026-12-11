@@ -46,7 +46,7 @@ const BUS_SETTLE_MS: u32 = 20;
 const MOUNT: AxisMap = AxisMap::IDENTITY;
 
 /// The bare board's hard and soft iron, in the driver's axes, fitted by `fc_diag mag-cal` on
-/// the bench: two runs put the hard iron within 1.1 µT of each other (#132). A board mounted
+/// the bench: two runs put the hard iron within 1.1 µT of each other on every axis (#132). A board mounted
 /// in a vehicle, near its motors and battery leads, needs its own fit.
 const CALIBRATION: MagCalibration = MagCalibration {
     hard_iron_ut: Vec3::new(-27.365, -55.823, -11.705),
@@ -137,7 +137,8 @@ impl Mag {
             };
             RAW.set(raw_ut);
             let field_ut = MOUNT.to_body(&CALIBRATION.apply(&raw_ut));
-            // A full queue means ticks aren't running; the next takes the newest anyway.
+            // A full queue means ticks aren't running: this reading is dropped, and the first tick
+            // after takes the newest one queued, as old as the stall.
             let _ = self.samples.enqueue(MagSample { field_ut });
         }
     }

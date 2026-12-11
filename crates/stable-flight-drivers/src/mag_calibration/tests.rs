@@ -50,3 +50,23 @@ fn subtracts_the_hard_iron_then_applies_the_soft_iron() {
         assert_relative_eq!(calibration.apply(&raw), corrected, epsilon = 1e-5);
     }
 }
+
+#[test]
+fn keeps_a_non_finite_reading_non_finite() {
+    let calibration = MagCalibration {
+        hard_iron_ut: Vec3::new(-27.0, -56.0, -12.0),
+        soft_iron: Matrix3::new(1.0, 0.04, 0.0, 0.04, 0.98, 0.04, 0.0, 0.04, 1.02),
+    };
+    let rows = [
+        Vec3::new(f32::NAN, 5.0, 40.0),
+        Vec3::new(20.0, f32::INFINITY, 40.0),
+        Vec3::new(20.0, 5.0, f32::NEG_INFINITY),
+    ];
+    for raw in rows {
+        let corrected = calibration.apply(&raw);
+        check!(
+            !corrected.iter().all(|axis| axis.is_finite()),
+            "{raw:?} gave {corrected:?}"
+        );
+    }
+}

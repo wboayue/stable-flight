@@ -8,7 +8,8 @@
 //!   reports them while healthy.
 //! - `crash`: why the flight controller last reset, and where it panicked; none from a simulator.
 //! - `raw`: the sensors' newest readings before calibration (the magnetometer in its own axes,
-//!   the accelerometer before its offset); none from a simulator.
+//!   the accelerometer before its offset, the barometer's height above boot); none from a
+//!   simulator.
 //! - `mag-cal`: reads the magnetometer for `--duration-s` (60) while someone turns the vehicle
 //!   through every orientation, then fits its hard- and soft-iron calibration
 //!   ([`stable_flight_tools::mag_fit`]) and prints it as a `MagCalibration` to paste

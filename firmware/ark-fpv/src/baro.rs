@@ -110,7 +110,8 @@ impl Baro {
             };
             if let Some(altitude_m) = altitude.update(reading.pressure_pa) {
                 RAW_ALTITUDE.set(altitude_m);
-                // A full queue means ticks aren't running; the next takes the newest anyway.
+                // A full queue means ticks aren't running: this reading is dropped, and the
+                // first tick after takes the newest one queued, as old as the stall.
                 let _ = self.samples.enqueue(BaroSample { altitude_m });
             }
         }
