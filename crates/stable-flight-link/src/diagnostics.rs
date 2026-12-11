@@ -94,6 +94,26 @@ pub const MAX_FIRMWARE_VERSION_LEN: usize = 16;
 /// `0.3.0` or a commit's short hash. `u8` length: smaller in memory, same on the wire.
 pub type FirmwareVersion = heapless::String<MAX_FIRMWARE_VERSION_LEN, u8>;
 
+/// `text`'s first [`MAX_FIRMWARE_VERSION_LEN`] bytes as a [`FirmwareVersion`], cut on a
+/// character boundary: a build stamp longer than the field keeps its commit and `-dirty`.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight_link::diagnostics::firmware_version_from;
+///
+/// let version = firmware_version_from("0123456789-dirty.0a1b2c3d");
+/// assert_eq!(version.as_str(), "0123456789-dirty");
+/// ```
+pub fn firmware_version_from(text: &str) -> FirmwareVersion {
+    let mut end = text.len().min(MAX_FIRMWARE_VERSION_LEN);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    // At most `MAX_FIRMWARE_VERSION_LEN` bytes, so it fits.
+    FirmwareVersion::try_from(&text[..end]).unwrap_or_default()
+}
+
 /// Most [`HealthReport::tasks`] rows.
 pub const MAX_TASKS: usize = 6;
 
