@@ -13,7 +13,9 @@ Merge only when told to. Squash vs rebase, and the `main` ruleset, are in AGENTS
 1. **Confirm a completed CI run on the PR's head commit:**
    `gh run list --commit $(gh pr view <n> --json headRefOid -q .headRefOid)`.
    `gh pr checks --watch` returns at once if GitHub hasn't registered the checks yet, so don't
-   rely on it right after a push.
+   rely on it right after a push. CI takes longer than a foreground tool call may block: wait
+   in the background (`run_in_background`), looping until `gh pr checks <n>` lists no pending
+   check.
    - No run at all minutes after a push: look for a GitHub Actions incident
      (`curl -s https://www.githubstatus.com/api/v2/incidents/unresolved.json`). Events dropped
      during one aren't replayed: once it clears, close and reopen the PR to start a run.
