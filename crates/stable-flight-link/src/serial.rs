@@ -143,12 +143,7 @@ impl LinkRx for SerialRx {
         let frame = match self.frames.try_recv() {
             Ok(frame) => frame?,
             Err(TryRecvError::Empty) => return Ok(None),
-            Err(TryRecvError::Disconnected) => {
-                return Err(io::Error::new(
-                    ErrorKind::BrokenPipe,
-                    "serial reader stopped",
-                ));
-            }
+            Err(TryRecvError::Disconnected) => return Err(stopped("reader")),
         };
         let dest = buf.get_mut(..frame.len()).ok_or_else(|| {
             io::Error::new(
@@ -173,12 +168,14 @@ impl LinkTx for SerialTx {
                 ErrorKind::WouldBlock,
                 "serial transmit queue full",
             )),
-            Err(TrySendError::Disconnected(_)) => Err(io::Error::new(
-                ErrorKind::BrokenPipe,
-                "serial writer stopped",
-            )),
+            Err(TrySendError::Disconnected(_)) => Err(stopped("writer")),
         }
     }
+}
+
+/// An I/O thread is gone: it only stops on its half's drop, so this means it panicked.
+fn stopped(thread: &str) -> io::Error {
+    io::Error::new(ErrorKind::BrokenPipe, format!("serial {thread} stopped"))
 }
 
 impl LinkRx for SerialLink {
