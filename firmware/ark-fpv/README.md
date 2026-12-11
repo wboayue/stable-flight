@@ -100,17 +100,25 @@ Press **NRST** afterwards to boot cleanly, or unplug and replug USB.
 
 Run the board suite after a firmware or driver change and before any flight:
 `just board-check` checks the board, each sensor, and the outputs with props off, over the link
-([#820](https://github.com/wboayue/stable-flight/issues/820), planned; until then the LEDs
-below). Flight logic itself is verified on the host
+([#820](https://github.com/wboayue/stable-flight/issues/820), planned; until then the bench
+check below). Flight logic itself is verified on the host
 ([verification](../../docs/architecture/verification.md)).
+
+Bench check, over USB through `just bridge --link serial:<port>:921600`:
+
+1. The board boots to blue (LEDs below).
+2. `just fc-diag health` exits 0: FlightLoop near 250 Hz with no overruns, Imu near 1000 Hz,
+   `Spi(1)` with no errors.
+3. IMU: board flat and still, roll and pitch read within 2° of level (a `--log` flight log
+   through `log_to_csv`); raising the USB (right) edge reads negative roll.
 
 ## LEDs
 
 | LED | Meaning |
 |---|---|
 | Green | Toggles every second: firmware alive |
-| Blue | Last second: the loop ran 250 ticks ± 2% (the IMU's clock against the MCU's), none dropped for an overrun, no IMU read failed |
-| Red (green toggling) | Last second: the loop rate was off, a tick overran, or an IMU read failed |
+| Blue | Last second: the loop ran 250 ticks ± 2% (the IMU's clock against the MCU's), none dropped for an overrun, no IMU read failed, no IMU restart |
+| Red (green toggling) | Last second: the loop rate was off, a tick overran, an IMU read failed, or the IMU was restarted after a second with no data ready |
 | Red alone, green stopped | Panic: interrupts off, firmware halted. Also an IMU that didn't answer at boot |
 
 A dim red lit whenever the board has power isn't one of these ([spec sheet](../../docs/hardware/ark-fpv.md#observed)).

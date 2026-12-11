@@ -91,16 +91,34 @@ impl Imu {
     }
 
     /// Handles one data-ready edge: acknowledges it and reads the sample, in the body frame;
-    /// every `samples_per_tick`th returns their mean. `Err` if SPI failed, which leaves INT1
-    /// latched until a later read clears it.
+    /// every `samples_per_tick`th returns their mean. A failed read is tried once more, since
+    /// an unacknowledged INT1 stays latched and makes no more edges; `Err` if that fails too,
+    /// which leaves recovery to [`Imu::restart`].
     ///
     /// The read blocks: about 15 µs at 12.5 MHz, about what starting DMA and taking its
     /// completion interrupt would cost, and the IMU paces the loop, so nothing waits on it.
     pub fn on_data_ready(&mut self) -> Result<Option<ImuSample>, ()> {
         pac::EXTI.pr(0).write(|w| w.set_line(DRDY_LINE, true));
-        let mut sample = self.driver.read().map_err(|_| ())?.to_body(&MOUNT);
+        let reading = match self.driver.read() {
+            Ok(reading) => reading,
+            Err(_) => self.driver.read().map_err(|_| ())?,
+        };
+        let mut sample = reading.to_body(&MOUNT);
         sample.specific_force_mps2 -= ACCEL_OFFSET_MPS2;
         Ok(self.average.push(sample))
+    }
+}
+
+impl Imu {
+    /// Starts the chip over, for an IMU whose data ready stopped: a latched INT1 no read
+    /// acknowledged, or a chip that reset and lost its setup. Blocks for the reset's 2 ms.
+    pub fn restart(&mut self) -> Result<(), InitError> {
+        self.driver
+            .init(ODR, &mut embassy_time::Delay)
+            .map_err(|_| InitError::Driver)?;
+        // As in `new`: acknowledge a sample that latched INT1 during the restart.
+        self.driver.read().map_err(|_| InitError::Driver)?;
+        Ok(())
     }
 }
 
