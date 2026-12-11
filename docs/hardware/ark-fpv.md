@@ -10,7 +10,8 @@ Flight controller: [ARK FPV](https://arkelectron.com/product/ark-fpv/). Firmware
 |---|---|---|
 | MCU | STM32H743 (`stm32h743vi`), Cortex-M7 | ark-fpv-discovery |
 | Flash | 2 MB at `0x08000000` | `firmware/ark-fpv/memory.x` |
-| RAM used | 128 KB at `0x20000000` (DTCM) | `firmware/ark-fpv/memory.x` |
+| Stack | 128 KB DTCM at `0x20000000`, alone: an overflow faults rather than overwriting statics | `firmware/ark-fpv/memory.x` |
+| Statics | 512 KB AXI SRAM at `0x24000000` (DMA-reachable; DTCM isn't) | `firmware/ark-fpv/memory.x`; RM0433 memory map |
 
 ## Connections
 
@@ -49,12 +50,16 @@ row says so.
   2026-12-08, a scratch firmware cycling PE3/PE4/PE5).
 - dfu-util's `:leave` doesn't reliably start the firmware; boot with NRST or a USB replug
   (ark-fpv-discovery README; bench 2026-12-08).
+- USB enumerates with VBUS sensing on PA9 as `1209:0001` (bench 2026-12-10, macOS
+  `/dev/cu.usbmodem*`).
+- Without a debug probe, a fault record can be read back over DFU from flash, not RAM: the ROM
+  bootloader refuses `dfu-util -U` at an SRAM address (`SET_ADDRESS not correctly executed`) and
+  uploads flash, so a scratch `HardFault` handler that writes the stacked PC, SP, and fault
+  registers to an unused sector (bank 2 sector 7, `0x081E0000`) gives them back after a reset
+  into DFU (bench 2026-12-10). A stack overflow into the statics showed as a dark board with no
+  USB device.
 
 ## Open
-
-- USB enumeration with VBUS sensing on PA9 (#155): ArduPilot declares the pin, but our firmware
-  hasn't enumerated on the bench yet. If the board never appears on the host, turn
-  `vbus_detection` off in `usb.rs` (ark-fpv-discovery's USB stack enumerates without sensing).
 
 - GPS port pin order: assumed Pixhawk standard (pin 2 FC TX → GPS RX, pin 3 FC RX ← GPS TX);
   ARK's FPV pinout page (#129).

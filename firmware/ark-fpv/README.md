@@ -33,7 +33,7 @@ recipes handle this:
 
 ```bash
 just fw-build   # release build
-just fw-size    # flash/RAM usage (cargo install cargo-binutils; rustup component add llvm-tools)
+just fw-size    # flash/RAM usage and the largest stack frames (cargo install cargo-binutils; rustup component add llvm-tools)
 ```
 
 A `features` argument replaces the default features. `just fw-build bench-armed` (or `cargo

@@ -31,9 +31,10 @@ embedded: && fw-build
 fw-build features="":
     cd {{fw}} && cargo build --release {{ if features != "" { "--no-default-features --features " + features } else { "" } }}
 
-# Flash/RAM usage of the firmware (needs cargo-binutils + llvm-tools)
+# Flash/RAM usage of the firmware (needs cargo-binutils + llvm-tools), then its largest stack frames
 fw-size: fw-build
     cd {{fw}} && cargo size --release
+    cd {{fw}} && ./stack-frames.sh 5
 
 # Firmware as a raw binary for DFU, built with `features` as `fw-build` takes them
 fw-bin features="": (fw-build features)
