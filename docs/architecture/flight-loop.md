@@ -314,7 +314,10 @@ sequenceDiagram
   `TelemetryRecord::elapsed`, so a publisher pacing its streams on it keeps their rates through
   an overrun or resync, which nominal `dt`s undercount
   ([#81](https://github.com/wboayue/stable-flight/issues/81)). The ARK FPV firmware measures it
-  the same way.
+  the same way, but its `dt` isn't nominal: the IMU's clock paces the loop, and its period
+  against the MCU's (0.6% fast on the bench) is measured and smoothed (`SamplePeriod` in
+  `stable-flight-drivers`), so the estimator integrates the gyro over the tick's real length
+  ([#130](https://github.com/wboayue/stable-flight/issues/130)).
 * Checks the `ShutdownSignal` before each tick; SIGINT or SIGTERM (Unix) / Ctrl-C or Ctrl-Break
   (Windows) set it once installed, and a second stop signal terminates the process.
 * Catches up when up to 100 ms behind: deadlines accumulate, so simulator jitter is absorbed by

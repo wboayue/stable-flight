@@ -39,7 +39,7 @@ mod stub;
 mod usb;
 
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::time::Duration;
 
 use cortex_m::peripheral::DWT;
@@ -75,6 +75,7 @@ use heapless::spsc::{Producer, Queue};
 use imu::{Imu, ImuPins};
 use sensors::{BoardSensors, IMU_QUEUE};
 use stable_flight::estimation::ImuSample;
+use stable_flight_drivers::SamplePeriod;
 use stub::NullActuator;
 
 #[cfg(all(feature = "bench-armed", feature = "link-native"))]
@@ -100,12 +101,18 @@ const _: () = assert!(
     imu::ODR.hz().is_multiple_of(IMU_SAMPLES_PER_TICK as u32),
     "the loop rate must divide the IMU's rate"
 );
-/// The tick's nominal period, `dt`.
+/// The tick's nominal period. The real one runs on the IMU's clock: [`SamplePeriod`] measures it
+/// for `dt`.
 const TICK: Duration = Duration::from_micros(1_000_000 / LOOP_RATE_HZ as u64);
+/// How far a tick's interval may stray from [`TICK`] and still count toward the period
+/// estimate, as a fraction: past the IMU's clock error, short of a dropped tick's double.
+const TICK_PERIOD_TOLERANCE: f32 = 0.05;
+/// Ticks the period estimate averages over: about a second.
+const TICK_PERIOD_SMOOTHING_TICKS: f32 = LOOP_RATE_HZ as f32;
 /// Ticks per heartbeat second that still count as on-rate: the IMU's clock against the MCU's,
-/// plus one tick of phase slack. The bench board's IMU runs about 0.6% fast (1,006 samples a
-/// second, #130), so ±2% leaves room for another part's clock without passing a lost tick in
-/// fifty.
+/// plus phase slack. The bench board's IMU runs about 0.6% fast (1,006 samples a second,
+/// #130); ±2% leaves room for another part's clock. Lost ticks are counted apart
+/// ([`OVERRUNS`]), not by this band.
 const ON_RATE_TICKS: core::ops::RangeInclusive<u32> =
     LOOP_RATE_HZ * 98 / 100..=LOOP_RATE_HZ * 102 / 100;
 /// DWT cycles per µs: the core clock's.
@@ -116,6 +123,10 @@ static TICKS: AtomicU32 = AtomicU32::new(0);
 /// Ticks dropped because the last was still running when the IMU's next mean came; any in a
 /// heartbeat window shows red.
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
+/// IMU restarts after its data ready stopped (`heartbeat`, [`Imu::restart`]).
+static IMU_RESTARTS: AtomicU32 = AtomicU32::new(0);
+/// Set by `heartbeat` when a second passed with no IMU read; `imu_ready`, pended, restarts it.
+static IMU_STALLED: AtomicBool = AtomicBool::new(false);
 /// IMU reads since boot, and those SPI failed.
 static IMU_READS: AtomicU32 = AtomicU32::new(0);
 static IMU_ERRORS: AtomicU32 = AtomicU32::new(0);
@@ -218,6 +229,7 @@ mod app {
         leds: [Output<'static>; 3],
         imu: Imu,
         imu_samples: Producer<'static, ImuSample, IMU_QUEUE>,
+        tick_period: SamplePeriod,
     }
 
     #[init(local = [
@@ -323,15 +335,27 @@ mod app {
                 leds,
                 imu,
                 imu_samples,
+                tick_period: SamplePeriod::new(
+                    TICK.as_secs_f32(),
+                    TICK_PERIOD_TOLERANCE,
+                    TICK_PERIOD_SMOOTHING_TICKS,
+                ),
             },
         )
     }
 
     /// Reads the IMU on each data-ready edge; every [`IMU_SAMPLES_PER_TICK`]th sample, queues
     /// their mean for [`BoardSensors`] and spawns a tick. A tick still running then is an
-    /// overrun: the new one is dropped, and its sample waits for the next.
+    /// overrun: the new one is dropped, and its sample waits for the next. Pended by
+    /// `heartbeat` with [`IMU_STALLED`] set, it restarts the IMU instead.
     #[task(binds = EXTI2, priority = 3, local = [imu, imu_samples])]
     fn imu_ready(cx: imu_ready::Context) {
+        if IMU_STALLED.swap(false, Ordering::Relaxed) {
+            IMU_RESTARTS.fetch_add(1, Ordering::Relaxed);
+            // A failed restart leaves the IMU stalled; the next second tries again.
+            let _ = cx.local.imu.restart();
+            return;
+        }
         let read_start = DWT::cycle_count();
         let sample = cx.local.imu.on_data_ready();
         MAX_IMU_CYCLES.fetch_max(
@@ -355,19 +379,36 @@ mod app {
         }
     }
 
-    /// One flight-loop tick on the IMU's newest sample, with the nominal `dt` and the measured
-    /// time since the previous tick started, so telemetry streams keep their rates through an
-    /// overrun. Before the step the link is read (`link-native`): its commands reach this
-    /// tick, param writes apply between ticks, and diagnostics requests are answered.
-    #[task(priority = 2, local = [flight, poller, last_start: Option<u32> = None])]
+    /// One flight-loop tick on the IMU's newest sample. `dt` is the IMU's real tick period,
+    /// measured between the reads that complete each tick's sample; `elapsed` is the time since
+    /// the previous tick started, so telemetry streams keep their rates through an overrun.
+    /// Before the step the link is read (`link-native`): its commands reach this tick, param
+    /// writes apply between ticks, and diagnostics requests are answered.
+    #[task(priority = 2, local = [
+        flight,
+        poller,
+        tick_period,
+        last_start: Option<u32> = None,
+        last_sample: Option<u32> = None,
+    ])]
     async fn flight_step(cx: flight_step::Context) {
         let start = DWT::cycle_count();
         let elapsed = match cx.local.last_start.replace(start) {
             Some(last) => cycles_to_duration(start.wrapping_sub(last)),
             None => TICK,
         };
+        let sample = TICK_SAMPLE_CYCLES.load(Ordering::Relaxed);
+        let period_s = match cx.local.last_sample.replace(sample) {
+            Some(last) => {
+                let interval_s = sample.wrapping_sub(last) as f32 / SYS_CLOCK_HZ as f32;
+                cx.local.tick_period.update(interval_s)
+            }
+            None => cx.local.tick_period.period_s(),
+        };
+        // The estimate stays within 5% of 4 ms, so the cast can't saturate.
+        let dt = Duration::from_nanos((period_s * 1e9) as u64);
         poll_link(cx.local.poller, cx.local.flight);
-        cx.local.flight.step_timed(TICK, elapsed);
+        cx.local.flight.step_timed(dt, elapsed);
         TICKS.fetch_add(1, Ordering::Relaxed);
         let tick_cycles =
             DWT::cycle_count().wrapping_sub(TICK_SAMPLE_CYCLES.load(Ordering::Relaxed));
@@ -375,7 +416,8 @@ mod app {
     }
 
     /// Toggles green every second, and lights blue if the flight loop ran [`ON_RATE_TICKS`]
-    /// times without an overrun or an IMU error in the last second, red if not.
+    /// times without an overrun, an IMU error, or an IMU restart in the last second, red if
+    /// not. A second with no IMU read at all pends `imu_ready` to restart the IMU.
     #[task(priority = 1, local = [leds])]
     async fn heartbeat(cx: heartbeat::Context) {
         let leds = cx.local.leds;
@@ -394,10 +436,16 @@ mod app {
             let tick_rate = ticks.wrapping_sub(last_ticks);
             TICKS_LAST_SECOND.store(tick_rate, Ordering::Relaxed);
             IMU_READS_LAST_SECOND.store(reads.wrapping_sub(last_reads), Ordering::Relaxed);
-            let on_rate = ON_RATE_TICKS.contains(&tick_rate) && faults() == last_faults;
+            if reads == last_reads {
+                IMU_STALLED.store(true, Ordering::Relaxed);
+                cortex_m::peripheral::NVIC::pend(pac::Interrupt::EXTI2);
+            }
+            // Read once: a fault landing between a compare and a store would never show.
+            let faults = faults();
+            let on_rate = ON_RATE_TICKS.contains(&tick_rate) && faults == last_faults;
             last_ticks = ticks;
             last_reads = reads;
-            last_faults = faults();
+            last_faults = faults;
 
             green_on = !green_on;
             // Level::Low lights an LED.
@@ -414,11 +462,12 @@ mod app {
     }
 }
 
-/// Overruns and IMU errors since boot: any new one turns the heartbeat red.
+/// Overruns, IMU errors, and IMU restarts since boot: any new one turns the heartbeat red.
 fn faults() -> u32 {
     OVERRUNS
         .load(Ordering::Relaxed)
         .wrapping_add(IMU_ERRORS.load(Ordering::Relaxed))
+        .wrapping_add(IMU_RESTARTS.load(Ordering::Relaxed))
 }
 
 fn cycles_to_duration(cycles: u32) -> Duration {

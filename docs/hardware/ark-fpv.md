@@ -64,8 +64,8 @@ row says so.
   body frame: X forward, Y right toward the USB edge.
   PX4 `boards/ark/fpv` starts the IIM-42653 with `ROTATION_ROLL_180_YAW_270` after its
   `IIM4265X` driver flips the chip's Y and Z, which composes to this. On the bench, flat read
-  roll -1.3°, pitch 0.2°; the USB (right) edge raised read roll -19°, left wing down, with a negative roll rate
-  (bench 2026-12-10, #130).
+  roll -1.7° settling to -0.1° (mean -0.7°) and pitch 0.2°; the USB (right) edge raised read
+  roll -19°, left wing down, with a negative roll rate (bench 2026-12-10, #130).
 
 ## Open
 
