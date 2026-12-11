@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `--link serial:<path>:<baud> | udp:<bind>,<peer>` (#216): the flight controller's link, over a
+  serial port (the ARK FPV's USB port: `--link serial:/dev/ttyACM0:921600`) or UDP. Without it,
+  `--link-bind`/`--link-peer` name the UDP link as before. The README covers running on a
+  Raspberry Pi (a udev rule and a systemd unit).
 - Diagnostics over HTTP (#804): `GET /diagnostics/health`, `GET /diagnostics/crash`,
   `POST /diagnostics/reboot`, and `POST /diagnostics/dfu` on the `--http-bind` server send the
   link's diagnostics request and answer with the flight controller's reply as JSON (arm blockers
