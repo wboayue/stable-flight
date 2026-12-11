@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `PROTOCOL_VERSION` 19 (#842): `HealthReport::buses` holds up to `MAX_BUSES`
+  (6) rows, room for a board's UARTs beside its sensor buses. `MAX_FRAME_LEN` is 512 bytes (was
+  384); the largest report frame is 413 bytes.
 - **Breaking:** `PROTOCOL_VERSION` 17 (#804): the diagnostics messages.
 - **Breaking:** `PROTOCOL_VERSION` 18 (#132): `DiagnosticsRequest::RawSensors` and its reply.
 - **Breaking:** `Downlink::Heartbeat` carries `home` (#722), which `LinkPublisher` keeps on the

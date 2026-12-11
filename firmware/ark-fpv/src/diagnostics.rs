@@ -34,39 +34,40 @@ pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> 
 fn health(flight: &Flight, poller: &Poller) -> HealthReport {
     let fused = flight.vehicle().source();
     let load = |counter: &core::sync::atomic::AtomicU32| counter.load(Ordering::Relaxed);
-    let mut tasks = stable_flight_link::heapless::Vec::new();
-    // Four rows into an empty list of `MAX_TASKS` (6) always fit.
-    let _ = tasks.push(TaskHealth {
-        task: TaskId::FlightLoop,
-        runs: load(&TICKS),
-        target_rate_hz: LOOP_RATE_HZ as u16,
-        rate_hz: load(&TICKS_LAST_SECOND) as f32,
-        // From the IMU read that completed the tick's sample to the step's end (#322).
-        max_run_us: load(&MAX_TICK_CYCLES) / CYCLES_PER_US,
-        overruns: load(&OVERRUNS),
-        slips: 0,
-    });
-    let _ = tasks.push(TaskHealth {
-        task: TaskId::Imu,
-        runs: load(&IMU_READS),
-        target_rate_hz: imu::ODR.hz() as u16,
-        rate_hz: load(&IMU_READS_LAST_SECOND) as f32,
-        max_run_us: load(&MAX_IMU_CYCLES) / CYCLES_PER_US,
-        overruns: 0,
-        // A restart is a read that came 10 or more periods late.
-        slips: load(&IMU_RESTARTS),
-    });
-    let _ = tasks.push(sensor_task(TaskId::Baro, &baro::STATS, baro::RATE_HZ));
-    let _ = tasks.push(sensor_task(TaskId::Mag, &mag::STATS, mag::RATE_HZ));
-    let mut buses = stable_flight_link::heapless::Vec::new();
-    // Three rows into an empty list of `MAX_BUSES` (3) fit.
-    let _ = buses.push(BusHealth {
-        bus: BusId::Spi(1),
-        transactions: load(&IMU_READS),
-        errors: load(&IMU_ERRORS),
-    });
-    let _ = buses.push(sensor_bus(BusId::I2c(2), &baro::STATS));
-    let _ = buses.push(sensor_bus(BusId::I2c(4), &mag::STATS));
+    // `from_array` fails the build if a list holds more rows than its `MAX_TASKS` or `MAX_BUSES`.
+    let tasks = stable_flight_link::heapless::Vec::from_array([
+        TaskHealth {
+            task: TaskId::FlightLoop,
+            runs: load(&TICKS),
+            target_rate_hz: LOOP_RATE_HZ as u16,
+            rate_hz: load(&TICKS_LAST_SECOND) as f32,
+            // From the IMU read that completed the tick's sample to the step's end (#322).
+            max_run_us: load(&MAX_TICK_CYCLES) / CYCLES_PER_US,
+            overruns: load(&OVERRUNS),
+            slips: 0,
+        },
+        TaskHealth {
+            task: TaskId::Imu,
+            runs: load(&IMU_READS),
+            target_rate_hz: imu::ODR.hz() as u16,
+            rate_hz: load(&IMU_READS_LAST_SECOND) as f32,
+            max_run_us: load(&MAX_IMU_CYCLES) / CYCLES_PER_US,
+            overruns: 0,
+            // A restart is a read that came 10 or more periods late.
+            slips: load(&IMU_RESTARTS),
+        },
+        sensor_task(TaskId::Baro, &baro::STATS, baro::RATE_HZ),
+        sensor_task(TaskId::Mag, &mag::STATS, mag::RATE_HZ),
+    ]);
+    let buses = stable_flight_link::heapless::Vec::from_array([
+        BusHealth {
+            bus: BusId::Spi(1),
+            transactions: load(&IMU_READS),
+            errors: load(&IMU_ERRORS),
+        },
+        sensor_bus(BusId::I2c(2), &baro::STATS),
+        sensor_bus(BusId::I2c(4), &mag::STATS),
+    ]);
     let telemetry = flight.telemetry();
     HealthReport {
         uptime_ms: Mono::now().duration_since_epoch().as_millis(),

@@ -13,7 +13,7 @@ translates to MAVLink in `std` code.
   message shape change bumps it. The CRC (CRC-16/IBM-3740, bitwise to save flash) is checked
   before the version, so a corrupted version byte reads as corruption.
 * **Sealed messages.** Only `Uplink` and `Downlink` implement `Message`.
-* **Fixed size.** Every message fits `MAX_FRAME_LEN` (384 bytes; a test checks the worst case),
+* **Fixed size.** Every message fits `MAX_FRAME_LEN` (512 bytes; a test checks the worst case),
   so both ends use stack buffers.
 * **One frame per decode.** `decode` rejects bytes after the delimiter, so a transport that hands
   over two frames at once fails loudly instead of losing the second.
@@ -145,9 +145,11 @@ reports go.
   concepts in core. Rejected: all in core, which would gain task names, link counters, and
   capacities it doesn't own; all in the link, which would compute the arm blockers apart from
   the arm gate, and leave sim tests unable to read them without the link.
-* **Fixed size, one frame.** Tasks and buses are bounded lists (6 and 3 rows), the version and
-  a panic's file bounded strings; the largest report is 376 of `MAX_FRAME_LEN`'s 384 bytes (a
-  test checks it). A row more needs the frame bigger, or the report split.
+* **Fixed size, one frame.** Tasks and buses are bounded lists (6 rows each: a board's IMU,
+  baro, and mag buses and its GNSS, receiver, and telemetry UARTs), the version and a panic's
+  file bounded strings; the largest report is 413 of `MAX_FRAME_LEN`'s 512 bytes (a test checks
+  it), room for about eight rows more. Rejected: smaller rows, which save too little (a bus row
+  is 12 bytes at most), and buses in a reply of their own, a second request for one report.
 * **Reboots are refused while armed,** with no override (ArduPilot's
   `GCS_MAVLINK::handle_preflight_reboot` reboots armed on a force value), and a host that
   can't reboot (a simulator) answers `Unsupported`.
