@@ -264,6 +264,43 @@ fn lost_port_is_reported_then_reopened() {
     let _ = std::fs::remove_file(&link_path);
 }
 
+#[test]
+fn port_away_for_several_reopen_attempts_comes_back() {
+    let (main, first_path) = pty();
+    let link_path = symlink_path("away");
+    let _ = std::fs::remove_file(&link_path);
+    std::os::unix::fs::symlink(&first_path, &link_path).expect("symlink");
+    let (mut rx, _tx) = open(link_path.to_str().expect("utf-8")).into_halves();
+
+    // The port goes away, and nothing is at its path for three reopen attempts.
+    drop(main);
+    std::fs::remove_file(&link_path).expect("symlink removed");
+    let mut buf = [0u8; MAX_FRAME_LEN];
+    let mut errors = 0;
+    let away_until = Instant::now() + Duration::from_millis(1_600);
+    while Instant::now() < away_until {
+        if rx.try_recv(&mut buf).is_err() {
+            errors += 1;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let (mut main, second_path) = pty();
+    std::os::unix::fs::symlink(&second_path, &link_path).expect("symlink");
+
+    // Reported once, however long it's away.
+    check!(errors == 1);
+    let frame = status("back again");
+    let start = Instant::now();
+    let mut received = Vec::new();
+    while received.is_empty() && start.elapsed() < DEADLINE {
+        let _ = main.write_all(&frame);
+        received = receive_for(&mut rx, Duration::from_millis(100));
+    }
+    check!(received.first() == Some(&frame));
+
+    let _ = std::fs::remove_file(&link_path);
+}
+
 /// Every frame received within `wait`.
 fn receive_for(rx: &mut SerialRx, wait: Duration) -> Vec<Vec<u8>> {
     let mut frames = Vec::new();
