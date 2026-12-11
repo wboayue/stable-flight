@@ -349,8 +349,9 @@ README](../../crates/stable-flight-sitl/README.md#running-the-loop) and
 On a board, scheduling and hardware access are split between two frameworks, each doing one job:
 
 * **RTIC 2 owns scheduling:** the tasks, their priorities, what paces the flight task (the
-  SysTick monotonic today; the IMU's data-ready interrupt once sensors land,
-  [#130](https://github.com/wboayue/stable-flight/issues/130)), and the channels between tasks
+  IMU's data-ready interrupt: a hardware task reads each sample and spawns a tick on every
+  few samples' mean, so each tick takes the freshest motion with no phase drift against a
+  second clock, [#130](https://github.com/wboayue/stable-flight/issues/130)), and the channels between tasks
   (`heapless::spsc` queues, lock-free, on the flight task's paths; `rtic-sync` channels, which
   take short critical sections, elsewhere). The flight task preempts every other task (NVIC
   priorities) and RTIC checks priority ceilings at compile time, so a slow USB or log task can't

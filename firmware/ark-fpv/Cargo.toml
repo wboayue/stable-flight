@@ -32,6 +32,14 @@ bench-armed = []
 # `fusion-nav`: the board estimator (#133 feeds it the board's sensors).
 stable-flight = { path = "../../crates/stable-flight", features = ["fusion-nav"] }
 
+# The board's sensor drivers, host-tested; this crate only wires them.
+stable-flight-drivers = { path = "../../crates/stable-flight-drivers" }
+# `ExclusiveDevice`: SPI1 and the IMU's chip select as one `SpiDevice`.
+embedded-hal-bus = "0.3"
+# The queue carrying IMU samples from the data-ready interrupt to the tick.
+heapless = "0.8"
+critical-section = "1"
+
 # `critical-section-single-core`: the critical section embassy-stm32 and embassy-time take.
 cortex-m = { version = "0.7.10", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7.7"

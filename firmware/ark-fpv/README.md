@@ -9,20 +9,23 @@ RTIC owns scheduling and `embassy-stm32` the hardware, without the Embassy execu
 `embassy-time` on TIM12) run one NVIC level above the flight task.
 
 **Status: stub.** It runs the core `FlightLoop` (`CopterGuidance` → `CopterStabilizer` →
-`TableMixer::quad_x`) at 250 Hz on the SysTick monotonic (I-cache on), with placeholder sensors
-and motors in `src/stub.rs`, and the companion link over USB (`link-native`, the default; bench
-check pending, [#155](https://github.com/wboayue/stable-flight/issues/155)):
+`TableMixer::quad_x`) at 250 Hz (I-cache on), paced by the IMU (`src/imu.rs`): the IIM-42653 on
+SPI1 samples at 1 kHz, its data-ready interrupt reads each sample, and every fourth spawns a
+tick on the four's mean. The barometer, magnetometer, and motors are placeholders
+(`src/sensors.rs`, `src/stub.rs`); the companion link runs over USB (`link-native`, the
+default):
 
 | Component | Now | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/stable-flight/milestone/3)) |
 |---|---|---|
 | Commander | `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/stable-flight/issues/134)) |
-| State source | `Fused<HeldSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on readings held level, at rest | the board's IMU, barometer, and magnetometer ([#133](https://github.com/wboayue/stable-flight/issues/133)) |
+| State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU, with the barometer and magnetometer held level and pointing north | the barometer and magnetometer ([#131](https://github.com/wboayue/stable-flight/issues/131), [#132](https://github.com/wboayue/stable-flight/issues/132)), all of them checked together ([#133](https://github.com/wboayue/stable-flight/issues/133)) |
 | Actuator | `NullActuator`: discards motor commands | ESC output (PWM/DShot) |
 | Telemetry | `LinkPublisher` over USB: heartbeat 5 Hz, state and output 50 Hz, record 10 Hz. Without `link-native`, `()` | |
 
-No sensors are read and no motors are driven. The estimator is the one the board will fly on,
-so its flash and timing are real: it adds 64.3 KB of flash (46.6 KB to 110.9 KB) and 6 KB of
-RAM, and fusion-nav measures its worst IMU step on this board at 280 µs, against the 4 ms tick.
+No motors are driven. The estimator is the one the board will fly on, so its flash and timing
+are real: it adds 64.3 KB of flash (46.6 KB to 110.9 KB) and 6 KB of RAM, and fusion-nav
+measures its worst IMU step on this board at 280 µs, against the 4 ms tick. The IMU adds 4.3 KB
+(202.3 KB to 206.6 KB with the link).
 
 ## Build
 
@@ -76,8 +79,10 @@ otherwise, so a reconnected bridge starts from current telemetry; a frame the ho
 reading in the middle of reaches the next reader broken and fails its CRC. A frame the host was
 cut off sending in the middle of is dropped at the next connection. A USB task below the flight task does the I/O through two
 frame queues, so the flight loop never waits on the bus; a full transmit queue drops the newest
-frame, counted in the publisher's `send_errors`. Params are served between ticks. Diagnostics
-requests go unanswered until [#805](https://github.com/wboayue/stable-flight/issues/805). The
+frame, counted in the publisher's `send_errors`. Params are served between ticks. `just fc-diag
+health` reports the flight loop's and the IMU's rates, their longest runs (the loop's from the
+IMU read that completed its sample to the step's end, in µs), overruns, and SPI1's reads and
+errors; the crash record and reboot wait for [#805](https://github.com/wboayue/stable-flight/issues/805). The
 bridge on a Raspberry Pi: the [bridge README](../../crates/stable-flight-bridge/README.md#on-a-raspberry-pi).
 
 ## Flash
@@ -104,8 +109,8 @@ below). Flight logic itself is verified on the host
 | LED | Meaning |
 |---|---|
 | Green | Toggles every second: firmware alive |
-| Blue | Last second: the loop ran 250 ± 1 ticks, none overran its 4 ms slot |
-| Red (green toggling) | Last second: the loop rate was off or a tick overran |
-| Red alone, green stopped | Panic: interrupts off, firmware halted |
+| Blue | Last second: the loop ran 250 ticks ± 2% (the IMU's clock against the MCU's), none dropped for an overrun, no IMU read failed |
+| Red (green toggling) | Last second: the loop rate was off, a tick overran, or an IMU read failed |
+| Red alone, green stopped | Panic: interrupts off, firmware halted. Also an IMU that didn't answer at boot |
 
 A dim red lit whenever the board has power isn't one of these ([spec sheet](../../docs/hardware/ark-fpv.md#observed)).
