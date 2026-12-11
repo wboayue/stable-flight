@@ -22,6 +22,7 @@
 //! use stable_flight::mixers::TableMixer;
 //! use stable_flight::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 //! use stable_flight::testing::{ConstantCommander, NullVehicle};
+//! use stable_flight::tuning::ProbeBuffer;
 //! use stable_flight::tuning::autotune::{Autotune, Envelope, StagePlan, StartError, held};
 //! use stable_flight::FlightLoop;
 //!
@@ -34,6 +35,7 @@
 //!     TableMixer::quad_x(),
 //!     (),
 //! );
+//! flight_loop.lend_probe_buffer(Box::leak(Box::new(ProbeBuffer::new())));
 //! let mut autotune = Autotune::new(&StagePlan::copter_design_search(), Envelope::default())?;
 //!
 //! // Disarmed: the run doesn't start, and the hold stays off.

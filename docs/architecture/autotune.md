@@ -31,7 +31,7 @@ feedback and a search from the start gains were rejected (see the [design search
   (`StartError::NoProbeBuffer`). A board places it in a `static` only once it wires autotune; a
   host leaks a boxed one. `'static` because a probe holds it across ticks inside a stabilizer,
   which has no lifetime to borrow it for. Rejected:
-  * the window inline in each stabilizer, as it was: 27 KB in every `CopterStabilizer` and
+  * the window inline in each stabilizer: 27 KB in every `CopterStabilizer` and
     `PlaneStabilizer` whether or not autotune ever runs, twice in a VTOL, and copied through the
     stack wherever a `FlightLoop` is built by value (the ARK FPV's `init` frame reached 81,920 B,
     #828);

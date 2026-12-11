@@ -99,6 +99,9 @@ pub struct FlightLoop<C, V, G, S, M, T> {
     /// The buffer lent for the stabilizer's probes, while no probe holds it
     /// ([`lend_probe_buffer`](Self::lend_probe_buffer)).
     probe_buffer: Option<&'static mut ProbeBuffer>,
+    /// Whether a probe holds the lent buffer, until [`stop_probe`](Self::stop_probe) takes it
+    /// back.
+    probe_holds_buffer: bool,
 }
 
 impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T>
@@ -135,6 +138,7 @@ where
             next_tick: 0,
             time: None,
             probe_buffer: None,
+            probe_holds_buffer: false,
         }
     }
 
@@ -535,8 +539,9 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
     /// Lends the loop the buffer its stabilizer's probes record into, held for as long as the
     /// loop runs: lend one where autotune is wired, and only there ([`ProbeBuffer`]). Each
     /// [`start_probe`](Self::start_probe) moves it into the probe, and
-    /// [`stop_probe`](Self::stop_probe) takes it back. Returns the buffer lent before, if the
-    /// loop held it.
+    /// [`stop_probe`](Self::stop_probe) takes it back. Returns the buffer not kept: the one
+    /// lent before, if the loop held it, or `buffer` itself while a probe holds the lent one,
+    /// so neither is lost when that probe hands its buffer back.
     ///
     /// # Examples
     ///
@@ -566,6 +571,9 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
         &mut self,
         buffer: &'static mut ProbeBuffer,
     ) -> Option<&'static mut ProbeBuffer> {
+        if self.probe_holds_buffer {
+            return Some(buffer);
+        }
         self.probe_buffer.replace(buffer)
     }
 
@@ -596,11 +604,10 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
         // Stopped, a probe on these loops gives back the buffer it holds.
         self.stop_probe::<L>();
         let buffer = self.probe_buffer.take().ok_or(NoProbeBuffer)?;
-        // Nothing to replace now; a replaced probe's buffer would come back here.
-        self.probe_buffer = self
-            .stabilizer
-            .start_probe(target, config, buffer)
-            .map(|stopped| stopped.buffer);
+        let replaced = self.stabilizer.start_probe(target, config, buffer);
+        // The stop above left no probe on these loops to replace.
+        debug_assert!(replaced.is_none(), "a stopped probe was replaced");
+        self.probe_holds_buffer = true;
         Ok(())
     }
 
@@ -620,6 +627,7 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
     {
         let stopped = self.stabilizer.stop_probe()?;
         self.probe_buffer = Some(stopped.buffer);
+        self.probe_holds_buffer = false;
         Some((stopped.target, stopped.status))
     }
 }
