@@ -11,6 +11,13 @@
 //! Drivers:
 //!
 //! - [`iim42653`]: TDK InvenSense IIM-42653 gyro and accelerometer on SPI.
+//! - [`bmp3xx`]: Bosch BMP388 and BMP390 barometers on I2C, with [`PressureAltitude`] for
+//!   height above where the board booted.
+//! - [`lis2mdl`]: ST LIS2MDL and IIS2MDC magnetometers on I2C, with [`MagCalibration`] for the
+//!   vehicle's own field.
+//!
+//! The I2C drivers are async (DMA on the board) and move every byte through one buffer the
+//! caller hands in, so the board can place it where DMA reaches.
 
 #![no_std]
 
@@ -19,9 +26,18 @@ extern crate std;
 
 pub mod average;
 pub mod axis_map;
+pub mod bmp3xx;
+mod i2c;
 pub mod iim42653;
+pub mod lis2mdl;
+pub mod mag_calibration;
+pub mod pressure_altitude;
 pub mod sample_period;
+#[cfg(test)]
+mod test_support;
 
 pub use average::ImuAverage;
 pub use axis_map::{AxisMap, SignedAxis};
+pub use mag_calibration::MagCalibration;
+pub use pressure_altitude::PressureAltitude;
 pub use sample_period::SamplePeriod;
