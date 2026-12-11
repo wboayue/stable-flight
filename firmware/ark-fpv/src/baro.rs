@@ -33,6 +33,7 @@ const CONFIG: Config = Config {
     temperature_oversampling: Oversampling::X1,
 };
 /// Readings a second, for the diagnostics.
+#[cfg(feature = "link-native")]
 pub const RATE_HZ: u32 = 1_000_000 / CONFIG.odr.period_us();
 /// Fast mode, the chip's top rate.
 const I2C_FREQUENCY: Hertz = Hertz::khz(400);

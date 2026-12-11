@@ -109,14 +109,17 @@ impl TaskStats {
         self.reads.load(Ordering::Relaxed)
     }
 
+    #[cfg(feature = "link-native")]
     pub fn errors(&self) -> u32 {
         self.errors.load(Ordering::Relaxed)
     }
 
+    #[cfg(feature = "link-native")]
     pub fn max_read_cycles(&self) -> u32 {
         self.max_read_cycles.load(Ordering::Relaxed)
     }
 
+    #[cfg(feature = "link-native")]
     pub fn reads_last_second(&self) -> u32 {
         self.reads_last_second.load(Ordering::Relaxed)
     }
@@ -134,6 +137,7 @@ impl<T: Copy> RawReading<T> {
         critical_section::with(|cs| self.0.borrow(cs).set(Some(reading)));
     }
 
+    #[cfg(feature = "link-native")]
     pub fn get(&self) -> Option<T> {
         critical_section::with(|cs| self.0.borrow(cs).get())
     }

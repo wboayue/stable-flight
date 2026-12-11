@@ -30,6 +30,7 @@ bind_interrupts!(struct Irqs {
 /// How often the magnetometer measures.
 const ODR: Odr = Odr::Hz50;
 /// Readings a second, for the diagnostics.
+#[cfg(feature = "link-native")]
 pub const RATE_HZ: u32 = ODR.hz();
 /// Fast mode, the chip's top rate.
 const I2C_FREQUENCY: Hertz = Hertz::khz(400);
