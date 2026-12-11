@@ -60,9 +60,15 @@ row says so.
 - A stack overflow into the statics showed as a dark board with no USB device (bench 2026-12-10,
   #829).
 
+- IMU mounting: chip +Y forward, -X right, +Z down, with the USB edge on the board's left.
+  PX4 `boards/ark/fpv` starts the IIM-42653 with `ROTATION_ROLL_180_YAW_270` after its
+  `IIM4265X` driver flips the chip's Y and Z, which composes to this. On the bench, flat read
+  roll -1.3°, pitch 0.2°; the USB edge raised read roll -19° with a negative roll rate
+  (bench 2026-12-10, #130).
+
 ## Open
 
 - GPS port pin order: assumed Pixhawk standard (pin 2 FC TX → GPS RX, pin 3 FC RX ← GPS TX);
   ARK's FPV pinout page (#129).
-- IMU and magnetometer mounting rotation: ArduPilot uses `ROTATION_YAW_270`, Betaflight
-  `CW90_DEG_FLIP` (mag `CW180_DEG`); measure on the bench for our axes (#130, #132).
+- Magnetometer mounting rotation: PX4 starts the IIS2MDC with no rotation, Betaflight
+  `CW180_DEG`; measure on the bench for our axes (#132).

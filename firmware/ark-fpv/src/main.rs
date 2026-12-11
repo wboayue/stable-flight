@@ -103,7 +103,9 @@ const _: () = assert!(
 /// The tick's nominal period, `dt`.
 const TICK: Duration = Duration::from_micros(1_000_000 / LOOP_RATE_HZ as u64);
 /// Ticks per heartbeat second that still count as on-rate: the IMU's clock against the MCU's,
-/// plus one tick of phase slack. TODO(#130): set from the drift measured on the bench.
+/// plus one tick of phase slack. The bench board's IMU runs about 0.6% fast (1,006 samples a
+/// second, #130), so ±2% leaves room for another part's clock without passing a lost tick in
+/// fifty.
 const ON_RATE_TICKS: core::ops::RangeInclusive<u32> =
     LOOP_RATE_HZ * 98 / 100..=LOOP_RATE_HZ * 102 / 100;
 /// DWT cycles per µs: the core clock's.
