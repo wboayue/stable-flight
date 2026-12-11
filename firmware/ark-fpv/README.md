@@ -25,7 +25,7 @@ default):
 No motors are driven. The estimator is the one the board will fly on, so its flash and timing
 are real: it adds 64.3 KB of flash (46.6 KB to 110.9 KB) and 6 KB of RAM, and fusion-nav
 measures its worst IMU step on this board at 280 µs, against the 4 ms tick. The IMU adds 5.7 KB
-(202.3 KB to 208.0 KB with the link).
+(202.3 KB to 208.1 KB with the link).
 
 ## Build
 
