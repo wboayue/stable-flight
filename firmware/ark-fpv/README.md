@@ -108,7 +108,8 @@ Bench check, over USB through `just bridge --link serial:<port>:921600`:
 
 1. The board boots to blue (LEDs below).
 2. `just fc-diag health` exits 0: FlightLoop near 250 Hz with no overruns, Imu near 1000 Hz,
-   `Spi(1)` with no errors.
+   `Spi(1)` with no errors, and the firmware version is the commit under test (its first 10 hex
+   digits, `-dirty` when built with uncommitted changes).
 3. IMU: board flat and still, roll and pitch read within 2° of level (a `--log` flight log
    through `log_to_csv`); raising the USB (right) edge reads negative roll.
 

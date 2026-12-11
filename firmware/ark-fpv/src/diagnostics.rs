@@ -7,8 +7,8 @@ use core::sync::atomic::Ordering;
 use rtic_monotonics::systick::prelude::*;
 use stable_flight::estimation::Estimator;
 use stable_flight_link::diagnostics::{
-    BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, FirmwareVersion, HealthReport,
-    LinkHealth, RebootReply, TaskHealth, TaskId,
+    BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, HealthReport, LinkHealth,
+    RebootReply, TaskHealth, TaskId, firmware_version_from,
 };
 
 use crate::{
@@ -60,7 +60,7 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
     let telemetry = flight.telemetry();
     HealthReport {
         uptime_ms: Mono::now().duration_since_epoch().as_millis(),
-        firmware_version: FirmwareVersion::try_from(env!("CARGO_PKG_VERSION")).unwrap_or_default(),
+        firmware_version: firmware_version_from(env!("STABLE_FLIGHT_BUILD")),
         estimator: fused.estimator().health(),
         sensors: fused.sensor_stats().report(),
         tasks,

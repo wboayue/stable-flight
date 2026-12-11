@@ -149,21 +149,6 @@ fn firmware_version_is_the_build_cut_to_fit() {
     let version = firmware_version();
     check!(crate::BUILD.starts_with(version.as_str()));
     check!(!version.is_empty());
-
-    // (case, text, kept)
-    let cases = [
-        ("unknown", "unknown", "unknown"),
-        ("clean", "0123456789", "0123456789"),
-        ("dirty", "0123456789-dirty.0a1b2c3d", "0123456789-dirty"),
-        (
-            "cut inside a character",
-            "0123456789abcdeé",
-            "0123456789abcde",
-        ),
-    ];
-    for (case, text, kept) in cases {
-        check!(version_text(text).as_str() == kept, "{case}");
-    }
 }
 
 #[test]

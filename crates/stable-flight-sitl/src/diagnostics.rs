@@ -15,8 +15,8 @@ use stable_flight::commanders::ArmBlockers;
 use stable_flight::estimation::{EstimatorHealth, SensorReport};
 use stable_flight_link::LinkRx;
 use stable_flight_link::diagnostics::{
-    DiagnosticsReply, DiagnosticsRequest, FirmwareVersion, HealthReport, LinkHealth,
-    MAX_FIRMWARE_VERSION_LEN, RebootReply, TaskHealth, TaskId,
+    DiagnosticsReply, DiagnosticsRequest, FirmwareVersion, HealthReport, LinkHealth, RebootReply,
+    TaskHealth, TaskId, firmware_version_from,
 };
 use stable_flight_link::fc::FcPoller;
 
@@ -121,20 +121,10 @@ pub fn flight_loop_task(stats: &RunStats, period: Duration) -> TaskHealth {
     }
 }
 
-/// This build ([`BUILD`](crate::BUILD)), its first [`MAX_FIRMWARE_VERSION_LEN`] bytes: the
-/// commit, and `-dirty` when built with uncommitted changes.
+/// This build ([`BUILD`](crate::BUILD)) cut to fit by
+/// [`firmware_version_from`]: the commit, and `-dirty` when built with uncommitted changes.
 pub fn firmware_version() -> FirmwareVersion {
-    version_text(crate::BUILD)
-}
-
-/// `text`'s first [`MAX_FIRMWARE_VERSION_LEN`] bytes, cut on a character boundary.
-fn version_text(text: &str) -> FirmwareVersion {
-    let mut end = text.len().min(MAX_FIRMWARE_VERSION_LEN);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    // At most `MAX_FIRMWARE_VERSION_LEN` bytes, so it fits.
-    FirmwareVersion::try_from(&text[..end]).unwrap_or_default()
+    firmware_version_from(crate::BUILD)
 }
 
 /// The reply a SITL host gives `request`: `health()` for a health report, no crash report, and

@@ -462,3 +462,23 @@ fn received_sums_every_poll_and_skips_a_failed_one() {
     check!(poller.poll(&mut stabilizer).is_err());
     check!(poller.received() == RouteStats::default());
 }
+
+#[test]
+fn firmware_version_from_keeps_what_fits() {
+    // (case, text, kept)
+    let cases = [
+        ("unknown", "unknown", "unknown"),
+        ("empty", "", ""),
+        ("clean", "0123456789", "0123456789"),
+        ("exactly full", "0123456789abcdef", "0123456789abcdef"),
+        ("dirty", "0123456789-dirty.0a1b2c3d", "0123456789-dirty"),
+        (
+            "cut inside a character",
+            "0123456789abcdeé",
+            "0123456789abcde",
+        ),
+    ];
+    for (case, text, kept) in cases {
+        check!(firmware_version_from(text).as_str() == kept, "{case}");
+    }
+}
