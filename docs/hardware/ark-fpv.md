@@ -8,7 +8,7 @@ Flight controller: [ARK FPV](https://arkelectron.com/product/ark-fpv/). Firmware
 
 | Item | Value | Source |
 |---|---|---|
-| MCU | STM32H743 (`stm32h743vi`), Cortex-M7 | ark-fpv-discovery |
+| MCU | STM32H743II (176-pin; embassy feature `stm32h743ii`), Cortex-M7: the package with ports F, G, and I, which the IMU uses | PX4 `boards/ark/fpv` (`CONFIG_ARCH_CHIP_STM32H743II`) |
 | Flash | 2 MB at `0x08000000` | `firmware/ark-fpv/memory.x` |
 | Stack | 128 KB DTCM at `0x20000000`, alone: an overflow faults rather than overwriting statics | `firmware/ark-fpv/memory.x` |
 | Statics | 512 KB AXI SRAM at `0x24000000` (DMA-reachable; DTCM isn't) | `firmware/ark-fpv/memory.x`; RM0433 memory map |
