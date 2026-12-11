@@ -15,8 +15,8 @@ use stable_flight::commanders::ArmBlockers;
 use stable_flight::estimation::{EstimatorHealth, SensorReport};
 use stable_flight_link::LinkRx;
 use stable_flight_link::diagnostics::{
-    DiagnosticsReply, DiagnosticsRequest, FirmwareVersion, HealthReport, LinkHealth, RebootReply,
-    TaskHealth, TaskId, firmware_version_from,
+    DiagnosticsReply, DiagnosticsRequest, FirmwareVersion, HealthReport, LinkHealth, RawSensors,
+    RebootReply, TaskHealth, TaskId, firmware_version_from,
 };
 use stable_flight_link::fc::FcPoller;
 
@@ -127,7 +127,8 @@ pub fn firmware_version() -> FirmwareVersion {
     firmware_version_from(crate::BUILD)
 }
 
-/// The reply a SITL host gives `request`: `health()` for a health report, no crash report, and
+/// The reply a SITL host gives `request`: `health()` for a health report, no crash report, no
+/// raw sensor readings (a simulator's need no calibration), and
 /// a reboot (to the firmware or the bootloader) [`Unsupported`](RebootReply::Unsupported), armed
 /// or not: a simulator can't restart itself.
 pub fn answer(
@@ -137,6 +138,7 @@ pub fn answer(
     match request {
         DiagnosticsRequest::Health => DiagnosticsReply::Health(health()),
         DiagnosticsRequest::CrashReport => DiagnosticsReply::CrashReport(None),
+        DiagnosticsRequest::RawSensors => DiagnosticsReply::RawSensors(RawSensors::default()),
         DiagnosticsRequest::Reboot { .. } => DiagnosticsReply::Reboot(RebootReply::Unsupported),
     }
 }

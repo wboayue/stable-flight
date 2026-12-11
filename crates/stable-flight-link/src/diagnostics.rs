@@ -1,6 +1,6 @@
 //! Diagnostics over the link: a companion asks how the flight controller is doing
-//! ([`HealthReport`]), why it last reset ([`CrashReport`]), or for a reboot
-//! ([`DiagnosticsRequest`]), and the flight controller answers each request once
+//! ([`HealthReport`]), why it last reset ([`CrashReport`]), what its sensors read before
+//! calibration ([`RawSensors`]), or for a reboot ([`DiagnosticsRequest`]), and the flight controller answers each request once
 //! ([`DiagnosticsReply`]). Nothing is sent unasked: a companion restarting mid-flight asks again.
 //!
 //! Core computes what it owns ([`EstimatorHealth`], each sensor's
@@ -17,6 +17,7 @@
 use core::panic::Location;
 
 use serde::{Deserialize, Serialize};
+use stable_flight::Vec3;
 use stable_flight::commanders::ArmBlockers;
 use stable_flight::estimation::{EstimatorHealth, SensorReport};
 
@@ -35,6 +36,9 @@ pub enum DiagnosticsRequest {
     Health,
     /// Why the flight controller last reset: answered with [`DiagnosticsReply::CrashReport`].
     CrashReport,
+    /// The sensors' newest readings before calibration, for a calibration a companion fits
+    /// (`fc_diag mag-cal`): answered with [`DiagnosticsReply::RawSensors`].
+    RawSensors,
     /// Restart the flight controller, into its bootloader (to flash new firmware) when
     /// `to_bootloader`, as MAVLink's `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` does with
     /// `REBOOT_SHUTDOWN_ACTION_REBOOT_TO_BOOTLOADER`. Answered with
@@ -70,11 +74,41 @@ pub enum DiagnosticsReply {
     /// What the flight controller kept from before its last reset; `None` where it keeps
     /// nothing (a simulator).
     CrashReport(Option<CrashReport>),
+    /// The sensors' newest readings before calibration.
+    RawSensors(RawSensors),
     /// What became of a reboot request.
     Reboot(RebootReply),
 }
 
 /// What became of a [`DiagnosticsRequest::Reboot`].
+/// The sensors' newest readings before calibration: what a calibration fits.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight_link::diagnostics::{DiagnosticsReply, RawSensors};
+/// use stable_flight_link::stable_flight::Vec3;
+/// use stable_flight_link::{Downlink, MAX_FRAME_LEN, Message};
+///
+/// let raw = RawSensors {
+///     mag_ut: Some(Vec3::new(21.0, -3.5, 44.0)),
+///     specific_force_mps2: Some(Vec3::new(0.1, 0.0, -9.8)),
+/// };
+/// let reply = Downlink::Diagnostics(DiagnosticsReply::RawSensors(raw));
+/// let mut frame = [0u8; MAX_FRAME_LEN];
+/// let len = reply.encode(&mut frame).unwrap();
+/// assert_eq!(Downlink::decode(&mut frame[..len]), Ok(reply));
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct RawSensors {
+    /// The magnetometer's field, in µT along its own X, Y, and Z, before hard- and soft-iron
+    /// calibration and its mounting rotation; `None` without a magnetometer.
+    pub mag_ut: Option<Vec3>,
+    /// What the accelerometer feels, in m/s² along forward, right, and down, before its
+    /// offset is taken off; `None` without an IMU.
+    pub specific_force_mps2: Option<Vec3>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RebootReply {

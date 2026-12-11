@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `diagnostics::answer` replies to `DiagnosticsRequest::RawSensors` with no readings (#132): a
+  simulator's sensors need no calibration.
+
 - `EstimationColumns` records the estimate's horizontal position and velocity (#809):
   `est_north_m`, `est_east_m`, `est_vel_north_mps`, `est_vel_east_mps`, relative to the
   estimator's own origin, NaN where it has none.

@@ -139,11 +139,19 @@ fn largest_crash_report() -> CrashReport {
     }
 }
 
+fn full_raw_sensors() -> RawSensors {
+    RawSensors {
+        mag_ut: Some(Vec3::new(-4_915.2, 4_915.05, 0.15)),
+        specific_force_mps2: Some(Vec3::new(f32::MAX, f32::MIN, -9.806_65)),
+    }
+}
+
 #[test]
 fn every_request_round_trips() {
     let requests = [
         DiagnosticsRequest::Health,
         DiagnosticsRequest::CrashReport,
+        DiagnosticsRequest::RawSensors,
         DiagnosticsRequest::Reboot {
             to_bootloader: false,
         },
@@ -180,6 +188,8 @@ fn every_reply_round_trips() {
         DiagnosticsReply::Reboot(RebootReply::Accepted),
         DiagnosticsReply::Reboot(RebootReply::RefusedArmed),
         DiagnosticsReply::Reboot(RebootReply::Unsupported),
+        DiagnosticsReply::RawSensors(RawSensors::default()),
+        DiagnosticsReply::RawSensors(full_raw_sensors()),
     ];
     let causes = [
         ResetCause::PowerOn,
@@ -223,6 +233,8 @@ fn every_reply_round_trips_through_json() {
         DiagnosticsReply::CrashReport(Some(largest_crash_report())),
         DiagnosticsReply::CrashReport(None),
         DiagnosticsReply::Reboot(RebootReply::Unsupported),
+        DiagnosticsReply::RawSensors(full_raw_sensors()),
+        DiagnosticsReply::RawSensors(RawSensors::default()),
     ];
     for reply in replies {
         let json = serde_json::to_string(&reply).expect("serializes");
