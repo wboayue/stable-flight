@@ -260,16 +260,18 @@ in pitch from its own plant, which the sim's model leaves out
 ([xplane-alia-calm-air-pitch-motion](../../docs/findings/xplane-alia-calm-air-pitch-motion.md)).
 
 Out of scope: blade-element props, ground effect, battery sag, estimator and filter models
-(attitude, position, and velocity are exact; only the gyro is noisy), terrain, visuals,
-real-time pacing, and multiple vehicles. Landing levels the body instantly
-rather than modeling a tip-over, and a vehicle on the ground reads no contact vibration:
-RealFlight's spikes past 0.75 m/s² on 36% of ticks, which only the touchdown detector's unit
-rows replay ([#736](https://github.com/wboayue/stable-flight/issues/736)). Multirotor servos
-(tilt rotors) aren't modeled. The motors take their geometry from the mixer's own rows (each
-row's roll and pitch factors place its thrust, its yaw factor sets its reaction torque), so the
-sim flies a mixer table as written and can't catch a sign or layout wrong for the real
-airframe; the presets' unit tests check them against their diagrams
-([#62](https://github.com/wboayue/stable-flight/issues/62)).
+(the true state is exact and its gyro noisy; flights on an estimate get noisy sensors from
+core's `estimation::synthetic`), terrain, visuals, real-time pacing, and multiple vehicles.
+Landing levels the body instantly rather than modeling a tip-over, and a vehicle on the ground
+reads no contact vibration, where RealFlight's is dense
+([realflight-ground-acceleration](../../docs/findings/realflight-ground-acceleration.md)): unit
+rows of the complementary filter's alignment and of the descend touchdown detector feed it
+jolts instead. Multirotor servos (tilt rotors) aren't modeled.
+
+The motors take their geometry from the mixer's own rows (each row's roll and pitch factors
+place its thrust, its yaw factor sets its reaction torque), so the sim flies a mixer table as
+written and can't catch a sign or layout wrong for the real airframe; the presets' unit tests
+check them against their diagrams ([#62](https://github.com/wboayue/stable-flight/issues/62)).
 
 The airplane leaves out flaps, accuracy at high α (past the stall it is only plausible),
 prop torque and thrust falloff with airspeed, and takeoff: it starts in the air (`Start`),

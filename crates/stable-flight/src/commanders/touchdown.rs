@@ -170,8 +170,9 @@ pub const DEFAULT_STILL_ACCEL_MPS2: f32 = 0.75;
 
 /// Default [`DescendTouchdownConfig::accel_filter_s`]. On the ground in RealFlight, from 1 s
 /// after touchdown, the vertical acceleration spiked past 0.75 m/s² in 36% of ticks (up to
-/// 5.9 m/s²), never quiet for 1 s in 77 s; replayed through a 0.1–1 s filter, with the fall read on the cut's mean, the same
-/// readings showed touchdown 2.2 s after it (#736).
+/// 5.9 m/s²), never quiet for 1 s in 77 s; replayed through a 0.1–1 s filter, with the fall
+/// read on the cut's mean, the same readings showed touchdown 2.2 s after it
+/// (`docs/findings/realflight-ground-acceleration.md`).
 pub const DEFAULT_ACCEL_FILTER_S: f32 = 0.25;
 
 /// Default [`DescendTouchdownConfig::cut_s`]: several of the sim quad's 0.03 s motor time
