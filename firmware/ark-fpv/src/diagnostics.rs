@@ -1,6 +1,7 @@
 //! Answers the link's diagnostics requests (`link-native`): a health report with the flight
-//! loop's and each sensor's timing and bus, the raw sensor readings, and no crash record or
-//! reboot yet. TODO(#805): the link and heartbeat tasks' rows, the crash record, and reboot.
+//! loop's and each sensor's timing and bus, the raw sensor readings, and a reboot (into the ROM
+//! DFU bootloader on request, [`reboot`](crate::reboot)), refused while armed. No crash record
+//! yet. TODO(#805): the link and heartbeat tasks' rows, and the crash record.
 
 use core::sync::atomic::Ordering;
 
@@ -13,8 +14,8 @@ use stable_flight_link::diagnostics::{
 
 use crate::{
     CYCLES_PER_US, Flight, IMU_ERRORS, IMU_READS, IMU_READS_LAST_SECOND, IMU_RESTARTS,
-    LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, Mono, OVERRUNS, Poller, TICKS,
-    TICKS_LAST_SECOND, baro, imu, mag, sensors::TaskStats,
+    LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, Mono, OVERRUNS, Poller, RESTART_TO_BOOTLOADER,
+    TICKS, TICKS_LAST_SECOND, app, baro, imu, mag, sensors::TaskStats,
 };
 
 /// The reply to `request`.
@@ -27,8 +28,22 @@ pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> 
             specific_force_mps2: imu::RAW_SPECIFIC_FORCE.get(),
             baro_altitude_m: baro::RAW_ALTITUDE.get(),
         }),
-        DiagnosticsRequest::Reboot { .. } => DiagnosticsReply::Reboot(RebootReply::Unsupported),
+        DiagnosticsRequest::Reboot { to_bootloader } => {
+            DiagnosticsReply::Reboot(reboot(to_bootloader, flight))
+        }
     }
+}
+
+/// Refuses while armed, as ArduPilot's `GCS_MAVLINK::handle_preflight_reboot` does without its
+/// force value; otherwise starts the restart, which waits for this reply to go out.
+fn reboot(to_bootloader: bool, flight: &Flight) -> RebootReply {
+    if flight.armed() {
+        return RebootReply::RefusedArmed;
+    }
+    RESTART_TO_BOOTLOADER.fetch_or(to_bootloader, Ordering::Relaxed);
+    // Fails only while a restart is already pending, which then answers this request too.
+    let _ = app::restart_board::spawn();
+    RebootReply::Accepted
 }
 
 fn health(flight: &Flight, poller: &Poller) -> HealthReport {

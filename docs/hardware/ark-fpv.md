@@ -42,7 +42,9 @@ row says so.
 | USB device | Full speed (12 Mbit/s), CDC-ACM, 64-byte bulk packets; VID:PID `1209:0001` (pid.codes test ID, as ark-fpv-discovery uses); self-powered; VBUS sensing on (embassy requires it for a board powered other than by the cable) | `firmware/ark-fpv/src/usb.rs`; embassy-usb-synopsys-otg `Config::vbus_detection` |
 | USB interrupt | NVIC P13 (`DRIVER_IRQ_PRIORITY`), above the flight task | `firmware/ark-fpv/src/main.rs` |
 | CSI | on: the I/O compensation cell needs it | embassy-stm32 `rcc/h.rs` |
-| Flashing | hold BOOT0, tap NRST, release BOOT0; `dfu-util` to `0x08000000`; then NRST or a USB replug | ark-fpv-discovery README; bench 2026-12-08 |
+| Flashing | `just fw-flash`: the firmware enters DFU on request with the IWDG armed (~33 s), dfu-util writes one 128 KB sector per call, the last with `:leave`, and the watchdog boots the new firmware. By hand: hold BOOT0 while plugging in (or tap NRST), `dfu-util` to `0x08000000`, then replug | [DFU finding](../findings/ark-fpv-dfu.md); bench 2026-12-11 |
+| ROM bootloader | vector table at `0x1FF0_9800`; entered by a jump from `init` before clock setup | AN2606 (STM32H74xxx/75xxx); bench 2026-12-11 |
+| Reboot mark | one 8-byte-aligned `u64` in AXI SRAM `.uninit` (`firmware/ark-fpv/src/reboot.rs`); a narrower write is lost on reset | bench 2026-12-11 |
 
 ## Observed
 
@@ -51,8 +53,9 @@ row says so.
   2026-12-08, a scratch firmware cycling PE3/PE4/PE5).
 - Bench signals use green and blue: from a few feet away the status red can't be told from the
   dim red, so a code that needs red to read reads wrong (bench 2026-12-10).
-- dfu-util's `:leave` doesn't reliably start the firmware; boot with NRST or a USB replug
-  (ark-fpv-discovery README; bench 2026-12-08).
+- The ROM bootloader's DFU leave (`:leave`, a USB reset, a leave aimed at `Reset`) never runs a
+  single instruction of the firmware: the board stays dark until a reset
+  ([DFU finding](../findings/ark-fpv-dfu.md), bench 2026-12-11).
 - USB enumerates with VBUS sensing on PA9 as `1209:0001` (bench 2026-12-10, macOS
   `/dev/cu.usbmodem*`).
 - The ROM DFU bootloader uploads flash but not RAM: `dfu-util -U` at an SRAM address fails

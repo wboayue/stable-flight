@@ -25,12 +25,14 @@
 //! | `imu_watchdog`| every 10 ms                  | 1    | restart the IMU if it stopped reading       |
 //! | `heartbeat`   | every 1 s                    | 1    | toggle green; blue = on rate, red = off     |
 //! | `usb_link`    | USB interrupt, 1 ms          | 1    | the link's frames over USB (`link-native`)  |
+//! | `restart_board` | spawned by a reboot request | 1    | reset once the reply is out ([`reboot`])    |
 //!
 //! Driver interrupts (DMA, I2C, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], the
 //! same level as `imu_ready` and above the other tasks: their handlers are short and only wake
 //! whoever awaits them.
 //!
-//! A panic disables interrupts and lights red alone; so does an IMU that doesn't start.
+//! A panic disables interrupts and lights red alone; so does an IMU that doesn't start. A reboot
+//! request into DFU ends in the ROM bootloader, entered first thing at the next boot ([`reboot`]).
 
 #![no_std]
 #![no_main]
@@ -41,6 +43,7 @@ mod diagnostics;
 mod i2c_recovery;
 mod imu;
 mod mag;
+mod reboot;
 mod sensors;
 mod stub;
 #[cfg(feature = "link-native")]
@@ -264,6 +267,8 @@ mod app {
     ])]
     fn init(cx: init::Context) -> (Shared, Local) {
         let mut core = cx.core;
+        // Before any setup: the ROM bootloader expects the chip as reset leaves it.
+        reboot::enter_bootloader_if_requested(&mut core.SYST, &mut core.NVIC, &mut core.SCB);
         // Code runs from flash with wait states; the I-cache hides them. The D-cache stays
         // off until DMA buffers get a coherency plan.
         core.SCB.enable_icache();
@@ -568,7 +573,24 @@ mod app {
     async fn usb_link(cx: usb_link::Context) {
         cx.local.usb_link.serve().await
     }
+
+    /// Resets the board [`RESTART_DELAY_MS`] after a reboot request was accepted, so the reply
+    /// saying so reaches the companion first; into the ROM DFU bootloader if any request
+    /// since asked for it ([`RESTART_TO_BOOTLOADER`]).
+    #[task(priority = 1)]
+    async fn restart_board(_: restart_board::Context) {
+        Mono::delay(rtic_monotonics::fugit::ExtU32::millis(RESTART_DELAY_MS)).await;
+        reboot::restart(RESTART_TO_BOOTLOADER.load(Ordering::Relaxed))
+    }
 }
+
+/// How long an accepted reboot waits before the reset, in ms: the reply goes out with the next
+/// tick's telemetry (4 ms) and the USB task writes it within a few ms more; the rest is room
+/// for a host slow to read.
+const RESTART_DELAY_MS: u32 = 100;
+/// Whether the pending restart goes into the ROM DFU bootloader: set by any accepted request
+/// for it, so a plain reboot request right before doesn't swallow it.
+static RESTART_TO_BOOTLOADER: AtomicBool = AtomicBool::new(false);
 
 /// Overruns, IMU errors, and IMU restarts since boot: any new one turns the heartbeat red.
 fn faults() -> u32 {
