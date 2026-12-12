@@ -14,7 +14,7 @@
 //!
 //! ```text
 //! cargo run -p stable-flight-sitl-xplane --example copter-companion-xplane
-//! cargo run -p stable-flight-bridge -- --origin <logged origin>   # in a second terminal
+//! cargo run -p stable-flight-pilot -- --origin <logged origin>   # in a second terminal
 //! ```
 
 use clap::Parser;

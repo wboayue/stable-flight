@@ -27,7 +27,7 @@
 //! unknown name or a rejected value stops the example before it flies.
 //!
 //! ```text
-//! cargo run -p stable-flight-bridge   # once, in a second terminal
+//! cargo run -p stable-flight-pilot   # once, in a second terminal
 //! cargo run -p stable-flight-sitl-realflight --example quadplane-auto-realflight -- --end land
 //! cargo run -p stable-flight-sitl-realflight --example quadplane-auto-realflight -- --record hover.csv
 //! cargo run -p stable-flight-sitl-realflight --example quadplane-auto-realflight -- flights/cobra_legs.csv --param FWD_THR_GAIN=1.2

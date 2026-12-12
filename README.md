@@ -36,7 +36,7 @@ The flight controller stabilizes the vehicle and guides it to the targets it is 
 
 ## How It Fits Together
 
-A simulator example (RealFlight or X-Plane) is the flight controller: it runs `FlightLoop` against the simulator and serves telemetry, params, and link commands to a companion. On the companion, the bridge turns that native link into MAVLink for a ground station, and the mission service (planned) will store missions and stream targets over the link.
+A simulator example (RealFlight or X-Plane) is the flight controller: it runs `FlightLoop` against the simulator and serves telemetry, params, and link commands to a companion. On the companion, the pilot (`stable-flight-pilot`) owns that native link and hosts services on it: the bridge turns it into MAVLink for a ground station, and the mission service (planned) will store missions and stream targets over it.
 
 ```mermaid
 flowchart LR
@@ -47,17 +47,19 @@ flowchart LR
         fclink["FcLink<br/>telemetry, params,<br/>link commands"]
         loop <--> fclink
     end
-    subgraph companion ["Companion computer"]
-        bridge["stable-flight-bridge<br/>MAVLink translation"]
+    subgraph companion ["Companion computer: stable-flight-pilot"]
+        hub["Hub<br/>owns the link,<br/>one active source"]
+        bridge["Bridge service<br/>MAVLink translation"]
         mission["Mission service (planned)<br/>plans, sequencing, replanning"]
+        hub <--> bridge
+        hub -.-> mission
     end
-    fclink <-->|"native link<br/>UDP"| bridge
-    mission -.->|"targets"| fclink
+    fclink <-->|"native link<br/>UDP"| hub
     bridge -.->|"plans from QGC"| mission
     bridge <-->|"MAVLink v2<br/>UDP 14550"| gcs["QGroundControl<br/>or offboard app"]
 ```
 
-`link_pilot` can take the bridge's place for scripted link flights. On a board, sensor and ESC drivers take RealFlight's place, and the link runs over USB (built for the ARK FPV, its bench check pending, [#155](https://github.com/wboayue/stable-flight/issues/155)) or a UART (planned).
+`link_pilot` can take the pilot's place for scripted link flights. On a board, sensor and ESC drivers take RealFlight's place, and the link runs over USB (built for the ARK FPV, its bench check pending, [#155](https://github.com/wboayue/stable-flight/issues/155)) or a UART (planned).
 
 ## Crates
 
@@ -68,7 +70,8 @@ The repository is a Cargo workspace:
 | [`stable-flight`](crates/stable-flight) | Flight-control core: pipeline traits, guidance and cascaded-PID stabilizers for copters, planes, tailsitters, and quadplanes, mixers, and `FlightLoop` (one control tick). `no_std`, with no simulator or I/O dependencies |
 | [`stable-flight-link`](crates/stable-flight-link) | Wire protocol between the flight controller and a companion computer: `Uplink`/`Downlink` messages, versioned COBS frames, and the byte-level `Link` trait. `no_std` |
 | [`stable-flight-mavlink`](crates/stable-flight-mavlink) | MAVLink message builders for the bridge: pure functions from core values to MAVLink payloads |
-| [`stable-flight-bridge`](crates/stable-flight-bridge) | Companion-computer binary translating the native link to MAVLink for ground stations (QGC): params, state, arming, joystick and offboard setpoints, land, copter autotune, VTOL state and transitions |
+| [`stable-flight-pilot`](crates/stable-flight-pilot) | The companion computer's program: owns the flight controller's link, hosts services on it (the MAVLink bridge today; missions planned), one commanding at a time; `GET /status`, `GET /events`, and `--json` events for agents |
+| [`stable-flight-bridge`](crates/stable-flight-bridge) | The pilot's ground-station service, a library translating the native link to MAVLink for ground stations (QGC): params, state, arming, joystick and offboard setpoints, land, copter autotune, VTOL state and transitions |
 | [`stable-flight-sitl`](crates/stable-flight-sitl) | Simulator-independent software-in-the-loop harness: commanders, the real-time `RealTimeRunner` + `ShutdownSignal`, and the per-tick `CsvRecorder` |
 | [`stable-flight-sitl-realflight`](crates/stable-flight-sitl-realflight) | RealFlight backend: `RealFlightVehicle`, tuned `airframes`, and the RealFlight examples |
 | [`stable-flight-sitl-xplane`](crates/stable-flight-sitl-xplane) | X-Plane backend: `XPlaneVehicle` over UDP datarefs, frame conversion, local-origin tracking, raw state captures, the tuned Alia 250, and the X-Plane examples |
@@ -135,9 +138,10 @@ Scripts and joysticks fly the flight controller directly, for development and te
 Every flight serves telemetry and params over the link, so `just bridge` + QGC can watch any of them. The tailsitter, quadplane, and autotune commands are in the [`stable-flight-sitl-realflight` README](crates/stable-flight-sitl-realflight/README.md#examples), the Alia's in the [`stable-flight-sitl-xplane` README](crates/stable-flight-sitl-xplane/README.md#examples); the commands behind the copter recipes:
 
 ```bash
-# The bridge: the examples send params and telemetry over the native link, and it speaks
-# MAVLink to QGC (UDP 14550). Start it once; it keeps running across flights. Or: just bridge
-cargo run -p stable-flight-bridge
+# The pilot, with its MAVLink bridge: the examples send params and telemetry over the native
+# link, and it speaks MAVLink to QGC (UDP 14550). Start it once; it keeps running across
+# flights. Or: just pilot (just bridge is the same)
+cargo run -p stable-flight-pilot
 
 # Joystick (Logitech Extreme 3D) controlling a quadcopter in RealFlight
 # (RealFlight host defaults to 10.211.55.3:8080; override with --host; --commander spektrum

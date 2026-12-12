@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A library target (#847): `BridgeArgs` (the command-line options, flattened into a host's, and
+  `start`), `Pump` (the ground station's I/O, handed the flight controller's messages by its
+  host), `BridgeConfig`, and `http::Routes` for a host's own HTTP routes, which see the query
+  string apart from the path.
 - An autotune start a flight controller refuses for want of a probe buffer shows as
   "AutoTune: not started: no probe buffer" (#828).
 - `GET /diagnostics/raw-sensors` (#132): the flight controller's sensors before calibration, for
@@ -39,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** the `stable-flight-bridge` binary is gone (#847): `stable-flight-pilot` owns the
+  flight controller's link and hosts the bridge, with the same options (`just bridge` and
+  `just pilot` run it). A systemd unit or script running `stable-flight-bridge` runs
+  `stable-flight-pilot` instead.
 - **Breaking (behavior):** the HTTP server binds `--http-bind` even with `--no-metadata`, for
   the diagnostics routes (#804). A second bridge on the same machine needs its own
   `--http-bind`.

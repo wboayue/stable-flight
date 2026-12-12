@@ -88,6 +88,7 @@ flowchart TB
     realflight -. dev .-> sitl & link
     xplane["stable-flight-sitl-xplane"] --> core
     xplane -. dev .-> sitl
+    pilot["stable-flight-pilot"] --> bridge & link
     bridge["stable-flight-bridge"] --> link & mavlink & core
     link["stable-flight-link<br/>no_std"] --> core
     mavlink["stable-flight-mavlink"] --> core
@@ -109,8 +110,12 @@ Solid arrows are dependencies, dashed ones dev-dependencies (examples and tests)
   telemetry-only estimates they need (landed state, geodetic projection). Depends only on
   the core and `mavlink`, so the bridge's encoding is testable without I/O and reusable by an
   onboard MAVLink option ([#156](https://github.com/wboayue/stable-flight/issues/156)).
-* **`stable-flight-bridge`**: the companion binary that translates the native link to MAVLink.
-  Never depends on the sitl harness, so it runs the same against SITL and a board.
+* **`stable-flight-pilot`**: the companion's one program: owns the native link and hosts
+  services on it, the bridge among them, one commanding at a time
+  ([the companion's program](docs/architecture/link.md#the-companions-program)). Never depends on
+  the sitl harness, so it runs the same against SITL and a board.
+* **`stable-flight-bridge`**: the library that translates the native link to MAVLink, the
+  pilot's ground-station service.
 * **`stable-flight-sitl`**: the simulator-independent harness: joystick and scripted
   commanders, `RealTimeRunner`, and `ShutdownSignal`.
 * **`stable-flight-sitl-realflight`**, **`stable-flight-sitl-xplane`**: the RealFlight and
@@ -208,8 +213,10 @@ flight: [`flight-regimes.md`](docs/architecture/flight-regimes.md).
 ## Link
 
 `stable-flight-link` carries the core types in postcard, in COBS frames with a version byte and
-a CRC, fixed-size and transport-agnostic (UDP to SITL, a serial port to a board). On the companion, the bridge translates to MAVLink and
-never decides. A companion asks for a health report, the crash report, or a reboot; core
+a CRC, fixed-size and transport-agnostic (UDP to SITL, a serial port to a board). On the companion, one program, the
+pilot, owns the link (it has one peer) and hosts services on it in one process, as MAVSDK's
+`mavsdk_server` hosts its plugins; one service at a time, the active source, sends control. The
+bridge, one such service, translates to MAVLink and never decides. A companion asks for a health report, the crash report, or a reboot; core
 computes the sensor rows and arm blockers, the link's report adds what the host owns (task,
 bus, and link counters). The bridge serves the requests as HTTP routes, which `fc_diag` reads.
 Details: [`link.md`](docs/architecture/link.md).

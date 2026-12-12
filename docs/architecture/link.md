@@ -51,13 +51,48 @@ holds a poll's worth, so a burst between two ticks arrives whole (#808). Coalesc
 than an SPSC one, and waiting a poll loses nothing. `LinkPublisher` is the
 `TelemetryPublisher` that owns `LinkTx`.
 
-On the companion, `stable-flight-bridge` presents the flight controller as MAVLink system 1,
+### The companion's program
+
+The link has one peer, so one companion program owns it: `stable-flight-pilot`. It hosts every
+companion job on the link as a `Service` in one process: the MAVLink bridge today, the mission
+service ([#350](https://github.com/wboayue/stable-flight/issues/350)) and planners
+([#772](https://github.com/wboayue/stable-flight/issues/772)), planned. A `Hub` reads the link, writes the flight log, hands
+every downlink to every service, and steps each in turn on one thread; a service does its own
+I/O without blocking, and a slow job (vision) runs on its own thread behind a channel its service
+polls. A step-polled service on one thread keeps the hub deterministic and its tests free of
+threads, as the bridge's `Bridge`/`Pump` split already did for translation.
+
+* **One active source commands.** Only the active service's `Uplink::Control` (the link
+  heartbeat, commands, arm, regime) reaches the flight controller; params, autotune, and
+  diagnostics pass from any. The heartbeat rides with the control on purpose: the flight
+  controller's link stays fresh only while the source flying it is alive, so a quiet source
+  (QGC closed, a mission service stopped) ends in the flight controller's failsafe, not in a
+  vehicle flying on another service's heartbeat. A switch is an event.
+* **An agent drives it unattended.** One command (`just pilot`), `GET /status` and
+  `GET /events?since=<seq>` on the bridge's HTTP server (polled: the server answers one
+  connection at a time, so a held-open stream would block diagnostics), `--json` events on
+  stdout, and SIGTERM, which flushes the flight log and sends nothing more, never a disarm: the
+  flight controller's failsafe takes over. Exit 0 on a signal, 1 when it can't start.
+
+A router with one process per job, as `mavlink-router` serves MAVLink clients
+(`Mainloop::route_msg` writes a message to each endpoint whose `Endpoint::accept_msg` has seen
+its target system and component) and Rpanion-server runs its logger and video beside it, was
+rejected: routing needs addresses in every message, which the native link doesn't carry, and
+command ownership split across processes needs a protocol of its own. One process hosting
+services, as MAVSDK's `mavsdk_server` hosts its plugins (`GrpcServer::run` registers each
+plugin's service over one `Mavsdk` connection), needs neither; a later process that wants the
+vehicle talks to the pilot's HTTP routes.
+
+### The bridge
+
+The pilot's `gcs` service, `stable-flight-bridge`, presents the flight controller as MAVLink system 1,
 component 1, so MAVLink never runs on the board. It is a pure state machine (messages in,
 messages out, clock injected) behind a thin I/O loop, holding only what translation needs: the
 flight controller's last heartbeat (to send `HEARTBEAT` only while it is alive, and to confirm an
 arm, disarm, land, or transition before acking it, and the autotune report that answers a
 start or stop), when the ground station was last heard (to
-send `Control::Heartbeat` only while it is), and a param cache (to answer `PARAM_REQUEST_READ`
+send `Control::Heartbeat` only while it is; the pilot passes it only while the bridge is the
+active source), and a param cache (to answer `PARAM_REQUEST_READ`
 without a round trip). Param listings and writes go to the flight controller, whose echo is
 forwarded unchanged, so the flight controller stays the only judge of a value. Staleness,
 failsafe, and arm decisions stay on the flight controller; the bridge translates and never
@@ -175,7 +210,7 @@ reports go.
   the longest `step`, steps longer than
   the period as overruns, and the runner's resyncs as slips. It answers no crash report and a
   reboot `Unsupported`.
-* **The companion asks over HTTP, through the bridge.** The bridge owns the link's companion port,
+* **The companion asks over HTTP, through the bridge.** The pilot owns the link's companion port,
   so a client beside it (QGC flying, an agent checking health) can't speak the link itself. Its HTTP
   server, already serving QGC's metadata, sends each request and waits for the reply (2 s, one in
   flight): `GET /diagnostics/health`, `/crash`, and `/raw-sensors`, `POST /diagnostics/reboot` and

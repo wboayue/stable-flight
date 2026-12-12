@@ -18,8 +18,9 @@ open a public issue for a vulnerability.
 Include the affected crate and commit, what an attacker can do, and steps to reproduce.
 Examples in scope:
 
-- a malformed frame on the native link (`stable-flight-link`) or a MAVLink message to the bridge
-  (`stable-flight-bridge`) that panics, hangs, or corrupts the flight controller or bridge;
+- a malformed frame on the native link (`stable-flight-link`), a MAVLink message to the bridge
+  (`stable-flight-bridge`), or an HTTP request to the pilot (`stable-flight-pilot`) that panics,
+  hangs, or corrupts the flight controller, bridge, or pilot;
 - a ground station or link peer that can command the vehicle (arm, setpoints, params) without
   going through the bridge's addressing and validation;
 - param writes that get past `validate` and reach the flight loop.

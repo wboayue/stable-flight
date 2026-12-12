@@ -13,7 +13,7 @@ It covers the RealFlight QuadCopterX, flown from the link by `copter-companion-r
 - RealFlight with the QuadCopterX loaded and RealFlight Link on
   ([setup](../../crates/stable-flight-sitl-realflight/README.md#setup)).
 - QGroundControl on the same machine as the bridge, or reachable over UDP
-  ([bridge options](../../crates/stable-flight-bridge/README.md#options)).
+  ([pilot options](../../crates/stable-flight-pilot/README.md#options)).
 - Room to hover: the angle steps tilt the copter 5° at a time and it drifts about a meter
   while they run. The run fails a stage past 35° of tilt, 4 rad/s, or 3 m of sink
   (`Envelope::default`). Calm wind.

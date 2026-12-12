@@ -29,7 +29,7 @@
 //! distrusted (`est_heading_ok`), and how fast it comes back.
 //!
 //! ```text
-//! cargo run -p stable-flight-bridge   # once, in a second terminal
+//! cargo run -p stable-flight-pilot   # once, in a second terminal
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --end loop
 //! cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- --end land --record fig8.csv

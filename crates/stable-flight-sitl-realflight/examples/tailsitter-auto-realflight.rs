@@ -34,7 +34,7 @@
 //! stops the example before it flies.
 //!
 //! ```text
-//! cargo run -p stable-flight-bridge   # once, in a second terminal
+//! cargo run -p stable-flight-pilot   # once, in a second terminal
 //! cargo run -p stable-flight-sitl-realflight --example tailsitter-auto-realflight
 //! cargo run -p stable-flight-sitl-realflight --example tailsitter-auto-realflight -- flights/explora_hover.csv
 //! cargo run -p stable-flight-sitl-realflight --example tailsitter-auto-realflight -- --end land
