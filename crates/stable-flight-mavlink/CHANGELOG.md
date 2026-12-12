@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mission` (#350): `MissionItem`, a mission plan's step (takeoff, waypoint, land, return to
+  launch, change speed, VTOL takeoff and land, transition, land start), read from and written
+  to `MISSION_ITEM_INT`; `ItemError` names why an item can't be read and the `MISSION_ACK`
+  result that says so.
 - `heartbeat` reports `ControlMode::Descend` as it does a land, and `LandDetector` reports it
   landing in the air (#736).
 - `altitude`: `ALTITUDE`, which carries the altitude of a vehicle with no horizontal position
