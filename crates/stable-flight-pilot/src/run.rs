@@ -6,10 +6,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::Instant;
 
 use clap::Parser;
 use log::{error, info, warn};
+use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::iterator::Signals;
 use stable_flight_bridge::{BridgeArgs, StartError};
 use stable_flight_link::flight_log::{LogHeader, LogWriter};
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR};
@@ -119,17 +122,7 @@ pub fn run(args: &Args) -> ExitCode {
 
 fn serve(args: &Args) -> Result<(), RunError> {
     let stop = Arc::new(AtomicBool::new(false));
-    for signal in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
-        // Registered first, so it sees the flag the first signal set: a pilot stuck in a pass
-        // still dies on a second signal, never needing SIGKILL.
-        signal_hook::flag::register_conditional_shutdown(
-            signal,
-            i32::from(EXIT_FORCED),
-            Arc::clone(&stop),
-        )
-        .map_err(RunError::Signals)?;
-        signal_hook::flag::register(signal, Arc::clone(&stop)).map_err(RunError::Signals)?;
-    }
+    watch_signals(Arc::clone(&stop))?;
 
     let addr = args.link_addr();
     let (link_rx, link_tx) = addr.open().map_err(|source| RunError::Link {
@@ -179,6 +172,25 @@ fn serve(args: &Args) -> Result<(), RunError> {
     if let Err(e) = hub.close() {
         warn!("flight log flush failed: {e}");
     }
+    Ok(())
+}
+
+/// Sets `stop` on the first SIGTERM or SIGINT and exits [`EXIT_FORCED`] on the next: a pilot stuck
+/// in a pass still dies on a second signal, never needing SIGKILL. One thread takes the signals in
+/// turn, so two arriving together count as two; handlers on two threads at once could each find
+/// the flag unset.
+fn watch_signals(stop: Arc<AtomicBool>) -> Result<(), RunError> {
+    let mut signals = Signals::new([SIGTERM, SIGINT]).map_err(RunError::Signals)?;
+    thread::Builder::new()
+        .name("signals".into())
+        .spawn(move || {
+            for _ in signals.forever() {
+                if stop.swap(true, Ordering::Relaxed) {
+                    std::process::exit(i32::from(EXIT_FORCED));
+                }
+            }
+        })
+        .map_err(RunError::Signals)?;
     Ok(())
 }
 
