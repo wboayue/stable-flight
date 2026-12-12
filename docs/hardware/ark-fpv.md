@@ -59,8 +59,9 @@ row says so.
 - USB enumerates with VBUS sensing on PA9 as `1209:0001` (bench 2026-12-10, macOS
   `/dev/cu.usbmodem*`).
 - A software reset with the port open and traffic flowing left the board running (green
-  toggling) but off a macOS host's USB about once in 100 reboots, until replugged: 2 in 193
-  under a bridge, 0 in 80 with `fc_diag --serial`. A USB soft disconnect (OTG `DCTL.SDIS`) held
+  toggling) but off a macOS host's USB about once in 100 reboots, until replugged: 1 in 37
+  under a bridge, 1 in 156 under one that closed the lost port at once, 0 in 80 with
+  `fc_diag --serial`. A USB soft disconnect (OTG `DCTL.SDIS`) held
   50 ms before the reset brought it back after all 300 (bench 2026-12-11, #852).
 - The ROM DFU bootloader uploads flash but not RAM: `dfu-util -U` at an SRAM address fails
   with `SET_ADDRESS not correctly executed` (bench 2026-12-10). A fault record read back without

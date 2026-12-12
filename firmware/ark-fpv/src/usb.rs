@@ -2,7 +2,8 @@
 //! carrying the link's frames, as `/dev/ttyACM0` on a Linux companion or `/dev/cu.usbmodem*` on
 //! a Mac.
 //!
-//! The flight task never touches USB. It sends and receives whole frames through the link
+//! The flight task touches USB only to take the board off the bus right before a requested
+//! restart (`reboot::restart`). Otherwise it sends and receives whole frames through the link
 //! crate's [`FrameQueues`]; [`serve`], one RTIC task below the flight task, does the I/O: it
 //! answers the host, cuts what the host writes into frames for the flight task, and writes the
 //! frames the flight task queued, awaiting the USB driver, whose interrupt wakes it. The three
