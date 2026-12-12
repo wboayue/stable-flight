@@ -1,5 +1,4 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use assert2::check;
 use mavlink::Message;
@@ -14,21 +13,21 @@ const FENCE: MavMissionType = MavMissionType::MAV_MISSION_TYPE_FENCE;
 /// A plan the test reads while the service holds it, refusing changes while `busy`.
 #[derive(Debug, Default, Clone)]
 struct Plan {
-    items: Rc<RefCell<Vec<MissionItem>>>,
-    busy: Rc<RefCell<bool>>,
+    items: Arc<Mutex<Vec<MissionItem>>>,
+    busy: Arc<Mutex<bool>>,
 }
 
 impl Missions for Plan {
     fn replace(&mut self, items: Vec<MissionItem>) -> Result<(), MissionBusy> {
-        if *self.busy.borrow() {
+        if *self.busy.lock().unwrap() {
             return Err(MissionBusy);
         }
-        *self.items.borrow_mut() = items;
+        *self.items.lock().unwrap() = items;
         Ok(())
     }
 
     fn items(&self) -> Vec<MissionItem> {
-        self.items.borrow().clone()
+        self.items.lock().unwrap().clone()
     }
 }
 
@@ -140,13 +139,13 @@ fn takes_an_upload_item_by_item_and_acks_it() {
 
     check!(ack.mavtype == MavMissionResult::MAV_MISSION_ACCEPTED);
     check!(ack.mission_type == MISSION);
-    check!(*plan.items.borrow() == items);
+    check!(*plan.items.lock().unwrap() == items);
 }
 
 #[test]
 fn reads_the_plan_back_as_it_was_at_the_count() {
     let plan = Plan::default();
-    *plan.items.borrow_mut() = vec![waypoint(0), MissionItem::ReturnToLaunch];
+    *plan.items.lock().unwrap() = vec![waypoint(0), MissionItem::ReturnToLaunch];
     let mut service = service(&plan);
     let mut out = Outbox::default();
 
@@ -159,7 +158,7 @@ fn reads_the_plan_back_as_it_was_at_the_count() {
     out.to_gcs.clear();
 
     // A plan changed mid-read doesn't change what is read.
-    plan.items.borrow_mut().clear();
+    plan.items.lock().unwrap().clear();
     for seq in [0, 1, 1] {
         service.on_request(&GCS, &request(seq), &mut out);
         let [MavMessage::MISSION_ITEM_INT(item)] = out.to_gcs.as_slice() else {
@@ -197,7 +196,7 @@ fn reads_the_plan_back_as_it_was_at_the_count() {
 #[test]
 fn has_no_fence_or_rally_plan() {
     let plan = Plan::default();
-    *plan.items.borrow_mut() = vec![waypoint(0)];
+    *plan.items.lock().unwrap() = vec![waypoint(0)];
     let mut service = service(&plan);
     let mut out = Outbox::default();
     let other_types = [FENCE, MavMissionType::MAV_MISSION_TYPE_RALLY];
@@ -233,7 +232,7 @@ fn has_no_fence_or_rally_plan() {
         check!(acked(&mut out).mavtype == MavMissionResult::MAV_MISSION_ACCEPTED);
     }
     check!(
-        *plan.items.borrow() == [waypoint(0)],
+        *plan.items.lock().unwrap() == [waypoint(0)],
         "the mission plan untouched"
     );
 }
@@ -248,7 +247,7 @@ fn clears_the_plan() {
     ];
     for (name, clear_type) in rows {
         let plan = Plan::default();
-        *plan.items.borrow_mut() = vec![waypoint(0)];
+        *plan.items.lock().unwrap() = vec![waypoint(0)];
         let mut service = service(&plan);
         let mut out = Outbox::default();
 
@@ -262,15 +261,15 @@ fn clears_the_plan() {
             ack.mavtype == MavMissionResult::MAV_MISSION_ACCEPTED,
             "{name}"
         );
-        check!(plan.items.borrow().is_empty(), "{name}");
+        check!(plan.items.lock().unwrap().is_empty(), "{name}");
     }
 }
 
 #[test]
 fn a_busy_plan_denies_changes_and_keeps_its_items() {
     let plan = Plan::default();
-    *plan.items.borrow_mut() = vec![waypoint(0)];
-    *plan.busy.borrow_mut() = true;
+    *plan.items.lock().unwrap() = vec![waypoint(0)];
+    *plan.busy.lock().unwrap() = true;
     let mut service = service(&plan);
     let mut out = Outbox::default();
 
@@ -292,13 +291,13 @@ fn a_busy_plan_denies_changes_and_keeps_its_items() {
         "clear"
     );
 
-    check!(*plan.items.borrow() == [waypoint(0)]);
+    check!(*plan.items.lock().unwrap() == [waypoint(0)]);
 }
 
 #[test]
 fn rejects_the_whole_upload_for_an_item_it_cannot_fly() {
     let plan = Plan::default();
-    *plan.items.borrow_mut() = vec![waypoint(0)];
+    *plan.items.lock().unwrap() = vec![waypoint(0)];
     let mut service = service(&plan);
     let mut out = Outbox::default();
     let now = Instant::now();
@@ -313,7 +312,10 @@ fn rejects_the_whole_upload_for_an_item_it_cannot_fly() {
     service.on_item(&GCS, &loiter, now, &mut out);
 
     check!(acked(&mut out).mavtype == MavMissionResult::MAV_MISSION_UNSUPPORTED);
-    check!(*plan.items.borrow() == [waypoint(0)], "the plan as it was");
+    check!(
+        *plan.items.lock().unwrap() == [waypoint(0)],
+        "the plan as it was"
+    );
     service.on_item(&GCS, &sent(waypoint(3), 2), now, &mut out);
     check!(out.to_gcs.is_empty(), "the upload is over");
 }
@@ -336,7 +338,7 @@ fn asks_again_for_an_item_out_of_turn() {
     service.on_item(&GCS, &sent(waypoint(1), 1), now, &mut out);
 
     check!(acked(&mut out).mavtype == MavMissionResult::MAV_MISSION_ACCEPTED);
-    check!(*plan.items.borrow() == [waypoint(0), waypoint(1)]);
+    check!(*plan.items.lock().unwrap() == [waypoint(0), waypoint(1)]);
 }
 
 #[test]
@@ -357,13 +359,29 @@ fn ignores_items_that_are_not_for_the_upload() {
     out.to_gcs.clear();
     service.on_item(&other, &sent(waypoint(0), 0), now, &mut out);
     check!(out.to_gcs.is_empty(), "another ground station");
+    service.on_count(&other, &count(1, MISSION), now, &mut out);
+    let [MavMessage::MISSION_ACK(denied)] = out.to_gcs.as_slice() else {
+        panic!("expected an ack, got {:?}", out.to_gcs);
+    };
+    check!(denied.mavtype == MavMissionResult::MAV_MISSION_DENIED);
+    check!(denied.target_system == other.system_id);
+    out.to_gcs.clear();
+    service.on_item(&GCS, &sent(waypoint(0), 0), now, &mut out);
+    check!(
+        acked(&mut out).mavtype == MavMissionResult::MAV_MISSION_ACCEPTED,
+        "first upload goes on"
+    );
+    check!(*plan.items.lock().unwrap() == [waypoint(0)]);
+    *plan.items.lock().unwrap() = Vec::new();
+    service.on_count(&GCS, &count(1, MISSION), now, &mut out);
+    out.to_gcs.clear();
     let fence_item = MISSION_ITEM_INT_DATA {
         mission_type: FENCE,
         ..sent(waypoint(0), 0)
     };
     service.on_item(&GCS, &fence_item, now, &mut out);
     check!(out.to_gcs.is_empty(), "a fence item");
-    check!(plan.items.borrow().is_empty());
+    check!(plan.items.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -379,7 +397,7 @@ fn a_new_count_starts_over() {
 
     let ack = upload(&mut service, &[waypoint(0)], now);
     check!(ack.mavtype == MavMissionResult::MAV_MISSION_ACCEPTED);
-    check!(*plan.items.borrow() == [waypoint(0)]);
+    check!(*plan.items.lock().unwrap() == [waypoint(0)]);
 }
 
 #[test]
@@ -406,7 +424,7 @@ fn asks_again_after_a_timeout_then_cancels() {
     now += ITEM_TIMEOUT;
     service.poll(now, &mut out);
     check!(acked(&mut out).mavtype == MavMissionResult::MAV_MISSION_OPERATION_CANCELLED);
-    check!(plan.items.borrow().is_empty());
+    check!(plan.items.lock().unwrap().is_empty());
 
     now += ITEM_TIMEOUT;
     service.poll(now, &mut out);
@@ -461,7 +479,7 @@ fn takes_a_plan_kept_elsewhere() {
     let first = Plan::default();
     let mut service = service(&first);
     let second = Plan::default();
-    *second.items.borrow_mut() = vec![waypoint(7)];
+    *second.items.lock().unwrap() = vec![waypoint(7)];
     let mut out = Outbox::default();
 
     service.on_count(&GCS, &count(2, MISSION), Instant::now(), &mut out);

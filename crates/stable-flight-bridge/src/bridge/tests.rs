@@ -878,3 +878,65 @@ fn diagnostics_requests_need_a_live_flight_controller_and_time_out() {
             == Err(DiagnosticsError::NoFlightController)
     );
 }
+
+#[test]
+fn a_ground_stations_mission_ack_ends_its_read_back() {
+    use stable_flight_mavlink::mission::MissionItem;
+
+    let mut bridge = Bridge::new(BridgeConfig::default());
+    bridge.set_missions(Box::new(crate::MissionList::default()));
+    let mut out = Outbox::default();
+    let now = Instant::now();
+    let mission = MavMissionType::MAV_MISSION_TYPE_MISSION;
+    let upload = [
+        MavMessage::MISSION_COUNT(MISSION_COUNT_DATA {
+            count: 1,
+            target_system: 1,
+            target_component: 1,
+            mission_type: mission,
+            opaque_id: 0,
+        }),
+        MavMessage::MISSION_ITEM_INT(MISSION_ITEM_INT_DATA {
+            target_system: 1,
+            target_component: 1,
+            ..MissionItem::ReturnToLaunch.to_mavlink(0)
+        }),
+        MavMessage::MISSION_REQUEST_LIST(MISSION_REQUEST_LIST_DATA {
+            target_system: 1,
+            target_component: 1,
+            mission_type: mission,
+        }),
+    ];
+    for msg in &upload {
+        bridge.on_mavlink(&GCS, msg, now, &mut out);
+    }
+    let request = MavMessage::MISSION_REQUEST_INT(MISSION_REQUEST_INT_DATA {
+        seq: 0,
+        target_system: 1,
+        target_component: 1,
+        mission_type: mission,
+    });
+    out.to_gcs.clear();
+    bridge.on_mavlink(&GCS, &request, now, &mut out);
+    check!(matches!(
+        out.to_gcs.as_slice(),
+        [MavMessage::MISSION_ITEM_INT(_)]
+    ));
+
+    let ack = MavMessage::MISSION_ACK(MISSION_ACK_DATA {
+        target_system: 1,
+        target_component: 1,
+        mission_type: mission,
+        ..Default::default()
+    });
+    out.to_gcs.clear();
+    bridge.on_mavlink(&GCS, &ack, now, &mut out);
+    bridge.on_mavlink(&GCS, &request, now, &mut out);
+    let [MavMessage::MISSION_ACK(answer)] = out.to_gcs.as_slice() else {
+        panic!("expected an ack, got {:?}", out.to_gcs);
+    };
+    check!(
+        answer.mavtype == MavMissionResult::MAV_MISSION_INVALID_SEQUENCE,
+        "read back over"
+    );
+}

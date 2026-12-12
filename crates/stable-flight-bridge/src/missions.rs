@@ -14,12 +14,12 @@ use crate::outbox::Outbox;
 #[cfg(test)]
 mod tests;
 
-/// How long an upload waits for the item it requested before asking again: QGC's `PlanManager`
-/// waits as long for each answer it expects.
-const ITEM_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long an upload waits for the item it requested before asking again. QGC's `PlanManager`
+/// gives up 1.5 s after sending an item if the next isn't asked for (`_ackTimeout`, "Vehicle did
+/// not request all items"), so a lost request must be asked again well inside that.
+const ITEM_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// How many times an upload asks again for an item before giving up, as QGC's `PlanManager`
-/// retries.
+/// How many times an upload asks again for an item before giving up: 2.5 s of silence.
 const MAX_RETRIES: u8 = 5;
 
 /// Where a ground station's mission plan is kept: the host's mission service, which flies it,
@@ -36,7 +36,7 @@ const MAX_RETRIES: u8 = 5;
 /// assert_eq!(plan.items(), [MissionItem::ReturnToLaunch]);
 /// # Ok::<(), stable_flight_bridge::MissionBusy>(())
 /// ```
-pub trait Missions: fmt::Debug {
+pub trait Missions: fmt::Debug + Send {
     /// Replaces the plan with `items`, as a ground station uploaded it; empty clears it.
     ///
     /// # Errors
@@ -79,7 +79,8 @@ impl Missions for MissionList {
 ///   ends the upload with the ack its [`ItemError`](stable_flight_mavlink::mission::ItemError)
 ///   gives, and the plan stays as it was. With every item in, the plan is replaced and acked
 ///   `ACCEPTED`, or `DENIED` if [`MissionBusy`]. The last item sent again (its ack was lost) is
-///   acked again. A new `MISSION_COUNT` starts over.
+///   acked again. A new `MISSION_COUNT` from the same ground station starts over; one from
+///   another while an upload is in progress is acked `DENIED`.
 /// - **Download:** `MISSION_REQUEST_LIST` → `MISSION_COUNT`; each `MISSION_REQUEST_INT` → that
 ///   item's `MISSION_ITEM_INT`, from the plan as it was at the count, until the ground station's
 ///   `MISSION_ACK`. A request past the end is acked `INVALID_SEQUENCE`.
@@ -153,6 +154,15 @@ impl MissionService {
             ack(sender, data.mission_type, result, out);
             return;
         }
+        if self.upload.as_ref().is_some_and(|u| u.peer != peer(sender)) {
+            ack(
+                sender,
+                data.mission_type,
+                MavMissionResult::MAV_MISSION_DENIED,
+                out,
+            );
+            return;
+        }
         self.upload = None;
         self.finished = None;
         if data.count == 0 {
@@ -163,7 +173,7 @@ impl MissionService {
         let upload = Upload {
             peer: peer(sender),
             count: data.count,
-            items: Vec::with_capacity(usize::from(data.count)),
+            items: Vec::new(),
             asked_at: now,
             retries: 0,
         };

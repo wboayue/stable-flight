@@ -257,7 +257,24 @@ fn takes_a_mission_upload_and_reads_it_back() {
     use stable_flight_mavlink::mission::MissionItem;
 
     let gcs = MockConnection::default();
-    let mut pump = pump(&gcs).with_missions(Box::new(crate::MissionList::default()));
+    // A plan of the host's, holding a land start before the upload replaces it.
+    let mut plan = crate::MissionList::default();
+    crate::Missions::replace(&mut plan, vec![MissionItem::LandStart]).unwrap();
+    let mut pump = pump(&gcs).with_missions(Box::new(plan));
+    gcs.push_received(
+        GCS,
+        MavMessage::MISSION_REQUEST_LIST(MISSION_REQUEST_LIST_DATA {
+            target_system: 1,
+            target_component: 1,
+            mission_type: MavMissionType::MAV_MISSION_TYPE_MISSION,
+        }),
+    );
+    step(&mut pump);
+    let Some((_, MavMessage::MISSION_COUNT(held))) = gcs.sent().pop() else {
+        panic!("expected a count");
+    };
+    check!(held.count == 1, "the host's plan");
+    let sent_before = gcs.sent().len();
     let rtl = MissionItem::ReturnToLaunch.to_mavlink(0);
     let (system, component) = (1, 1);
     let mission = MavMissionType::MAV_MISSION_TYPE_MISSION;
@@ -301,7 +318,10 @@ fn takes_a_mission_upload_and_reads_it_back() {
     );
     step(&mut pump);
 
-    let sent: Vec<_> = gcs.sent().into_iter().map(|(_, msg)| msg).collect();
+    let sent: Vec<_> = gcs.sent()[sent_before..]
+        .iter()
+        .map(|(_, msg)| msg.clone())
+        .collect();
     let names: Vec<_> = sent.iter().map(|msg| msg.message_name()).collect();
     check!(
         names
@@ -320,4 +340,10 @@ fn takes_a_mission_upload_and_reads_it_back() {
         unreachable!()
     };
     check!(MissionItem::from_mavlink(item) == Ok(MissionItem::ReturnToLaunch));
+}
+
+#[test]
+fn a_pump_can_move_to_another_thread() {
+    fn send<T: Send>() {}
+    send::<Pump>();
 }
