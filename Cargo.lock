@@ -1628,6 +1628,7 @@ dependencies = [
  "crc",
  "plotters",
  "serde_json",
+ "serialport",
  "stable-flight",
  "stable-flight-link",
  "stable-flight-sitl",

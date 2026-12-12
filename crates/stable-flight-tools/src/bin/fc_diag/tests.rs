@@ -2,12 +2,12 @@ use std::net::TcpListener;
 use std::thread;
 
 use assert2::check;
-use stable_flight_link::PROTOCOL_VERSION;
 use stable_flight_link::diagnostics::{
     BusId, CrashReport, LinkHealth, PanicLocation, ResetCause, TaskId,
 };
 use stable_flight_link::stable_flight::commanders::ArmBlocker;
 use stable_flight_link::stable_flight::estimation::{SensorStats, SensorStatsConfig};
+use stable_flight_link::{Message, PROTOCOL_VERSION};
 
 use super::*;
 
@@ -437,7 +437,10 @@ fn asks_the_bridge_on_each_route() {
     ];
     for (request, line) in cases {
         let (addr, served) = bridge("HTTP/1.1 200 OK\r\n\r\n{\"CrashReport\":null}");
-        check!(ask(&addr, request, timeout).ok() == Some(DiagnosticsReply::CrashReport(None)));
+        check!(
+            ask(Via::Bridge(&addr), request, timeout).ok()
+                == Some(DiagnosticsReply::CrashReport(None))
+        );
         let got = served.join().expect("server");
         check!(got.starts_with(line), "{request:?}: {got}");
     }
@@ -451,13 +454,190 @@ fn an_unreachable_bridge_is_an_io_error() {
         .local_addr()
         .expect("bound")
         .to_string();
-    let error = ask(&addr, Request::Health, Duration::from_secs(2)).expect_err("refused");
+    let error =
+        ask(Via::Bridge(&addr), Request::Health, Duration::from_secs(2)).expect_err("refused");
     check!(matches!(error, AskError::Io { .. }));
     check!(
         error
             .to_string()
             .starts_with(&format!("bridge at {addr}: "))
     );
+}
+
+#[test]
+fn each_command_asks_its_link_request() {
+    // (command, request on the link)
+    let cases = [
+        (Request::Health, DiagnosticsRequest::Health),
+        (Request::Crash, DiagnosticsRequest::CrashReport),
+        (Request::Raw, DiagnosticsRequest::RawSensors),
+        (
+            Request::MagCal {
+                duration_s: 60,
+                rate_hz: 20,
+            },
+            DiagnosticsRequest::RawSensors,
+        ),
+        (
+            Request::Reboot,
+            DiagnosticsRequest::Reboot {
+                to_bootloader: false,
+            },
+        ),
+        (
+            Request::Dfu,
+            DiagnosticsRequest::Reboot {
+                to_bootloader: true,
+            },
+        ),
+    ];
+    for (command, request) in cases {
+        check!(command.link_request() == request, "{command:?}");
+    }
+}
+
+#[test]
+fn a_reply_answers_only_its_own_kind() {
+    let replies = [
+        DiagnosticsReply::Health(report()),
+        DiagnosticsReply::CrashReport(None),
+        DiagnosticsReply::RawSensors(RawSensors::default()),
+        DiagnosticsReply::Reboot(RebootReply::Accepted),
+    ];
+    let requests = [
+        DiagnosticsRequest::Health,
+        DiagnosticsRequest::CrashReport,
+        DiagnosticsRequest::RawSensors,
+        DiagnosticsRequest::Reboot {
+            to_bootloader: true,
+        },
+    ];
+    for (i, reply) in replies.iter().enumerate() {
+        for (j, request) in requests.iter().enumerate() {
+            check!(
+                answers(reply, *request) == (i == j),
+                "{reply:?} for {request:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn serial_replaces_the_bridge() {
+    let args =
+        Args::try_parse_from(["fc_diag", "--serial", "/dev/ttyACM0", "dfu"]).expect("parses");
+    check!(matches!(
+        args.via(),
+        Via::Serial {
+            path: "/dev/ttyACM0",
+            baud: SERIAL_BAUD
+        }
+    ));
+    let args = Args::try_parse_from(["fc_diag", "dfu"]).expect("parses");
+    check!(matches!(args.via(), Via::Bridge("127.0.0.1:14580")));
+    let both = [
+        "fc_diag",
+        "--serial",
+        "/dev/ttyACM0",
+        "--bridge",
+        "1.2.3.4:5",
+        "dfu",
+    ];
+    check!(Args::try_parse_from(both).err().map(|e| e.exit_code()) == Some(2));
+}
+
+/// The baud rate a pseudo-terminal opens at: macOS can't set one's speed (`ENOTTY`), and
+/// `serialport` leaves it alone at 0.
+#[cfg(unix)]
+const PTY_BAUD: u32 = if cfg!(target_os = "macos") {
+    0
+} else {
+    921_600
+};
+
+/// A board on a pseudo-terminal's main end: the path of the other end, for `ask_serial`.
+#[cfg(unix)]
+fn pty_board() -> (serialport::TTYPort, String) {
+    use serialport::SerialPort;
+
+    let (mut board, other) = serialport::TTYPort::pair().expect("pseudo-terminal pair");
+    board
+        .set_timeout(Duration::from_millis(50))
+        .expect("timeout set");
+    let path = other.name().expect("named end");
+    (board, path)
+}
+
+#[cfg(unix)]
+#[test]
+fn asks_the_board_on_the_serial_port() {
+    let (mut board, path) = pty_board();
+    let answered = thread::spawn(move || {
+        // The request: one frame, ending at its zero byte.
+        let mut written = Vec::new();
+        let mut chunk = [0u8; 64];
+        let start = Instant::now();
+        while !written.ends_with(&[0]) && start.elapsed() < Duration::from_secs(5) {
+            if let Ok(n) = board.read(&mut chunk) {
+                written.extend_from_slice(&chunk[..n]);
+            }
+        }
+        let request = Uplink::decode(&mut written);
+        // Telemetry and an earlier request's late reply come first; both are skipped.
+        let mut buf = [0u8; MAX_FRAME_LEN];
+        for reply in [
+            Downlink::Status("streaming".try_into().expect("fits")),
+            Downlink::Diagnostics(DiagnosticsReply::CrashReport(None)),
+            Downlink::Diagnostics(DiagnosticsReply::Reboot(RebootReply::Accepted)),
+        ] {
+            let len = reply.encode(&mut buf).expect("encoded");
+            board.write_all(&buf[..len]).expect("written");
+        }
+        // Held open until the reply is read: closing the main end hangs up the other.
+        thread::sleep(Duration::from_millis(500));
+        request
+    });
+    let reply = ask_serial(&path, PTY_BAUD, Request::Dfu, Duration::from_secs(5));
+    check!(reply.ok() == Some(DiagnosticsReply::Reboot(RebootReply::Accepted)));
+    let request = answered.join().expect("board");
+    check!(
+        request
+            == Ok(Uplink::Diagnostics(DiagnosticsRequest::Reboot {
+                to_bootloader: true
+            }))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_silent_board_is_no_answer() {
+    let (_board, path) = pty_board();
+    let timeout = Duration::from_millis(300);
+    let error = ask_serial(&path, PTY_BAUD, Request::Health, timeout).expect_err("silent");
+    check!(matches!(error, AskError::Silent { .. }));
+    check!(failure(&error, false).1 == NO_ANSWER);
+    check!(error.to_string() == format!("no reply on {path} within {timeout:?}"));
+}
+
+#[test]
+fn a_missing_port_is_a_serial_error() {
+    let path = "/dev/stable-flight-no-such-port";
+    let error = ask(
+        Via::Serial {
+            path,
+            baud: SERIAL_BAUD,
+        },
+        Request::Health,
+        Duration::from_secs(1),
+    )
+    .expect_err("missing");
+    check!(matches!(error, AskError::Serial { .. }));
+    check!(
+        error
+            .to_string()
+            .starts_with(&format!("serial port {path}: "))
+    );
+    check!(failure(&error, false).1 == NO_ANSWER);
 }
 
 #[test]
