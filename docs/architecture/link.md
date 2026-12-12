@@ -153,6 +153,14 @@ reports go.
 * **Reboots are refused while armed,** with no override (ArduPilot's
   `GCS_MAVLINK::handle_preflight_reboot` reboots armed on a force value), and a host that
   can't reboot (a simulator) answers `Unsupported`.
+* **The ARK FPV reboots after its reply is out,** 100 ms later, and into DFU through a mark in
+  RAM that the next boot reads before any setup: it arms the independent watchdog and jumps to
+  the ROM bootloader. The ROM's DFU leave never runs the firmware on this board, so the watchdog
+  boots it after flashing, and `just fw-flash` writes one 128 KB sector per dfu-util call to stay
+  inside its window ([DFU finding](../findings/ark-fpv-dfu.md)). Rejected: detecting the leave
+  at startup and resetting, since no instruction of the firmware runs after it; rewriting the
+  option bytes over DFU to force a reset, where one wrong byte can set read protection for
+  good; and a bootloader of our own, a larger piece of work than the watchdog's ~35 s wait.
 * **A SITL host fills the report from its runner.** `stable_flight_sitl::diagnostics` gives the
   flight loop one task row from `RunStats`: the average rate since priming (at 250 Hz, one
   tick in or out of the runner's 0.5 s rate window moves its rate 0.8%, most of a 1% check),
@@ -167,10 +175,11 @@ reports go.
   as an HTTP error. A reply carries no request id, only its kind, so after a timeout a request
   of that kind waits one more timeout, or for the late reply, which is dropped; an id would need
   a protocol change for a case a 2 s timeout makes rare. `fc_diag` reads them as tables or JSON,
-  its exit status the answer. `Bridge` stays pure (`DiagnosticsService` matches a reply to its
+  its exit status the answer; with `--serial <port>` it speaks the link on the board's USB port
+itself, for when no bridge runs (`just fw-flash` asks the bridge first). `Bridge` stays pure (`DiagnosticsService` matches a reply to its
   request and times it out); `Pump` carries requests in and answers out over a channel to the
-  server's thread. Rejected: a tool speaking the link directly, which works only with no bridge
-  or `link_pilot` on the port; and a MAVLink mapping (`SYS_STATUS`,
+  server's thread. Rejected: a tool speaking the link directly as the only way, which works only
+  with no bridge or `link_pilot` on the port; and a MAVLink mapping (`SYS_STATUS`,
   `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`) first, left until the report settles.
 
 ## Link Failsafe

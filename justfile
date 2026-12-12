@@ -41,23 +41,77 @@ fw-size: fw-build
 fw-bin features="": (fw-build features)
     cd {{fw}} && cargo objcopy --release {{ if features != "" { "--no-default-features --features " + features } else { "" } }} -- -O binary {{fw_bin}}
 
-# Flash over USB DFU. Put the board in DFU first: hold BOOT0, tap NRST, release BOOT0 (no reboot to DFU over USB yet, #805)
+# Flash over USB DFU, no hands on the board; exits 0 back up, 1 no DFU or a write failed, 2 not back (replug)
 fw-flash features="": (fw-bin features)
     #!/usr/bin/env bash
+    # A board running the firmware is asked into DFU (`fc_diag dfu`: through a running bridge,
+    # else on its USB port directly), flashed one 128 KB sector per dfu-util call, and booted by
+    # the watchdog its DFU entry armed (docs/findings/ark-fpv-dfu.md). A DFU entered with BOOT0
+    # arms no watchdog: after flashing, replug.
     set -euo pipefail
-    if ! dfu-util -l 2>/dev/null | grep -q "0483:df11"; then
-        echo "no DFU device (0483:df11). Hold BOOT0, tap NRST, release BOOT0 first."; exit 1
+    bin={{fw}}/{{fw_bin}}
+    # One look, at most 3 s: dfu-util -l can hang while the device drops off USB. grep reads all
+    # of it: `grep -q` stops at the match, and dfu-util's SIGPIPE then fails the pipeline.
+    dfu_up() { perl -e 'alarm 3; exec @ARGV' dfu-util -l 2>/dev/null | grep "0483:df11" >/dev/null; }
+    # The board's USB port (macOS, Linux); empty when there's none.
+    board_port() { for p in /dev/cu.usbmodem* /dev/ttyACM*; do [ -e "$p" ] && { echo "$p"; return; }; done; true; }
+    # Waits up to $2 s for $1 to succeed; 1 if it never does.
+    wait_for() {
+        local end=$(( $(date +%s) + $2 ))
+        until $1; do
+            if [ $(date +%s) -ge $end ]; then return 1; fi
+        done
+    }
+    firmware_up() { [ -n "$(board_port)" ]; }
+
+    if ! dfu_up; then
+        echo ">>> Asking the board into DFU"
+        if ! cargo run -q --bin fc_diag -- dfu; then
+            port=$(board_port)
+            if [ -z "$port" ] || ! cargo run -q --bin fc_diag -- --serial "$port" dfu; then
+                echo ">>> The board didn't enter DFU. Hold BOOT0 while plugging it in, then run this again."
+                exit 1
+            fi
+        fi
+        if ! wait_for dfu_up 15; then
+            echo ">>> The board accepted but no DFU device (0483:df11) came up within 15 s."; exit 1
+        fi
     fi
-    # dfu-util exits non-zero on the flaky :leave even after a good write, so judge success
-    # by the download line instead of the exit status.
-    log=$(mktemp)
-    dfu-util -a 0 -s 0x08000000:leave -D {{fw}}/{{fw_bin}} 2>&1 | tee "$log" || true
-    if ! grep -qE "Download done|File downloaded successfully" "$log"; then
-        echo; echo ">>> FLASH FAILED (dfu-util never reported a completed download)."; exit 1
+
+    # The ROM resets the watchdog's countdown once per dfu-util call, not during the writes, so
+    # each call stays inside its ~35 s window: one 128 KB sector (23-24 s measured).
+    sector_bytes=131072
+    window_warn_s=30
+    parts=$(mktemp -d)
+    split -b $sector_bytes "$bin" "$parts/sector_"
+    sectors=("$parts"/sector_*)
+    for i in "${!sectors[@]}"; do
+        addr=$(printf "0x%08x" $(( 0x08000000 + i * sector_bytes )))
+        # The last call leaves DFU; the ROM's leave hangs on this board, and the watchdog
+        # resets it into the new firmware.
+        [ $i -eq $(( ${#sectors[@]} - 1 )) ] && addr="$addr:leave"
+        start=$(date +%s)
+        log=$(dfu-util -a 0 -s "$addr" -D "${sectors[$i]}" 2>&1 || true)
+        took=$(( $(date +%s) - start ))
+        # dfu-util exits non-zero after the leave even when the write was good: judge by the
+        # download line.
+        if ! grep -qE "Download done|File downloaded successfully" <<<"$log"; then
+            echo "$log"; echo ">>> FLASH FAILED at sector $i ($addr)."; exit 1
+        fi
+        echo ">>> Sector $i written in ${took} s"
+        if [ $took -gt $window_warn_s ]; then
+            echo ">>> WARNING: sector $i took ${took} s, near the watchdog's ~35 s window (docs/findings/ark-fpv-dfu.md)."
+        fi
+    done
+    rm -rf "$parts"
+
+    echo ">>> Waiting for the firmware (the watchdog resets the board within ~35 s)"
+    if wait_for firmware_up 60; then
+        echo ">>> Flashed; the firmware is back on $(board_port)."
+    else
+        echo ">>> Flashed, but the firmware isn't back on USB: replug the board (DFU entered with BOOT0 arms no watchdog)."
+        exit 2
     fi
-    echo
-    echo ">>> Flash done. PRESS NRST, or unplug and replug USB, to boot cleanly (:leave auto-run is unreliable)."
-    echo ">>> 'get_status' / 'Invalid DFU suffix' warnings above are benign."
 
 # Lists TODO(#n) markers in Rust sources whose issue is closed (needs gh); fails if any
 todo-check:

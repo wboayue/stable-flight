@@ -90,19 +90,29 @@ frame queues, so the flight loop never waits on the bus; a full transmit queue d
 frame, counted in the publisher's `send_errors`. Params are served between ticks. `just fc-diag
 health` reports the flight loop's and the IMU's rates, their longest runs (the loop's from the
 IMU read that completed its sample to the step's end, in µs), overruns, and SPI1's reads and
-errors; the crash record and reboot wait for [#805](https://github.com/wboayue/stable-flight/issues/805). The
+errors; the crash record waits for [#805](https://github.com/wboayue/stable-flight/issues/805). `just fc-diag reboot` restarts the
+board and `just fc-diag dfu` restarts it into the ROM DFU bootloader, both refused while armed. The
 bridge on a Raspberry Pi: the [bridge README](../../crates/stable-flight-bridge/README.md#on-a-raspberry-pi).
 
 ## Flash
 
-The firmware has no reboot to DFU over USB yet ([#805](https://github.com/wboayue/stable-flight/issues/805)), so enter the ROM bootloader by hand: hold **BOOT0**, tap **NRST**, release
-**BOOT0**, then:
+With the board on USB running the firmware, no hands are needed:
 
 ```bash
-just fw-flash   # objcopy → dfu-util to 0x08000000 (needs dfu-util); fails unless the download completes
+just fw-flash   # needs dfu-util; exits 0 once the new firmware is back on USB
 ```
 
-Press **NRST** afterwards to boot cleanly, or unplug and replug USB.
+It asks the board into the ROM DFU bootloader (through a running bridge, or on the USB port
+directly), writes one 128 KB sector per dfu-util call, and waits for the board to come back:
+the ROM's DFU leave never starts the firmware, so the watchdog the firmware armed on its way
+into DFU resets the board about 35 s after the last sector began. The measurements behind
+this: the [DFU finding](../../docs/findings/ark-fpv-dfu.md). Exit 1: the board didn't enter
+DFU, or a write failed; exit 2: flashed but not back within 60 s.
+
+A board that can't answer (no firmware, or a build without `link-native`) goes into DFU by
+hand: hold **BOOT0** while plugging it in, then run `just fw-flash`. No watchdog runs then, so
+it exits 2; replug to boot the new firmware. A DFU request nobody flashes after boots the old
+firmware again within ~40 s.
 
 ## Verification
 

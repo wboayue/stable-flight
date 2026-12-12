@@ -64,14 +64,14 @@ README owns its usage.
 just build | just test | just lint            # build; cargo test --workspace --all-features; clippy + rustdoc, -D warnings
 cargo fmt --all
 just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), drivers, sim; then fw-build
-just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash (a features argument replaces the default `link-native`)
+just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash with no hands (asks the board into DFU; exits 0 back up, 1 no DFU or a write failed, 2 not back: replug) (a features argument replaces the default `link-native`)
 just cover                                    # line + branch coverage (cargo-llvm-cov, pinned nightly) → target/llvm-cov/html
 cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml); CARGO_TARGET_DIR unset
 cargo mutants -p <crate> --test-package <crate> --all-features --in-diff <(git diff origin/main...)  # a crate other than core or sim: without --test-package only core + sim tests run, and every mutant reads missed
 just bridge                                   # native link ⇄ MAVLink for QGC (--link-bind/--link-peer/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle/--log)
 just fly-manual | fly-auto | fly-autotune      # RealFlight QuadCopterX: joystick, waypoint script, autotune (--airframe titan-cobra)
 just fly-companion | link-pilot                # copter flown from the link; link_pilot plays the companion (or just bridge + QGC)
-just fc-diag health | crash | raw | reboot | dfu | mag-cal  # the FC's diagnostics through just bridge (--json: as data); mag-cal fits the mag's calibration while it's turned; exits 1 unhealthy, refused, or no fit, 3 no answer
+just fc-diag health | crash | raw | reboot | dfu | mag-cal  # the FC's diagnostics through just bridge (--serial <port>: the board directly, no bridge; --json: as data); mag-cal fits the mag's calibration while it's turned; exits 1 unhealthy, refused, or no fit, 3 no answer
 just fly-tailsitter | fly-tailsitter-auto | fly-tailsitter-companion  # RealFlight eXplora: joystick, script, link
 just fly-quadplane-auto                        # RealFlight Titan Cobra: script
 just fly-plane-autotune                        # RealFlight eXplora (--airframe titan-cobra): plane-side autotune from a tune hold at 100 m, home, land
