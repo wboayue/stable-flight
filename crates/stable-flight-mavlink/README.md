@@ -31,6 +31,10 @@ use stable_flight_mavlink::mavlink::common::MavType;
 let data = heartbeat(MavType::MAV_TYPE_QUADROTOR, true, ControlMode::Attitude);
 ```
 
+## Mission items
+
+`mission::MissionItem` is one step of a ground station's mission plan, read from a `MISSION_ITEM_INT` (`MissionItem::from_mavlink`) and written back (`to_mavlink`): takeoff, waypoint, land, return to launch, change speed, VTOL takeoff and land, transition, and land start. Positions stay latitude and longitude, altitudes above home or sea level as their frame says; whoever flies the plan places them. An item it can't read is an `ItemError`, whose `result()` is the `MISSION_ACK` that rejects the upload. The command and param table is in the rustdoc.
+
 ## Landed state
 
 Telemetry-only estimates, stateful but with no clock or I/O, so every caller derives them the same way:

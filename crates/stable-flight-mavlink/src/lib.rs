@@ -20,6 +20,9 @@
 //! controller's home (core [`Home`](stable_flight::home::Home)). They hold state across updates
 //! but, like the builders, no clock or I/O.
 //!
+//! [`mission`] reads a ground station's mission plan items from `MISSION_ITEM_INT` and writes
+//! them back.
+//!
 //! # Examples
 //!
 //! ```
@@ -40,6 +43,7 @@ pub use mavlink;
 mod geo;
 mod ground;
 mod land_detector;
+pub mod mission;
 mod saturation;
 mod state;
 #[cfg(any(test, feature = "testing"))]
