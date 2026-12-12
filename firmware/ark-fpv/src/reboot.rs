@@ -3,7 +3,8 @@
 //!
 //! An accepted request ([`request`]) waits [`RESTART_DELAY_MS`] for its reply to reach the
 //! companion; the flight task then restarts the board on its next tick ([`restart_if_due`]),
-//! unless it armed in the meantime. Only the link (`link-native`) makes requests.
+//! unless it armed in the meantime. Only the link (`link-native`) makes requests. Each restart
+//! first takes the board off the USB bus, so the host sees it unplug cleanly.
 //!
 //! A restart into DFU leaves a mark in an RTC backup register, which a reset keeps, then
 //! resets. The next boot
@@ -86,7 +87,22 @@ fn restart(to_bootloader: bool) -> ! {
     if to_bootloader {
         write_mark(DFU_MARK);
     }
+    detach_usb();
     SCB::sys_reset()
+}
+
+/// How long the board stays off the bus before it resets, for the host to see it go.
+#[cfg(feature = "link-native")]
+const USB_DETACH_MS: u32 = 50;
+
+/// Takes the board off the USB bus (soft disconnect: the D+ pull-up released) and waits
+/// [`USB_DETACH_MS`], so the host sees a clean unplug rather than a device gone mid-transfer.
+/// Reset mid-transfer, the board stayed off a macOS host's USB about once in 100 reboots under
+/// a bridge until replugged; detached first, it came back after all 300 (#852).
+#[cfg(feature = "link-native")]
+fn detach_usb() {
+    pac::USB_OTG_FS.dctl().modify(|w| w.set_sdis(true));
+    cortex_m::asm::delay(USB_DETACH_MS * 1_000 * crate::CYCLES_PER_US);
 }
 
 /// Enters the ROM DFU bootloader if the last boot asked to, and returns otherwise. Call first
