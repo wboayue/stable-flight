@@ -44,23 +44,43 @@ fw-bin features="": (fw-build features)
 # Flash over USB DFU, no hands on the board; exits 0 back up, 1 no DFU or a write failed, 2 not back (replug)
 fw-flash features="": (fw-bin features)
     #!/usr/bin/env bash
-    # A board running the firmware is asked into DFU (`fc_diag dfu`: through a running bridge,
-    # else on its USB port directly; failing both, the 1200-baud touch, which needs no protocol,
-    # so a host on another PROTOCOL_VERSION than the board still reaches it), flashed one 128 KB sector per dfu-util call, and booted by
-    # the watchdog its DFU entry armed (docs/findings/ark-fpv-dfu.md). A DFU entered with BOOT0
-    # arms no watchdog: after flashing, replug.
+    # A board running the firmware is asked into DFU (`fc_diag dfu`: through a running bridge, else
+    # on its USB port directly; failing both, the 1200-baud touch, which needs no protocol, so a
+    # host on another PROTOCOL_VERSION than the board still reaches it), flashed one 128 KB sector
+    # per dfu-util call, and booted by the watchdog its DFU entry armed
+    # (docs/findings/ark-fpv-dfu.md). A DFU entered with BOOT0 arms no watchdog: after flashing,
+    # replug.
     set -euo pipefail
     bin={{fw}}/{{fw_bin}}
     # One look, at most 3 s: dfu-util -l can hang while the device drops off USB. grep reads all
     # of it: `grep -q` stops at the match, and dfu-util's SIGPIPE then fails the pipeline.
     dfu_up() { perl -e 'alarm 3; exec @ARGV' dfu-util -l 2>/dev/null | grep "0483:df11" >/dev/null; }
-    # The board's USB port (macOS, Linux); empty when there's none.
-    board_port() { for p in /dev/cu.usbmodem* /dev/ttyACM*; do [ -e "$p" ] && { echo "$p"; return; }; done; true; }
+    # The board's USB port, found by its VID:PID (1209:0001), never another CDC device's: a touch
+    # there would reset that device. Empty when the board isn't on USB. awk reads to the end: an
+    # early exit would fail ioreg with SIGPIPE, and the pipeline with it.
+    board_port() {
+        if command -v ioreg >/dev/null; then
+            ioreg -r -c IOUSBHostDevice -l -w0 | awk '
+                /^\+-o/ { vid = ""; pid = "" }
+                /"idVendor" = / && vid == "" { vid = $NF }
+                /"idProduct" = / && pid == "" { pid = $NF }
+                /"IOCalloutDevice" = / && vid == 4617 && pid == 1 && !found { gsub(/"/, "", $NF); print $NF; found = 1 }'
+            return
+        fi
+        for p in /dev/ttyACM*; do
+            [ -e "$p" ] || continue
+            props=$(udevadm info -q property -n "$p" 2>/dev/null || true)
+            if grep -qx "ID_VENDOR_ID=1209" <<<"$props" && grep -qx "ID_MODEL_ID=0001" <<<"$props"; then
+                echo "$p"; return
+            fi
+        done
+    }
     # Waits up to $2 s for $1 to succeed; 1 if it never does.
     wait_for() {
         local end=$(( $(date +%s) + $2 ))
         until $1; do
             if [ $(date +%s) -ge $end ]; then return 1; fi
+            sleep 0.5
         done
     }
     firmware_up() { [ -n "$(board_port)" ]; }
