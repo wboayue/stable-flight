@@ -1,5 +1,5 @@
-//! A minimal HTTP server for the metadata QGC downloads and the flight controller's
-//! diagnostics: see [`serve`].
+//! A minimal HTTP server for the metadata QGC downloads, the flight controller's diagnostics,
+//! and the host's own routes: see `serve` and [`Routes`].
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -48,6 +48,34 @@ const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 5] = [
     ),
 ];
 
+/// A status line, such as `"200 OK"`, and a JSON body.
+pub type Response = (&'static str, Vec<u8>);
+
+/// Routes a host adds to the bridge's HTTP server ([`BridgeArgs::start`](crate::BridgeArgs::start)),
+/// answered on the server's thread, one request at a time.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight_bridge::http::{Response, Routes};
+///
+/// struct Status;
+///
+/// impl Routes for Status {
+///     fn route(&self, method: &str, path: &str, _query: &str) -> Option<Response> {
+///         (method == "GET" && path == "/status").then(|| ("200 OK", br#"{"ok":true}"#.to_vec()))
+///     }
+/// }
+///
+/// assert!(Status.route("GET", "/status", "").is_some());
+/// assert!(Status.route("GET", "/other", "").is_none());
+/// ```
+pub trait Routes: Send + 'static {
+    /// The response to `method` on `path`, with `query` the text after `?` (empty without one);
+    /// `None` leaves the request to the bridge's own routes, then `404`.
+    fn route(&self, method: &str, path: &str, query: &str) -> Option<Response>;
+}
+
 /// Serves `files` and, with `diagnostics`, the flight controller's diagnostics on `listener`
 /// from a thread of its own, one connection at a time, until the process exits. Every response
 /// is JSON and closes its connection.
@@ -61,6 +89,7 @@ const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 5] = [
 ///   timed out (its late reply could answer this one); `504` when the flight
 ///   controller doesn't reply in time. Serving one connection at a time keeps one request in
 ///   flight from here.
+/// - `routes`, the host's, answer before any of these.
 /// - Any other path is `404`, and a listed path with another method `405`.
 ///
 /// Every error's body is `{"error": "<why>"}`.
@@ -68,6 +97,7 @@ pub(crate) fn serve(
     listener: TcpListener,
     files: Files,
     diagnostics: Option<DiagnosticsClient>,
+    routes: Option<Box<dyn Routes>>,
 ) -> io::Result<JoinHandle<()>> {
     let files = Arc::new(files);
     thread::Builder::new()
@@ -76,7 +106,12 @@ pub(crate) fn serve(
             for stream in listener.incoming() {
                 match stream {
                     Ok(stream) => {
-                        if let Err(e) = respond(stream, &files, diagnostics.as_ref()) {
+                        let served = Served {
+                            files: &files,
+                            diagnostics: diagnostics.as_ref(),
+                            routes: routes.as_deref(),
+                        };
+                        if let Err(e) = respond(stream, &served) {
                             debug!("HTTP request failed: {e}");
                         }
                     }
@@ -86,12 +121,15 @@ pub(crate) fn serve(
         })
 }
 
-/// Reads one request from `stream` and answers it from `files` or `diagnostics`.
-fn respond(
-    stream: TcpStream,
-    files: &[(String, Vec<u8>)],
-    diagnostics: Option<&DiagnosticsClient>,
-) -> io::Result<()> {
+/// What the server answers from.
+struct Served<'a> {
+    files: &'a [(String, Vec<u8>)],
+    diagnostics: Option<&'a DiagnosticsClient>,
+    routes: Option<&'a dyn Routes>,
+}
+
+/// Reads one request from `stream` and answers it from `served`.
+fn respond(stream: TcpStream, served: &Served<'_>) -> io::Result<()> {
     stream.set_read_timeout(Some(CLIENT_TIMEOUT))?;
     stream.set_write_timeout(Some(CLIENT_TIMEOUT))?;
     let mut reader = BufReader::new(stream.take(MAX_REQUEST_HEAD));
@@ -104,8 +142,9 @@ fn respond(
     }
 
     let mut parts = request_line.split_whitespace();
-    let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-    let (status, body) = route(method, path, files, diagnostics);
+    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let (status, body) = route(method, path, query, served);
     debug!("HTTP {method} {path}: {status}");
 
     let mut stream = reader.into_inner().into_inner();
@@ -118,14 +157,15 @@ fn respond(
     stream.flush()
 }
 
-/// The status line and body for `method` on `path`.
-fn route(
-    method: &str,
-    path: &str,
-    files: &[(String, Vec<u8>)],
-    diagnostics: Option<&DiagnosticsClient>,
-) -> (&'static str, Vec<u8>) {
-    if let Some(client) = diagnostics
+/// The status line and body for `method` on `path`, with `query` after its `?`.
+fn route(method: &str, path: &str, query: &str, served: &Served<'_>) -> Response {
+    if let Some(response) = served
+        .routes
+        .and_then(|routes| routes.route(method, path, query))
+    {
+        return response;
+    }
+    if let Some(client) = served.diagnostics
         && let Some(&(_, takes, request)) = DIAGNOSTICS_ROUTES.iter().find(|r| r.0 == path)
     {
         if method != takes {
@@ -136,25 +176,25 @@ fn route(
     if method != "GET" {
         return method_not_allowed("GET");
     }
-    match files.iter().find(|(p, _)| p == path) {
+    match served.files.iter().find(|(p, _)| p == path) {
         Some((_, body)) => ("200 OK", body.clone()),
         None => ("404 Not Found", error_body(&format!("no {path} here"))),
     }
 }
 
 /// `405`, saying which method the path takes.
-fn method_not_allowed(takes: &str) -> (&'static str, Vec<u8>) {
+pub fn method_not_allowed(takes: &str) -> Response {
     let why = format!("this path takes {takes}");
     ("405 Method Not Allowed", error_body(&why))
 }
 
-/// `{"error": "<why>"}`.
-fn error_body(why: &str) -> Vec<u8> {
+/// `{"error": "<why>"}`, the body of every error response.
+pub fn error_body(why: &str) -> Vec<u8> {
     serde_json::json!({ "error": why }).to_string().into_bytes()
 }
 
 /// The status line and JSON body for a diagnostics answer.
-fn diagnostics_response(answer: DiagnosticsAnswer) -> (&'static str, Vec<u8>) {
+fn diagnostics_response(answer: DiagnosticsAnswer) -> Response {
     let error = match answer {
         // A reply has no map keys or other shape JSON can't hold, so it always serializes.
         Ok(reply) => return ("200 OK", serde_json::to_vec(&reply).unwrap_or_default()),

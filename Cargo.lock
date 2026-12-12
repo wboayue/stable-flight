@@ -1503,11 +1503,9 @@ dependencies = [
  "assert2",
  "clap",
  "crc",
- "env_logger",
  "log",
  "mavlink",
  "serde_json",
- "serialport",
  "stable-flight",
  "stable-flight-link",
  "stable-flight-mavlink",
@@ -1551,6 +1549,24 @@ dependencies = [
  "assert2",
  "mavlink",
  "stable-flight",
+ "thiserror",
+]
+
+[[package]]
+name = "stable-flight-pilot"
+version = "0.3.0"
+dependencies = [
+ "assert2",
+ "clap",
+ "env_logger",
+ "log",
+ "serde",
+ "serde_json",
+ "serialport",
+ "signal-hook",
+ "stable-flight-bridge",
+ "stable-flight-link",
+ "stable-flight-mavlink",
  "thiserror",
 ]
 

@@ -28,42 +28,51 @@ use crate::vehicle::VehicleKind;
 #[cfg(test)]
 mod tests;
 
-/// Identity and timing of a [`Bridge`].
+/// Identity and timing of the bridge a [`Pump`](crate::Pump) serves the ground station through.
+///
+/// # Examples
+///
+/// ```
+/// use stable_flight_bridge::{BridgeConfig, VehicleKind};
+///
+/// let config = BridgeConfig { vehicle: VehicleKind::Tailsitter, ..BridgeConfig::default() };
+/// assert_eq!((config.system_id, config.component_id), (1, 1));
+/// ```
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct BridgeConfig {
+pub struct BridgeConfig {
     /// MAVLink system id the flight controller appears as.
-    pub(crate) system_id: u8,
+    pub system_id: u8,
     /// MAVLink component id the flight controller appears as.
-    pub(crate) component_id: u8,
+    pub component_id: u8,
     /// The vehicle the ground station sees: its heartbeat type, VTOL state and transitions,
     /// and the frame its attitude is shown in.
-    pub(crate) vehicle: VehicleKind,
+    pub vehicle: VehicleKind,
     /// How long after its last heartbeat the flight controller counts as gone.
-    pub(crate) fc_timeout: Duration,
+    pub fc_timeout: Duration,
     /// Interval between `HEARTBEAT`s to the ground station.
-    pub(crate) heartbeat_interval: Duration,
+    pub heartbeat_interval: Duration,
     /// Where local position sits on the earth; `None` sends no global position or home.
-    pub(crate) earth: Option<FlatEarth>,
+    pub earth: Option<FlatEarth>,
     /// Interval between attitude, position, and `VFR_HUD` messages.
-    pub(crate) state_interval: Duration,
+    pub state_interval: Duration,
     /// Interval between `HOME_POSITION`s and `EXTENDED_SYS_STATE`s, which also go out on change.
-    pub(crate) slow_interval: Duration,
+    pub slow_interval: Duration,
     /// Where the param metadata is served, for `COMPONENT_METADATA`; `None` serves none.
-    pub(crate) metadata: Option<ComponentMetadata>,
+    pub metadata: Option<ComponentMetadata>,
     /// How long after its last message the ground station counts as gone.
-    pub(crate) gcs_timeout: Duration,
+    pub gcs_timeout: Duration,
     /// Interval between `Control::Heartbeat`s to the flight controller, which keep its link
     /// fresh while the ground station is alive.
-    pub(crate) link_heartbeat_interval: Duration,
+    pub link_heartbeat_interval: Duration,
     /// How long an arm or disarm may go unconfirmed by the flight controller's heartbeat before
     /// it is acked `FAILED`; under QGC's 1.2 s wait.
-    pub(crate) arm_ack_timeout: Duration,
+    pub arm_ack_timeout: Duration,
     /// Speed cap, in m/s, for position targets from offboard apps, which carry none.
-    pub(crate) offboard_speed_mps: f32,
+    pub offboard_speed_mps: f32,
     /// What the joystick's throttle means.
-    pub(crate) throttle: ThrottleMode,
+    pub throttle: ThrottleMode,
     /// How long a diagnostics request may wait for the flight controller's reply.
-    pub(crate) diagnostics_timeout: Duration,
+    pub diagnostics_timeout: Duration,
 }
 
 impl Default for BridgeConfig {
@@ -319,7 +328,7 @@ impl Bridge {
     }
 
     /// Whether the ground station was heard from within `gcs_timeout` of `now`.
-    fn gcs_alive(&self, now: Instant) -> bool {
+    pub(crate) fn gcs_alive(&self, now: Instant) -> bool {
         heard_within(self.gcs_last_seen, now, self.gcs_timeout)
     }
 

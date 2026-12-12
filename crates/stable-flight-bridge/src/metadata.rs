@@ -126,7 +126,7 @@ impl MetadataFiles {
 
 /// `COMPONENT_METADATA`'s payload: where the general metadata file is, and its CRC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ComponentMetadata {
+pub struct ComponentMetadata {
     /// The URI, NUL-padded, as the message's `uri` field.
     pub(crate) uri: [u8; MAX_URI_LEN],
     pub(crate) crc: u32,
@@ -170,10 +170,10 @@ pub(crate) fn base_url(http_bind: &str, http_url: Option<&str>) -> Result<String
     }
 }
 
-/// Returned by [`base_url`]: the server listens on every interface, so its address isn't one
+/// Returned by `base_url`: the server listens on every interface, so its address isn't one
 /// QGC can fetch from.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct UnreachableUrl(pub(crate) String);
+pub struct UnreachableUrl(pub(crate) String);
 
 impl fmt::Display for UnreachableUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -188,10 +188,10 @@ impl fmt::Display for UnreachableUrl {
 
 impl std::error::Error for UnreachableUrl {}
 
-/// Returned by [`MetadataFiles::build`]: the general file's URI is longer than
+/// Returned by `MetadataFiles::build`: the general file's URI is longer than
 /// `COMPONENT_METADATA`'s 100 bytes. Use a shorter `--http-url`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct UriTooLong(pub(crate) String);
+pub struct UriTooLong(pub(crate) String);
 
 impl fmt::Display for UriTooLong {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

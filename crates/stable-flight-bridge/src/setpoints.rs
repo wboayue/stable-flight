@@ -77,7 +77,7 @@ pub(crate) struct SetpointService {
 
 /// What a ground station's `MANUAL_CONTROL` throttle (z) means; `--throttle`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
-pub(crate) enum ThrottleMode {
+pub enum ThrottleMode {
     /// A climb rate: centered holds the height (`ControlInput::AltitudeHold`). For a sprung
     /// stick, as QGC's virtual joystick's is by default (`virtualJoystickAutoCenterThrottle`).
     #[default]
