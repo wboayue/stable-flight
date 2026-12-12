@@ -69,11 +69,11 @@ pub enum SpeedKind {
 /// |---|---|---|
 /// | `NAV_TAKEOFF` | [`Takeoff`](Self::Takeoff) | 4 heading, x/y (0, 0: where it is), z |
 /// | `NAV_WAYPOINT` | [`Waypoint`](Self::Waypoint) | 1 hold, 2 acceptance radius (0: default), 4 heading, x/y, z |
-/// | `NAV_LAND` | [`Land`](Self::Land) | 4 heading, x/y (0, 0: where it is) |
+/// | `NAV_LAND` | [`Land`](Self::Land) | 4 heading, x/y (0, 0: where it is), z |
 /// | `NAV_RETURN_TO_LAUNCH` | [`ReturnToLaunch`](Self::ReturnToLaunch) | none |
 /// | `DO_CHANGE_SPEED` | [`ChangeSpeed`](Self::ChangeSpeed) | 1 kind, 2 speed (negative: unchanged) |
 /// | `NAV_VTOL_TAKEOFF` | [`VtolTakeoff`](Self::VtolTakeoff) | 4 heading, x/y (0, 0: where it is), z |
-/// | `NAV_VTOL_LAND` | [`VtolLand`](Self::VtolLand) | 4 heading, x/y (0, 0: where it is) |
+/// | `NAV_VTOL_LAND` | [`VtolLand`](Self::VtolLand) | 4 heading, x/y (0, 0: where it is), z |
 /// | `DO_VTOL_TRANSITION` | [`Transition`](Self::Transition) | 1 state (3 copter, 4 plane) |
 /// | `DO_LAND_START` | [`LandStart`](Self::LandStart) | none |
 ///
@@ -132,6 +132,9 @@ pub enum MissionItem {
     Land {
         /// Where to land; `None` lands where the vehicle is.
         at: Option<GlobalPoint>,
+        /// The ground's altitude there, as the ground station gave it; the vehicle descends until
+        /// it touches down, wherever that is.
+        altitude: Altitude,
         /// Heading to hold, in degrees from north.
         heading_deg: Option<f32>,
     },
@@ -157,6 +160,9 @@ pub enum MissionItem {
     VtolLand {
         /// Where to land; `None` lands where the vehicle is.
         at: Option<GlobalPoint>,
+        /// The ground's altitude there, as the ground station gave it; the vehicle descends until
+        /// it touches down, wherever that is.
+        altitude: Altitude,
         /// Heading to hold, in degrees from north.
         heading_deg: Option<f32>,
     },
@@ -233,13 +239,11 @@ impl MissionItem {
                     .then_some(data.param2),
                 heading_deg: heading(data.param4),
             },
-            C::MAV_CMD_NAV_LAND => {
-                altitude_frame(data.frame)?;
-                MissionItem::Land {
-                    at: optional_point(data)?,
-                    heading_deg: heading(data.param4),
-                }
-            }
+            C::MAV_CMD_NAV_LAND => MissionItem::Land {
+                at: optional_point(data)?,
+                altitude: altitude(data)?,
+                heading_deg: heading(data.param4),
+            },
             C::MAV_CMD_NAV_RETURN_TO_LAUNCH => MissionItem::ReturnToLaunch,
             C::MAV_CMD_DO_CHANGE_SPEED => MissionItem::ChangeSpeed {
                 kind: speed_kind(data.param1)?,
@@ -250,13 +254,11 @@ impl MissionItem {
                 altitude: altitude(data)?,
                 heading_deg: heading(data.param4),
             },
-            C::MAV_CMD_NAV_VTOL_LAND => {
-                altitude_frame(data.frame)?;
-                MissionItem::VtolLand {
-                    at: optional_point(data)?,
-                    heading_deg: heading(data.param4),
-                }
-            }
+            C::MAV_CMD_NAV_VTOL_LAND => MissionItem::VtolLand {
+                at: optional_point(data)?,
+                altitude: altitude(data)?,
+                heading_deg: heading(data.param4),
+            },
             C::MAV_CMD_DO_VTOL_TRANSITION => MissionItem::Transition(regime(data.param1)?),
             C::MAV_CMD_DO_LAND_START => MissionItem::LandStart,
             command => return Err(ItemError::Unsupported(command)),
@@ -299,9 +301,13 @@ impl MissionItem {
                 data.param2 = acceptance_radius_m.unwrap_or(0.0);
                 data.param4 = heading_deg.unwrap_or(f32::NAN);
             }
-            MissionItem::Land { at, heading_deg } => {
+            MissionItem::Land {
+                at,
+                altitude,
+                heading_deg,
+            } => {
                 data.command = C::MAV_CMD_NAV_LAND;
-                place(&mut data, at, GROUND);
+                place(&mut data, at, altitude);
                 data.param4 = heading_deg.unwrap_or(f32::NAN);
             }
             MissionItem::ReturnToLaunch => data.command = C::MAV_CMD_NAV_RETURN_TO_LAUNCH,
@@ -324,9 +330,13 @@ impl MissionItem {
                 place(&mut data, at, altitude);
                 data.param4 = heading_deg.unwrap_or(f32::NAN);
             }
-            MissionItem::VtolLand { at, heading_deg } => {
+            MissionItem::VtolLand {
+                at,
+                altitude,
+                heading_deg,
+            } => {
                 data.command = C::MAV_CMD_NAV_VTOL_LAND;
-                place(&mut data, at, GROUND);
+                place(&mut data, at, altitude);
                 data.param4 = heading_deg.unwrap_or(f32::NAN);
             }
             MissionItem::Transition(regime) => {
@@ -342,12 +352,6 @@ impl MissionItem {
         data
     }
 }
-
-/// A landing's altitude when written back: the ground under home.
-const GROUND: Altitude = Altitude {
-    up_m: 0.0,
-    frame: AltitudeFrame::AboveHome,
-};
 
 /// The position in `data`'s `x` and `y`; `None` for (0, 0), which means where the vehicle is.
 fn optional_point(data: &MISSION_ITEM_INT_DATA) -> Result<Option<GlobalPoint>, ItemError> {
