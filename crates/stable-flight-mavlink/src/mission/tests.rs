@@ -80,6 +80,7 @@ fn reads_each_command_it_flies() {
             item(C::MAV_CMD_NAV_LAND),
             MissionItem::Land {
                 at: Some(POINT),
+                altitude: RELATIVE_20M,
                 heading_deg: None,
             },
         ),
@@ -110,6 +111,7 @@ fn reads_each_command_it_flies() {
             item(C::MAV_CMD_NAV_VTOL_LAND),
             MissionItem::VtolLand {
                 at: Some(POINT),
+                altitude: RELATIVE_20M,
                 heading_deg: None,
             },
         ),
@@ -161,6 +163,7 @@ fn reads_the_optional_fields_as_their_defaults() {
             },
             MissionItem::Land {
                 at: None,
+                altitude: RELATIVE_20M,
                 heading_deg: None,
             },
         ),
@@ -369,6 +372,14 @@ fn rejects_what_it_cannot_fly_with_the_ack_that_says_why() {
             R::MAV_MISSION_INVALID_PARAM1,
         ),
         (
+            "infinite hold",
+            MISSION_ITEM_INT_DATA {
+                param1: f32::INFINITY,
+                ..item(C::MAV_CMD_NAV_WAYPOINT)
+            },
+            R::MAV_MISSION_INVALID_PARAM1,
+        ),
+        (
             "NaN hold",
             MISSION_ITEM_INT_DATA {
                 param1: f32::NAN,
@@ -442,7 +453,8 @@ fn writes_back_what_it_reads() {
             ..item(C::MAV_CMD_NAV_WAYPOINT)
         },
         MISSION_ITEM_INT_DATA {
-            z: 0.0,
+            z: 25.0,
+            frame: MavFrame::MAV_FRAME_GLOBAL,
             ..item(C::MAV_CMD_NAV_LAND)
         },
         unplaced(C::MAV_CMD_NAV_RETURN_TO_LAUNCH, 0.0, 0.0),
@@ -451,10 +463,7 @@ fn writes_back_what_it_reads() {
         unplaced(C::MAV_CMD_DO_CHANGE_SPEED, 2.0, -1.0),
         unplaced(C::MAV_CMD_DO_CHANGE_SPEED, 3.0, 1.0),
         item(C::MAV_CMD_NAV_VTOL_TAKEOFF),
-        MISSION_ITEM_INT_DATA {
-            z: 0.0,
-            ..item(C::MAV_CMD_NAV_VTOL_LAND)
-        },
+        item(C::MAV_CMD_NAV_VTOL_LAND),
         unplaced(C::MAV_CMD_DO_VTOL_TRANSITION, 3.0, 0.0),
         unplaced(C::MAV_CMD_DO_VTOL_TRANSITION, 4.0, 0.0),
         unplaced(C::MAV_CMD_DO_LAND_START, 0.0, 0.0),
@@ -476,5 +485,6 @@ fn writes_back_what_it_reads() {
             data.command
         );
         check!(written.frame == data.frame, "{:?}", data.command);
+        check!(written.z == data.z, "{:?}", data.command);
     }
 }
