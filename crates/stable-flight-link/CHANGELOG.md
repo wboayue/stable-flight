@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `-dirty`.
 - `DiagnosticsRequest::RawSensors` and `DiagnosticsReply::RawSensors` (#132): the sensors' newest
   readings before calibration (magnetometer in its own axes, accelerometer before its offset,
-  barometer's height above boot before the estimator), for calibrations a companion fits and
-  bench checks.
+  barometer's height above boot before the estimator, and the GNSS receiver's newest solution
+  (#129)), for calibrations a companion fits and bench checks.
 - `stream` (#155, #216): frames over a byte stream. `FrameReader` collects bytes into whole
   frames at each `0x00`, dropping and counting a run past `MAX_FRAME_LEN` and resyncing at the
   next delimiter. `FrameQueues` splits into the flight task's `QueueRx`/`QueueTx` (a `Link`) and
@@ -61,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `PROTOCOL_VERSION` 20 (#828): `AutotuneProgress::Refused` carries core's
   `StartError::NoProbeBuffer`, the answer of a flight controller with no probe buffer lent.
   `autotune::serve`'s host lends one to its `FlightLoop` (`FlightLoop::lend_probe_buffer`).
+- **Breaking:** `PROTOCOL_VERSION` 21 (#129): `RawSensors::gnss`.
 - **Breaking:** `Downlink::Heartbeat` carries `home` (#722), which `LinkPublisher` keeps on the
   flight controller from the latest arming (core `HomeTracker`), so a companion restarted in
   flight has the takeoff point; `PROTOCOL_VERSION` 16.

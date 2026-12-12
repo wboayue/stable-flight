@@ -14,13 +14,16 @@ SPI1 samples at 1 kHz, its data-ready interrupt reads each sample, and every fou
 tick on the four's mean. The barometer (BMP388 on I2C2, `src/baro.rs`) and magnetometer
 (IIS2MDC on I2C4, `src/mag.rs`) read at 50 Hz over DMA, each transfer failing after 10 ms; a
 timeout or three failed reads in a row clear the bus and restart the chip
-(`src/i2c_recovery.rs`); the motors are placeholders
+(`src/i2c_recovery.rs`). The GNSS receiver (an ARK SAM GPS on the GPS port, USART1 at 9600 baud,
+`src/gnss.rs`) is set up at each boot for NAV-PVT at 5 Hz and read over DMA; no solution for 2 s
+sets it up again. Each solution reaches the estimator with its age (the receiver's lag plus its
+wait for the tick); the motors are placeholders
 (`src/stub.rs`); the companion link runs over USB (`link-native`, the default):
 
 | Component | Now | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/stable-flight/milestone/3)) |
 |---|---|---|
 | Commander | `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/stable-flight/issues/134)) |
-| State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU (SPI1), barometer (I2C2), and magnetometer (I2C4) | all of them checked together ([#133](https://github.com/wboayue/stable-flight/issues/133)) |
+| State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU (SPI1), barometer (I2C2), magnetometer (I2C4), and GNSS (USART1) | all of them checked together ([#133](https://github.com/wboayue/stable-flight/issues/133)) |
 | Actuator | `NullActuator`: discards motor commands | ESC output (PWM/DShot) |
 | Telemetry | `LinkPublisher` over USB: heartbeat 5 Hz, state and output 50 Hz, record 10 Hz. Without `link-native`, `()` | |
 
@@ -133,7 +136,8 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
 
 1. The board boots to blue (LEDs below).
 2. `just fc-diag health` exits 0: FlightLoop near 250 Hz with no overruns, Imu near 1000 Hz,
-   Baro and Mag near 50 Hz, `Spi(1)`, `I2c(2)`, and `I2c(4)` with no errors, and the firmware
+   Baro and Mag near 50 Hz, `Spi(1)`, `I2c(2)`, and `I2c(4)` with no errors (with a GPS
+   attached, Gnss near 5 Hz and `Uart(1)` with no errors), and the firmware
    version is the commit under test (its first 10 hex digits, `-dirty` when built with
    uncommitted changes).
 3. IMU: board flat and still, roll and pitch read within 2° of level (a `--log` flight log
@@ -148,6 +152,10 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
    `just fc-diag health` shows Baro and Mag back near 50 Hz with 1 slip each (a restart), a
    longest run near 10 000 µs (the timed-out read), and `I2c(2)` and `I2c(4)` with 1 error each.
    Reflash the default build after.
+7. GNSS, outdoors with an ARK SAM GPS on the GPS port and open sky: within about a minute of
+   power, `just fc-diag raw` reads a 3D fix with 8 or more satellites and a horizontal accuracy
+   under 3 m, and `just fc-diag health` shows `gnss` at 5 Hz. Held still, the position wanders
+   a few meters, well past the accuracy it reports ([measured](../../docs/hardware/ark-sam-gps.md#measured)).
 
 ### Magnetometer calibration
 
