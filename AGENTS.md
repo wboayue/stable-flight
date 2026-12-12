@@ -346,7 +346,12 @@ file takes the level of its row; a new file takes its module's.
   [#820](https://github.com/wboayue/stable-flight/issues/820), planned; until then the ark-fpv
   README's LED bench check) on the PR's head before it merges, and the PR body records it; a new
   driver adds its check to it. Host checks don't show the board boots: #825 passed them all and
-  the board stayed dark (#829). A board that misbehaves without a probe:
+  the board stayed dark (#829). An agent flashes the board itself with `just fw-flash` while it
+  runs firmware (DFU by the link's request, else a 1200-baud touch of its port; disarmed, and
+  no bridge holding the port); only a board that doesn't (dark, no USB device) needs the
+  maintainer for BOOT0. One agent uses the board at a time: a builder asks main first
+  ([build-issue](.claude/skills/build-issue/SKILL.md)), and whoever flashes says what it runs
+  after. A board that misbehaves without a probe:
   [`.claude/skills/board-debug`](.claude/skills/board-debug/SKILL.md).
 - **Before any simulator run, or reading one's CSV or log, follow
   [`.claude/skills/flight-check`](.claude/skills/flight-check/SKILL.md):** scripted runs,

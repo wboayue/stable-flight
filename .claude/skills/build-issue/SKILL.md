@@ -43,6 +43,8 @@ Whoever spawned you is "main": it runs simulator flights, spawns the verifier, a
   everything else, then report the exact commands: built binaries, script, `watch_run` limits,
   what to read from the recording, and whether someone must be at a ground station or the
   sticks.
+- **Board:** one agent uses the ARK FPV at a time. Ask main before `just fw-flash`, `fc_diag
+  --serial`, or anything else on its USB port, and report what firmware it runs after.
 - **No verifier, no merge:** main spawns the verifier (verify-pr) and merges (merge-pr).
 
 ## Report
