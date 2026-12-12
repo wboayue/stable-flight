@@ -14,4 +14,5 @@ source, sends the flight controller control (heartbeats, commands, arm, regime);
 autotune, and diagnostics pass from any. For agents: `GET /status` and `GET /events?since=<seq>`
 on the bridge's HTTP server, `--json` events on stdout (connected, lost, armed, mode, landed,
 link failsafe, source), `--log` flight logs as the bridge wrote them, and a clean SIGTERM (exit 0,
-flight log flushed, the vehicle left to its link failsafe; exit 1 when it can't start).
+flight log flushed, the vehicle left to its link failsafe; exit 1 when it can't start, 3 on a
+second signal).

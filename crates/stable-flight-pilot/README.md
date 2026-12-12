@@ -52,6 +52,7 @@ SIGTERM or SIGINT (Ctrl-C) stops the pilot after its current pass: it flushes th
 | 0 | stopped by SIGTERM or SIGINT |
 | 1 | couldn't start: the link, the ground station connection, the HTTP server, the flight log, or the signal handlers (stderr says which) |
 | 2 | a malformed command line |
+| 3 | a second SIGTERM or SIGINT before the first one's stop finished: stopped at once, the flight log not flushed |
 
 ## Running against SITL
 

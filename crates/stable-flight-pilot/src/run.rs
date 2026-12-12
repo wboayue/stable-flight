@@ -29,6 +29,9 @@ pub const EXIT_STOPPED: u8 = 0;
 /// Exit status when the pilot couldn't start: the link, the ground station connection, the HTTP
 /// server, the flight log, or the signal handlers. clap exits 2 for a malformed command line.
 pub const EXIT_START_FAILED: u8 = 1;
+/// Exit status after a second SIGTERM or SIGINT before the first one's stop finished: at once,
+/// the flight log not flushed.
+pub const EXIT_FORCED: u8 = 3;
 
 /// The companion's one program: owns the flight controller's link and hosts the ground-station
 /// bridge on it.
@@ -37,7 +40,8 @@ pub const EXIT_START_FAILED: u8 = 1;
     version,
     after_help = "Routes: GET /status, GET /events?since=<seq>, /diagnostics/* on --http-bind.\n\
                   Exit status: 0 stopped by SIGTERM or SIGINT (the vehicle left to its link \
-                  failsafe), 1 couldn't start, 2 a malformed command line."
+                  failsafe), 1 couldn't start, 2 a malformed command line, 3 a second signal \
+                  stopped it at once."
 )]
 pub struct Args {
     /// The flight controller's link: `serial:<path>:<baud>` (the board's USB port, e.g.
@@ -116,6 +120,14 @@ pub fn run(args: &Args) -> ExitCode {
 fn serve(args: &Args) -> Result<(), RunError> {
     let stop = Arc::new(AtomicBool::new(false));
     for signal in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+        // Registered first, so it sees the flag the first signal set: a pilot stuck in a pass
+        // still dies on a second signal, never needing SIGKILL.
+        signal_hook::flag::register_conditional_shutdown(
+            signal,
+            i32::from(EXIT_FORCED),
+            Arc::clone(&stop),
+        )
+        .map_err(RunError::Signals)?;
         signal_hook::flag::register(signal, Arc::clone(&stop)).map_err(RunError::Signals)?;
     }
 
