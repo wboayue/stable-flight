@@ -13,7 +13,7 @@
 //!
 //! ```text
 //! cargo run -p stable-flight-sitl-realflight --example tailsitter-companion-realflight
-//! cargo run -p stable-flight-bridge -- --vehicle-type tailsitter   # in a second terminal
+//! cargo run -p stable-flight-pilot -- --vehicle-type tailsitter   # in a second terminal
 //! ```
 
 use std::time::Duration;

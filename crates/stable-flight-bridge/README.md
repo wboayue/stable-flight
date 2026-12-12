@@ -6,7 +6,7 @@
 [![Documentation](https://docs.rs/stable-flight-bridge/badge.svg)](https://docs.rs/stable-flight-bridge)
 [![Coverage Status](https://coveralls.io/repos/github/wboayue/stable-flight/badge.svg?branch=main)](https://coveralls.io/github/wboayue/stable-flight?branch=main)
 
-Companion-computer bridge for a [Stable Flight](https://github.com/wboayue/stable-flight) flight controller. It speaks the flight controller's native link ([`stable-flight-link`](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-link)) on one side and MAVLink v2 on the other, presenting the flight controller to a ground station such as QGroundControl as MAVLink system 1, component 1. It translates and never decides: arming, failsafe, and param validation stay on the flight controller. Design: [`docs/architecture/link.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/link.md#link).
+Ground-station service for a [Stable Flight](https://github.com/wboayue/stable-flight) flight controller. It speaks the flight controller's native link ([`stable-flight-link`](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-link)) on one side and MAVLink v2 on the other, presenting the flight controller to a ground station such as QGroundControl as MAVLink system 1, component 1. It translates and never decides: arming, failsafe, and param validation stay on the flight controller. [`stable-flight-pilot`](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-pilot) runs it. Design: [`docs/architecture/link.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/link.md#link).
 
 ## Status
 
@@ -33,7 +33,7 @@ QGC connects, lists and edits params, shows attitude, position, home, and the la
 
 Only messages addressed to system 1 / component 1 (or broadcast) are handled. Fly from one source at a time: a joystick and an offboard app sending at once both go through, and the last message wins.
 
-While the ground station is alive (any message within 3 s; QGC also heartbeats at 1 Hz) and the flight controller is too, the bridge sends `Control::Heartbeat` to the flight controller at 5 Hz. That keeps a link-fed flight controller's commander fresh, and losing QGC, or the bridge itself, lets its failsafe hold position ([`copter-companion-realflight`](https://github.com/wboayue/stable-flight/blob/main/crates/stable-flight-sitl-realflight/examples/copter-companion-realflight.rs)). Telemetry goes out only while the flight controller is alive, and starts over (no stale state) when it comes back; home is the flight controller's, so it survives a restart of either. The payloads, home, and landed-state rules are [`stable-flight-mavlink`](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-mavlink)'s.
+While the ground station is alive (any message within 3 s; QGC also heartbeats at 1 Hz) and the flight controller is too, the bridge sends `Control::Heartbeat` to the flight controller at 5 Hz; the pilot passes it, and the bridge's arm, regime, and commands, only while the bridge is its active source. That keeps a link-fed flight controller's commander fresh, and losing QGC, or the bridge itself, lets its failsafe hold position ([`copter-companion-realflight`](https://github.com/wboayue/stable-flight/blob/main/crates/stable-flight-sitl-realflight/examples/copter-companion-realflight.rs)). Telemetry goes out only while the flight controller is alive, and starts over (no stale state) when it comes back; home is the flight controller's, so it survives a restart of either. The payloads, home, and landed-state rules are [`stable-flight-mavlink`](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-mavlink)'s.
 
 ## Autotune from QGC
 
@@ -71,96 +71,8 @@ curl -s http://127.0.0.1:14580/diagnostics/health
 curl -s -X POST http://127.0.0.1:14580/diagnostics/reboot
 ```
 
-## Running against SITL
+## Running
 
-On one machine (a laptop), flight controller and bridge over UDP on localhost (the defaults on both sides, the same as `--link udp:127.0.0.1:14561,127.0.0.1:14560`):
+The bridge is a library: [`stable-flight-pilot`](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-pilot), the companion's program, owns the flight controller's link and hosts it as its `gcs` service, with the same command-line options (`BridgeArgs`). Running against SITL or a board, on a Raspberry Pi, and the options: the [pilot README](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-pilot#readme).
 
-```bash
-just fly-manual    # flight controller in RealFlight: link on 127.0.0.1:14560 (fly-auto, capture too)
-just bridge        # link on 127.0.0.1:14561, MAVLink to QGC on 127.0.0.1:14550
-```
-
-Open QGroundControl; it listens on UDP 14550 and connects on the first heartbeat. Params appear on the vehicle setup Parameters page; the vehicle shows on the map at `--origin`.
-
-For an autotune from QGC, follow the [guide](https://github.com/wboayue/stable-flight/blob/main/docs/tuning/copter-autotune-qgc.md); `just link-pilot --autotune` flies the same run without QGC, starting it after the hover and landing when it ends.
-
-For a VTOL, name it: `just fly-tailsitter-companion` with `just bridge --vehicle-type tailsitter` flies the eXplora from QGC, transitions included (`--vehicle-type quadplane` for the Titan Cobra or the Alia 250).
-
-## Running against a board over USB
-
-The [ARK FPV firmware](https://github.com/wboayue/stable-flight/tree/main/firmware/ark-fpv) speaks the link over its USB port, a CDC-ACM serial device (`1209:0001`). Name the port with `--link serial:<path>:<baud>`; USB-CDC ignores the baud rate, so any value works:
-
-```bash
-just bridge --link serial:/dev/ttyACM0:921600            # Linux
-ls /dev/cu.usbmodem*                                      # macOS: find the port
-just bridge --link serial:/dev/cu.usbmodem14101:921600   # macOS
-```
-
-The board starts in its failsafe hold and takes commands once the bridge's heartbeats reach it. If the port goes away (the board unplugged or reset), the bridge logs a link receive error and reopens the same path every 0.5 s; one that isn't there at startup stops the bridge.
-
-### On a Raspberry Pi
-
-A udev rule gives the board a stable name and lets the bridge's user open it without root (Linux numbers `ttyACM*` in plug order):
-
-```text
-# /etc/udev/rules.d/99-stable-flight.rules
-SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", SYMLINK+="stable-flight", MODE="0660", GROUP="dialout"
-```
-
-`sudo udevadm control --reload && sudo udevadm trigger`, replug, and the board is `/dev/stable-flight`. Build the bridge on the Pi (`cargo build --release -p stable-flight-bridge`, copied to `/usr/local/bin`) and run it as a service that restarts until the board is there:
-
-```ini
-# /etc/systemd/system/stable-flight-bridge.service
-[Unit]
-Description=Stable Flight bridge
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-User=pi
-ExecStart=/usr/local/bin/stable-flight-bridge --link serial:/dev/stable-flight:921600 --gcs udpout:192.168.1.20:14550 --http-bind 0.0.0.0:14580 --http-url http://192.168.1.30:14580
-Restart=always
-RestartSec=1
-
-[Install]
-WantedBy=multi-user.target
-```
-
-`sudo systemctl enable --now stable-flight-bridge`; `journalctl -u stable-flight-bridge -f` shows its log. Here QGC runs at 192.168.1.20 and the Pi is 192.168.1.30 (see [Param metadata](#param-metadata) for the HTTP addresses).
-
-## Options
-
-```text
---link <ADDR>        the flight controller's link: serial:<path>:<baud>
-                     (a serial port, e.g. the board's USB) or
-                     udp:<bind>,<peer>; not with --link-bind or --link-peer
-                                                  [default: udp:LINK_BIND,LINK_PEER]
---link-bind <ADDR>   local UDP link address       [default: 127.0.0.1:14561]
---link-peer <ADDR>   flight controller's UDP address [default: 127.0.0.1:14560]
---gcs <ADDR>         ground station, as a mavlink::connect address
-                     (udpout:host:port, udpin:host:port, tcpout:host:port, ...)
-                                                  [default: udpout:127.0.0.1:14550]
---origin <LAT,LON,ALT>
-                     where the flight controller's local origin is on
-                     the earth (degrees, degrees, meters above sea level)
-                                                  [default: 34.884389,-120.4035,0]
---no-origin          send no global position or home (altitude above home still goes out)
---http-bind <ADDR>   HTTP server: param metadata and diagnostics
-                                                  [default: 127.0.0.1:14580]
---http-url <URL>     base URL QGC fetches the metadata from
-                                                  [default: http://HTTP_BIND]
---no-metadata        serve no param metadata (diagnostics still served)
---offboard-speed <MPS>
-                     speed cap for position targets  [default: 5]
---vehicle-type <TYPE>
-                     copter, tailsitter, or quadplane: the MAV_TYPE,
-                     VTOL state and transitions, hover attitude
-                                                  [default: copter]
---throttle <MODE>    the joystick throttle: climb (a climb rate, centered
-                     holds the height) or thrust  [default: climb]
---log <PATH>         save everything the flight controller sends as a
-                     flight log (stable_flight_link::flight_log), for
-                     log_to_csv
-```
-
-Logging goes through `env_logger` at `info` by default (`RUST_LOG=debug` shows dropped frames).
+A host of its own flattens `BridgeArgs` into its command line, `start`s a `Pump` from it (the ground station connection and the HTTP server, with the host's routes beside the bridge's), hands the pump every `Downlink` the flight controller sends, and sends the `Uplink`s each `Pump::step` returns ([docs.rs](https://docs.rs/stable-flight-bridge)).

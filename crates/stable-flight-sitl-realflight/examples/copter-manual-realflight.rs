@@ -25,7 +25,7 @@
 //! refused arm, press disarm, then arm again.
 //!
 //! ```text
-//! cargo run -p stable-flight-bridge   # once, in a second terminal
+//! cargo run -p stable-flight-pilot   # once, in a second terminal
 //! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight
 //! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --host 192.168.1.20:8080
 //! cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- --commander spektrum

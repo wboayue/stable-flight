@@ -158,7 +158,7 @@ cargo run --bin link_pilot -- --autotune
 # The eXplora flown from the native link, transitions included: with the bridge as a tailsitter,
 # QGC shows its VTOL state and its transition button flies it to plane and back
 cargo run -p stable-flight-sitl-realflight --example tailsitter-companion-realflight
-cargo run -p stable-flight-bridge -- --vehicle-type tailsitter
+cargo run -p stable-flight-pilot -- --vehicle-type tailsitter
 
 # Autotune: climbs to the hover point, tunes roll and pitch rate, then roll and
 # pitch angle, by design search (each axis fitted from a 3 s square wave, its gains designed
