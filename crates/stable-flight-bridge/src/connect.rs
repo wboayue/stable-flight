@@ -20,14 +20,10 @@ mod tests;
 ///
 /// - `HEARTBEAT` every `heartbeat_interval`, the first as soon as the flight controller
 ///   appears. The caller polls only while the flight controller is alive.
-/// - `MISSION_REQUEST_LIST`: an empty `MISSION_COUNT` of the requested type.
 /// - `COMMAND_LONG`: `REQUEST_MESSAGE` for `AUTOPILOT_VERSION`, or for `COMPONENT_METADATA` when
 ///   the bridge serves param metadata, is acked, then answered. Any other request is left to
 ///   the caller ([`on_command_long`](Self::on_command_long) returns `false`), which acks what
 ///   no service handles `UNSUPPORTED`.
-///
-/// `MISSION_REQUEST_LIST` is a placeholder that moves to a missions service once missions are
-/// served.
 #[derive(Debug)]
 pub(crate) struct ConnectService {
     vehicle_type: MavType,
@@ -66,21 +62,6 @@ impl ConnectService {
                     mode,
                 )));
         }
-    }
-
-    /// Answers a `MISSION_REQUEST_LIST` from `sender`: there is no mission, fence, or rally plan.
-    pub(crate) fn on_mission_request_list(
-        &self,
-        sender: &MavHeader,
-        data: &MISSION_REQUEST_LIST_DATA,
-        out: &mut Outbox,
-    ) {
-        out.to_gcs
-            .push(MavMessage::MISSION_COUNT(encode::empty_mission_count(
-                data.mission_type,
-                sender.system_id,
-                sender.component_id,
-            )));
     }
 
     /// Answers a `COMMAND_LONG` from `sender` requesting a message this service serves: acks it,

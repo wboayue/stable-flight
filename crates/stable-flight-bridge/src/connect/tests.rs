@@ -30,35 +30,6 @@ fn request_message(id: u32) -> COMMAND_LONG_DATA {
 }
 
 #[test]
-fn answers_every_mission_type_with_an_empty_list() {
-    let types = [
-        MavMissionType::MAV_MISSION_TYPE_MISSION,
-        MavMissionType::MAV_MISSION_TYPE_FENCE,
-        MavMissionType::MAV_MISSION_TYPE_RALLY,
-    ];
-    for mission_type in types {
-        let mut out = Outbox::default();
-        let data = MISSION_REQUEST_LIST_DATA {
-            target_system: 1,
-            target_component: 1,
-            mission_type,
-        };
-        service().on_mission_request_list(&GCS, &data, &mut out);
-
-        let [MavMessage::MISSION_COUNT(count)] = out.to_gcs.as_slice() else {
-            panic!(
-                "{mission_type:?}: expected one MISSION_COUNT, got {:?}",
-                out.to_gcs
-            );
-        };
-        check!(count.count == 0, "{mission_type:?}");
-        check!(count.mission_type == mission_type);
-        check!((count.target_system, count.target_component) == (GCS.system_id, GCS.component_id));
-        check!(out.to_fc.is_empty());
-    }
-}
-
-#[test]
 fn answers_the_messages_it_serves_and_leaves_the_rest() {
     let arm = COMMAND_LONG_DATA {
         command: MavCmd::MAV_CMD_COMPONENT_ARM_DISARM,

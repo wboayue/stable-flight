@@ -19,6 +19,7 @@ use crate::diagnostics::{DiagnosticsError, DiagnosticsService};
 use crate::encode;
 use crate::interval::Interval;
 use crate::metadata::ComponentMetadata;
+use crate::missions::{MissionList, MissionService, Missions};
 use crate::outbox::Outbox;
 use crate::params::ParamService;
 use crate::setpoints::{SetpointService, ThrottleMode};
@@ -120,7 +121,7 @@ struct FcStatus {
 /// whether the ground station is (any message within `gcs_timeout`), decides whether a MAVLink
 /// message is for the flight controller (its system and component, or broadcast), and routes
 /// each message to the service that handles it: [`ParamService`], [`ConnectService`],
-/// [`CommandService`], [`SetpointService`], or [`StateService`]. A `COMMAND_LONG` no service handles is acked
+/// [`CommandService`], [`SetpointService`], [`StateService`], or [`MissionService`]. A `COMMAND_LONG` no service handles is acked
 /// `UNSUPPORTED`, so the ground station moves on without retrying. Diagnostics requests come
 /// from the HTTP server instead ([`request_diagnostics`](Self::request_diagnostics)), through
 /// the [`DiagnosticsService`].
@@ -146,6 +147,7 @@ pub(crate) struct Bridge {
     setpoints: SetpointService,
     state: StateService,
     diagnostics: DiagnosticsService,
+    missions: MissionService,
 }
 
 impl Bridge {
@@ -173,7 +175,13 @@ impl Bridge {
                 config.slow_interval,
             ),
             diagnostics: DiagnosticsService::new(config.diagnostics_timeout),
+            missions: MissionService::new(Box::new(MissionList::default())),
         }
+    }
+
+    /// Keeps the mission plan in `plan` from now on.
+    pub(crate) fn set_missions(&mut self, plan: Box<dyn Missions>) {
+        self.missions.set_plan(plan);
     }
 
     /// The header MAVLink goes out with: the flight controller's system and component. The
@@ -266,9 +274,14 @@ impl Bridge {
             MavMessage::PARAM_REQUEST_LIST(_) => self.params.on_request_list(out),
             MavMessage::PARAM_REQUEST_READ(data) => self.params.on_request_read(data, out),
             MavMessage::PARAM_SET(data) => self.params.on_set(data, out),
+            MavMessage::MISSION_COUNT(data) => self.missions.on_count(header, data, now, out),
+            MavMessage::MISSION_ITEM_INT(data) => self.missions.on_item(header, data, now, out),
             MavMessage::MISSION_REQUEST_LIST(data) => {
-                self.connect.on_mission_request_list(header, data, out);
+                self.missions.on_request_list(header, data, out);
             }
+            MavMessage::MISSION_REQUEST_INT(data) => self.missions.on_request(header, data, out),
+            MavMessage::MISSION_ACK(data) => self.missions.on_ack(data),
+            MavMessage::MISSION_CLEAR_ALL(data) => self.missions.on_clear_all(header, data, out),
             MavMessage::MANUAL_CONTROL(data) => self.setpoints.on_manual_control(data, out),
             MavMessage::SET_POSITION_TARGET_LOCAL_NED(data) => {
                 self.setpoints.on_position_target(data, out);
@@ -298,10 +311,12 @@ impl Bridge {
 
     /// Sends what is due at `now`: while the flight controller is alive, the heartbeat and state,
     /// and while the ground station is too, the link heartbeat; and fails an arm request, or a
-    /// diagnostics request, the flight controller never answered.
+    /// diagnostics request, the flight controller never answered, and asks again for a mission item
+    /// a ground station's upload didn't send.
     pub(crate) fn poll(&mut self, now: Instant, out: &mut Outbox) {
         self.commands.poll(now, out);
         self.diagnostics.poll(now, out);
+        self.missions.poll(now, out);
         let Some(fc) = self.alive_fc(now) else {
             return;
         };
@@ -351,7 +366,12 @@ fn target(msg: &MavMessage) -> Option<(u8, u8)> {
         MavMessage::PARAM_REQUEST_LIST(d) => Some((d.target_system, d.target_component)),
         MavMessage::PARAM_REQUEST_READ(d) => Some((d.target_system, d.target_component)),
         MavMessage::PARAM_SET(d) => Some((d.target_system, d.target_component)),
+        MavMessage::MISSION_COUNT(d) => Some((d.target_system, d.target_component)),
+        MavMessage::MISSION_ITEM_INT(d) => Some((d.target_system, d.target_component)),
         MavMessage::MISSION_REQUEST_LIST(d) => Some((d.target_system, d.target_component)),
+        MavMessage::MISSION_REQUEST_INT(d) => Some((d.target_system, d.target_component)),
+        MavMessage::MISSION_ACK(d) => Some((d.target_system, d.target_component)),
+        MavMessage::MISSION_CLEAR_ALL(d) => Some((d.target_system, d.target_component)),
         MavMessage::COMMAND_LONG(d) => Some((d.target_system, d.target_component)),
         // `MANUAL_CONTROL` names only the system.
         MavMessage::MANUAL_CONTROL(d) => Some((d.target, 0)),

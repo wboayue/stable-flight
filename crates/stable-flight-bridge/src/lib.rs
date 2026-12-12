@@ -13,6 +13,8 @@
 //!   server, param metadata).
 //! - [`Pump`]: the ground station's I/O around the pure translation.
 //! - [`http`]: the HTTP server's extension point for the host's own routes.
+//! - [`Missions`]: where the mission plan a ground station uploads is kept, the host's
+//!   mission service or a [`MissionList`].
 
 mod args;
 mod autotune;
@@ -25,6 +27,7 @@ mod encode;
 pub mod http;
 mod interval;
 mod metadata;
+mod missions;
 mod outbox;
 mod params;
 mod pump;
@@ -37,6 +40,7 @@ mod vehicle;
 pub use args::{BridgeArgs, StartError};
 pub use bridge::BridgeConfig;
 pub use metadata::{ComponentMetadata, UnreachableUrl, UriTooLong};
+pub use missions::{MissionBusy, MissionList, Missions};
 pub use pump::{Activity, ErrorReport, GcsConnection, Pump};
 pub use setpoints::ThrottleMode;
 pub use vehicle::VehicleKind;

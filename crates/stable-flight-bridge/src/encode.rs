@@ -56,21 +56,6 @@ pub(crate) fn component_metadata(metadata: &ComponentMetadata) -> COMPONENT_META
     }
 }
 
-/// `MISSION_COUNT` of 0 for `mission_type`: there is no mission, fence, or rally plan.
-pub(crate) fn empty_mission_count(
-    mission_type: MavMissionType,
-    target_system: u8,
-    target_component: u8,
-) -> MISSION_COUNT_DATA {
-    MISSION_COUNT_DATA {
-        count: 0,
-        target_system,
-        target_component,
-        mission_type,
-        opaque_id: 0,
-    }
-}
-
 /// `COMMAND_ACK` with `result` for `command`, addressed back to its `sender`.
 pub(crate) fn command_ack(
     sender: &MavHeader,
