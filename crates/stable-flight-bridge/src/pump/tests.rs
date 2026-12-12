@@ -250,3 +250,74 @@ fn drops_a_diagnostics_answer_nobody_waits_for() {
     step(&mut pump);
     check!(pump.out.diagnostics.is_empty());
 }
+
+#[test]
+fn takes_a_mission_upload_and_reads_it_back() {
+    use mavlink::common::*;
+    use stable_flight_mavlink::mission::MissionItem;
+
+    let gcs = MockConnection::default();
+    let mut pump = pump(&gcs).with_missions(Box::new(crate::MissionList::default()));
+    let rtl = MissionItem::ReturnToLaunch.to_mavlink(0);
+    let (system, component) = (1, 1);
+    let mission = MavMissionType::MAV_MISSION_TYPE_MISSION;
+
+    gcs.push_received(
+        GCS,
+        MavMessage::MISSION_COUNT(MISSION_COUNT_DATA {
+            count: 1,
+            target_system: system,
+            target_component: component,
+            mission_type: mission,
+            opaque_id: 0,
+        }),
+    );
+    step(&mut pump);
+    gcs.push_received(
+        GCS,
+        MavMessage::MISSION_ITEM_INT(MISSION_ITEM_INT_DATA {
+            target_system: system,
+            target_component: component,
+            ..rtl
+        }),
+    );
+    step(&mut pump);
+    gcs.push_received(
+        GCS,
+        MavMessage::MISSION_REQUEST_LIST(MISSION_REQUEST_LIST_DATA {
+            target_system: system,
+            target_component: component,
+            mission_type: mission,
+        }),
+    );
+    gcs.push_received(
+        GCS,
+        MavMessage::MISSION_REQUEST_INT(MISSION_REQUEST_INT_DATA {
+            seq: 0,
+            target_system: system,
+            target_component: component,
+            mission_type: mission,
+        }),
+    );
+    step(&mut pump);
+
+    let sent: Vec<_> = gcs.sent().into_iter().map(|(_, msg)| msg).collect();
+    let names: Vec<_> = sent.iter().map(|msg| msg.message_name()).collect();
+    check!(
+        names
+            == [
+                "MISSION_REQUEST_INT",
+                "MISSION_ACK",
+                "MISSION_COUNT",
+                "MISSION_ITEM_INT"
+            ]
+    );
+    let MavMessage::MISSION_ACK(ack) = &sent[1] else {
+        unreachable!()
+    };
+    check!(ack.mavtype == MavMissionResult::MAV_MISSION_ACCEPTED);
+    let MavMessage::MISSION_ITEM_INT(item) = &sent[3] else {
+        unreachable!()
+    };
+    check!(MissionItem::from_mavlink(item) == Ok(MissionItem::ReturnToLaunch));
+}

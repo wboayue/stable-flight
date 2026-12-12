@@ -111,6 +111,13 @@ impl Pump {
         }
     }
 
+    /// The same pump, keeping the mission plan a ground station uploads in `plan` instead of the
+    /// [`MissionList`](crate::MissionList) it starts with.
+    pub fn with_missions(mut self, plan: Box<dyn crate::Missions>) -> Self {
+        self.bridge.set_missions(plan);
+        self
+    }
+
     /// Handles one message from the flight controller, received at `now`; what it leads to goes
     /// out on the next [`step`](Self::step).
     pub fn on_downlink(&mut self, msg: &Downlink, now: Instant) {

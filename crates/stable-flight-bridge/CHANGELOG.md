@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The MAVLink mission protocol (#350): a ground station uploads a plan of mission type
+  `MISSION` (`MISSION_COUNT`, `MISSION_REQUEST_INT`, `MISSION_ITEM_INT`, `MISSION_ACK`, asking
+  again on a timeout), reads it back, and clears it. The bridge keeps the plan in its host's
+  `Missions` (`Pump::with_missions`), or a `MissionList`. An item it can't fly rejects the
+  upload with the ack that names why. `MISSION_REQUEST_LIST` no longer answers an empty mission.
 - A library target (#847): `BridgeArgs` (the command-line options, flattened into a host's, and
   `start`), `Pump` (the ground station's I/O, handed the flight controller's messages by its
   host), `BridgeConfig`, and `http::Routes` for a host's own HTTP routes, which see the query

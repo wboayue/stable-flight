@@ -97,6 +97,35 @@ fn routes_each_message_to_its_service() {
         target_component: 1,
         mission_type: MavMissionType::MAV_MISSION_TYPE_MISSION,
     });
+    let mission_count = |target_component| {
+        MavMessage::MISSION_COUNT(MISSION_COUNT_DATA {
+            count: 1,
+            target_system: 1,
+            target_component,
+            mission_type: MavMissionType::MAV_MISSION_TYPE_MISSION,
+            opaque_id: 0,
+        })
+    };
+    let mission_item = MavMessage::MISSION_ITEM_INT(MISSION_ITEM_INT_DATA {
+        target_system: 1,
+        target_component: 1,
+        ..Default::default()
+    });
+    let mission_request = MavMessage::MISSION_REQUEST_INT(MISSION_REQUEST_INT_DATA {
+        target_system: 1,
+        target_component: 1,
+        ..Default::default()
+    });
+    let mission_ack = MavMessage::MISSION_ACK(MISSION_ACK_DATA {
+        target_system: 1,
+        target_component: 1,
+        ..Default::default()
+    });
+    let mission_clear = MavMessage::MISSION_CLEAR_ALL(MISSION_CLEAR_ALL_DATA {
+        target_system: 1,
+        target_component: 1,
+        mission_type: MavMissionType::MAV_MISSION_TYPE_MISSION,
+    });
     let command = MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
         command: MavCmd::MAV_CMD_COMPONENT_ARM_DISARM,
         target_system: 1,
@@ -119,10 +148,41 @@ fn routes_each_message_to_its_service() {
             vec![],
         ),
         (
-            "mission list: connect",
+            "mission list: missions",
             mission_list,
             0,
             vec!["MISSION_COUNT"],
+        ),
+        (
+            "mission count: missions",
+            mission_count(1),
+            0,
+            vec!["MISSION_REQUEST_INT"],
+        ),
+        (
+            "mission count for another component: ignored",
+            mission_count(2),
+            0,
+            vec![],
+        ),
+        (
+            "mission item with no upload: missions, ignored",
+            mission_item,
+            0,
+            vec![],
+        ),
+        (
+            "mission request past the plan: missions",
+            mission_request,
+            0,
+            vec!["MISSION_ACK"],
+        ),
+        ("mission ack: missions", mission_ack, 0, vec![]),
+        (
+            "mission clear: missions",
+            mission_clear,
+            0,
+            vec!["MISSION_ACK"],
         ),
         ("command: connect", command, 0, vec!["COMMAND_ACK"]),
         ("attitude target: setpoints", attitude_target(1), 1, vec![]),
