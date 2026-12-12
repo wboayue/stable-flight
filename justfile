@@ -45,7 +45,8 @@ fw-bin features="": (fw-build features)
 fw-flash features="": (fw-bin features)
     #!/usr/bin/env bash
     # A board running the firmware is asked into DFU (`fc_diag dfu`: through a running bridge,
-    # else on its USB port directly), flashed one 128 KB sector per dfu-util call, and booted by
+    # else on its USB port directly; failing both, the 1200-baud touch, which needs no protocol,
+    # so a host on another PROTOCOL_VERSION than the board still reaches it), flashed one 128 KB sector per dfu-util call, and booted by
     # the watchdog its DFU entry armed (docs/findings/ark-fpv-dfu.md). A DFU entered with BOOT0
     # arms no watchdog: after flashing, replug.
     set -euo pipefail
@@ -63,18 +64,26 @@ fw-flash features="": (fw-bin features)
         done
     }
     firmware_up() { [ -n "$(board_port)" ]; }
+    # Opens $1 at 1200 baud and closes it: the firmware's bootloader touch.
+    touch_1200() { stty -f "$1" 1200 2>/dev/null || stty -F "$1" 1200; }
 
     if ! dfu_up; then
         echo ">>> Asking the board into DFU"
         if ! cargo run -q --bin fc_diag -- dfu; then
             port=$(board_port)
-            if [ -z "$port" ] || ! cargo run -q --bin fc_diag -- --serial "$port" dfu; then
-                echo ">>> The board didn't enter DFU. Hold BOOT0 while plugging it in, then run this again."
+            if [ -z "$port" ]; then
+                echo ">>> No board on USB. Hold BOOT0 while plugging it in, then run this again."
                 exit 1
+            fi
+            if ! cargo run -q --bin fc_diag -- --serial "$port" dfu; then
+                echo ">>> No answer on $port: trying the 1200-baud touch"
+                touch_1200 "$port" || true
             fi
         fi
         if ! wait_for dfu_up 15; then
-            echo ">>> The board accepted but no DFU device (0483:df11) came up within 15 s."; exit 1
+            echo ">>> No DFU device (0483:df11) within 15 s: the board is armed, a bridge holds its port,"
+            echo ">>> or its firmware predates the touch. Hold BOOT0 while plugging it in, then run this again."
+            exit 1
         fi
     fi
 

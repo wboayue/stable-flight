@@ -605,11 +605,15 @@ fn cycles_to_duration(cycles: u32) -> Duration {
 }
 
 /// Routes the link's waiting frames (commands to the commander's queue), serves params from
-/// `flight`, and answers diagnostics requests. A receive error can't happen: the router's
+/// `flight`, answers diagnostics requests, and takes a bootloader touch on the USB port. A receive error can't happen: the router's
 /// buffer holds any frame.
 #[cfg(feature = "link-native")]
 fn poll_link(poller: &mut Poller, flight: &mut Flight) {
     let _ = poller.poll(flight);
+    if usb::BOOTLOADER_TOUCH.swap(false, Ordering::Relaxed) {
+        // Nobody to tell: a refusal while armed drops the touch.
+        let _ = diagnostics::reboot(true, flight);
+    }
     while let Some(request) = poller.diagnostics_request() {
         let reply = diagnostics::answer(request, flight, poller);
         let _ = poller.reply_diagnostics(reply);

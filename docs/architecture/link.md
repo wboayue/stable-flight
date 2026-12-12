@@ -161,6 +161,13 @@ reports go.
   at startup and resetting, since no instruction of the firmware runs after it; rewriting the
   option bytes over DFU to force a reset, where one wrong byte can set read protection for
   good; and a bootloader of our own, a larger piece of work than the watchdog's ~35 s wait.
+* **The ARK FPV also enters DFU on a 1200-baud touch:** a host that opens its USB port at 1200
+  baud and closes it, as Arduino's `arduino-cli` resets boards into their bootloaders. It needs
+  no link protocol, so a host on another `PROTOCOL_VERSION` than the board, whose frames the
+  board drops, can still reflash it; `just fw-flash` tries it after the link request. It is
+  refused while armed, silently. Rejected: one DFU request frame frozen across versions, which
+  keeps a reply but puts a permanent exception into the link's versioning and still fails when
+  the link's framing breaks.
 * **A SITL host fills the report from its runner.** `stable_flight_sitl::diagnostics` gives the
   flight loop one task row from `RunStats`: the average rate since priming (at 250 Hz, one
   tick in or out of the runner's 0.5 s rate window moves its rate 0.8%, most of a 1% check),

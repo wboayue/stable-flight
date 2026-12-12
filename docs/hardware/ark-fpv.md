@@ -42,7 +42,7 @@ row says so.
 | USB device | Full speed (12 Mbit/s), CDC-ACM, 64-byte bulk packets; VID:PID `1209:0001` (pid.codes test ID, as ark-fpv-discovery uses); self-powered; VBUS sensing on (embassy requires it for a board powered other than by the cable) | `firmware/ark-fpv/src/usb.rs`; embassy-usb-synopsys-otg `Config::vbus_detection` |
 | USB interrupt | NVIC P13 (`DRIVER_IRQ_PRIORITY`), above the flight task | `firmware/ark-fpv/src/main.rs` |
 | CSI | on: the I/O compensation cell needs it | embassy-stm32 `rcc/h.rs` |
-| Flashing | `just fw-flash`: the firmware enters DFU on request with the IWDG armed (~33 s), dfu-util writes one 128 KB sector per call, the last with `:leave`, and the watchdog boots the new firmware. By hand: hold BOOT0 while plugging in (or tap NRST), `dfu-util` to `0x08000000`, then replug | [DFU finding](../findings/ark-fpv-dfu.md); bench 2026-12-11 |
+| Flashing | `just fw-flash`: the firmware enters DFU on request (the link's, or a 1200-baud touch of its USB port) with the IWDG armed (~33 s), dfu-util writes one 128 KB sector per call, the last with `:leave`, and the watchdog boots the new firmware. By hand: hold BOOT0 while plugging in (or tap NRST), `dfu-util` to `0x08000000`, then replug | [DFU finding](../findings/ark-fpv-dfu.md); bench 2026-12-11 |
 | ROM bootloader | vector table at `0x1FF0_9800`; entered by a jump from `init` before clock setup | AN2606 (STM32H74xxx/75xxx); bench 2026-12-11 |
 | Reboot mark | one 8-byte-aligned `u64` in AXI SRAM `.uninit` (`firmware/ark-fpv/src/reboot.rs`); a narrower write is lost on reset | bench 2026-12-11 |
 

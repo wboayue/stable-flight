@@ -8,7 +8,11 @@
 //! frames the flight task queued, awaiting the USB driver, whose interrupt wakes it. The three
 //! run concurrently within the task: the USB stack's halves share state that isn't `Send`, so
 //! they can't be split across RTIC tasks. CDC ignores the host's baud rate: the bus runs at
-//! full speed (12 Mbit/s), and the frame rate is the limit.
+//! full speed (12 Mbit/s), and the frame rate is the limit, except for one baud rate: a host
+//! that opens the port at [`TOUCH_BAUD`] and closes it asks for the DFU bootloader
+//! ([`BOOTLOADER_TOUCH`]).
+
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_futures::join::join3;
 use embassy_stm32::peripherals::{PA11, PA12, USB_OTG_FS};
@@ -40,6 +44,16 @@ pub const TX_FRAMES: usize = 16;
 
 /// The flight task's frame queues to and from the USB tasks.
 pub type LinkQueues = FrameQueues<RX_FRAMES, TX_FRAMES>;
+
+/// The baud rate whose close asks for the DFU bootloader, the "1200-baud touch" Arduino's
+/// `arduino-cli` uses to reset a board into its bootloader. Unlike a link request, it needs no
+/// protocol: a host on another `PROTOCOL_VERSION` than the firmware, whose frames the board
+/// drops, can still reflash it.
+pub const TOUCH_BAUD: u32 = 1200;
+
+/// Set when a host closed the port (DTR cleared) at [`TOUCH_BAUD`]; the flight task takes it
+/// and restarts into the DFU bootloader unless armed, as it does for the link's request.
+pub static BOOTLOADER_TOUCH: AtomicBool = AtomicBool::new(false);
 
 /// Full-speed bulk packet size, the most a CDC data packet carries.
 const MAX_PACKET_LEN: usize = 64;
@@ -184,11 +198,20 @@ const WRITE_TIMEOUT_MS: u64 = 50;
 /// so each frame's write gives up after [`WRITE_TIMEOUT_MS`]; that frame is dropped, and its
 /// packets already in the endpoint's FIFO reach the next reader as a broken first frame, which
 /// fails its CRC.
+///
+/// It also watches for the bootloader touch: DTR falling while the host's baud rate is
+/// [`TOUCH_BAUD`] sets [`BOOTLOADER_TOUCH`].
 async fn send<'d>(tx: &mut Sender<'d, UsbDriver<'d>>, output: &mut StreamOut<'_>) -> ! {
+    let mut was_open = false;
     loop {
         tx.wait_connection().await;
         loop {
-            if !tx.dtr() {
+            let open = tx.dtr();
+            if was_open && !open && tx.line_coding().data_rate() == TOUCH_BAUD {
+                BOOTLOADER_TOUCH.store(true, Ordering::Relaxed);
+            }
+            was_open = open;
+            if !open {
                 output.clear();
                 Timer::after_millis(POLL_MS).await;
                 continue;

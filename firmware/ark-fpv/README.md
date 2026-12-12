@@ -103,13 +103,16 @@ just fw-flash   # needs dfu-util; exits 0 once the new firmware is back on USB
 ```
 
 It asks the board into the ROM DFU bootloader (through a running bridge, or on the USB port
-directly), writes one 128 KB sector per dfu-util call, and waits for the board to come back:
+directly; failing both, with the 1200-baud touch: opening the port at 1200 baud and closing it,
+which needs no link protocol, so a board on another `PROTOCOL_VERSION` than the host still
+enters DFU; refused while armed, like the request), writes one 128 KB sector per dfu-util call, and waits for the board to come back:
 the ROM's DFU leave never starts the firmware, so the watchdog the firmware armed on its way
 into DFU resets the board about 35 s after the last sector began. The measurements behind
 this: the [DFU finding](../../docs/findings/ark-fpv-dfu.md). Exit 1: the board didn't enter
 DFU, or a write failed; exit 2: flashed but not back within 60 s.
 
-A board that can't answer (no firmware, or a build without `link-native`) goes into DFU by
+A board that can't answer (no firmware, a build without `link-native`, or one older than the
+touch) goes into DFU by
 hand: hold **BOOT0** while plugging it in, then run `just fw-flash`. No watchdog runs then, so
 it exits 2; replug to boot the new firmware. A DFU request nobody flashes after boots the old
 firmware again within ~40 s.
