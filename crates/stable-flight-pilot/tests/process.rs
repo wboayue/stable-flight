@@ -14,7 +14,7 @@ use stable_flight_link::flight_log::{self, LogEntry};
 use stable_flight_link::stable_flight::{ControlMode, FlightModeReport};
 use stable_flight_link::udp::UdpLink;
 use stable_flight_link::{Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
-use stable_flight_pilot::run::{EXIT_START_FAILED, EXIT_STOPPED};
+use stable_flight_pilot::run::{EXIT_FORCED, EXIT_START_FAILED, EXIT_STOPPED};
 
 const PILOT: &str = env!("CARGO_BIN_EXE_stable-flight-pilot");
 /// Longest wait for the pilot to do something it should do within milliseconds.
@@ -44,8 +44,13 @@ fn heartbeat() -> Downlink {
 
 /// Sends SIGTERM to `child`, as `kill` does.
 fn terminate(child: &Child) {
+    signal(child, "TERM");
+}
+
+/// Sends `child` the signal named `name` (`TERM`, `INT`, `STOP`, `CONT`).
+fn signal(child: &Child, name: &str) {
     let status = Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
+        .args([&format!("-{name}"), &child.id().to_string()])
         .status()
         .expect("kill runs");
     assert!(status.success());
@@ -159,4 +164,33 @@ fn reports_the_flight_controller_and_stops_cleanly_on_sigterm() {
     assert!(let Some(Ok(LogEntry::Header(header))) = entries.first());
     check!(header.writer.as_str().starts_with("stable-flight-pilot "));
     check!(entries[1..].contains(&Ok(LogEntry::Downlink(heartbeat()))));
+}
+
+/// A second signal before the first one's stop finished exits at once. The pilot is stopped
+/// while both arrive, so both are pending before either handler runs; two different signals,
+/// since a second SIGTERM pending would merge with the first.
+#[test]
+fn a_second_signal_exits_forced() {
+    let http = free_tcp();
+    let mut child = Command::new(PILOT)
+        .args(["--link", &format!("udp:{},{}", free_udp(), free_udp())])
+        .args(["--gcs", &format!("udpout:{}", free_udp())])
+        .args(["--http-bind", &http, "--no-metadata"])
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("starts");
+    // Serving HTTP means the signal handlers are in: they install first.
+    let deadline = Instant::now() + WAIT;
+    while TcpStream::connect(&http).is_err() {
+        assert!(Instant::now() < deadline, "the HTTP server never came up");
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    signal(&child, "STOP");
+    signal(&child, "TERM");
+    signal(&child, "INT");
+    signal(&child, "CONT");
+
+    let exit = child.wait().expect("exits");
+    check!(exit.code() == Some(i32::from(EXIT_FORCED)));
 }
