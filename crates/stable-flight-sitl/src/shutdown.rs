@@ -65,6 +65,8 @@ impl ShutdownSignal {
 #[cfg(unix)]
 mod platform {
     use std::io;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
 
     use signal_hook::consts::{SIGINT, SIGTERM};
 
@@ -76,14 +78,20 @@ mod platform {
 
     pub(super) fn install() -> io::Result<ShutdownSignal> {
         let signal = ShutdownSignal::new();
-        // Order matters: every conditional shutdown is registered before any flag setter, so
-        // each sees the flag before the signal sets it. The first stop signal only sets the
-        // flag; a second one, of either kind, exits.
+        // One atomic swap both reads and sets the flag: the first stop signal only sets it; a
+        // second one, of either kind, exits. Two signals handled on two threads at once still
+        // count as two, where a check and a set in separate handlers could each find it unset.
         for sig in STOP_SIGNALS {
-            signal_hook::flag::register_conditional_shutdown(sig, 1, signal.requested.clone())?;
-        }
-        for sig in STOP_SIGNALS {
-            signal_hook::flag::register(sig, signal.requested.clone())?;
+            let requested = Arc::clone(&signal.requested);
+            // SAFETY: the handler only swaps an atomic and calls `_exit`, both
+            // async-signal-safe.
+            unsafe {
+                signal_hook::low_level::register(sig, move || {
+                    if requested.swap(true, Ordering::AcqRel) {
+                        signal_hook::low_level::exit(1);
+                    }
+                })
+            }?;
         }
         Ok(signal)
     }
