@@ -35,8 +35,9 @@ pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> 
 }
 
 /// Refuses while armed, as ArduPilot's `GCS_MAVLINK::handle_preflight_reboot` does without its
-/// force value; otherwise starts the restart, which waits for this reply to go out.
-fn reboot(to_bootloader: bool, flight: &Flight) -> RebootReply {
+/// force value; otherwise starts the restart, which waits for this reply to go out. The USB
+/// port's bootloader touch comes here too.
+pub fn reboot(to_bootloader: bool, flight: &Flight) -> RebootReply {
     if flight.armed() {
         return RebootReply::RefusedArmed;
     }

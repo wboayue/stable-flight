@@ -64,7 +64,7 @@ README owns its usage.
 just build | just test | just lint            # build; cargo test --workspace --all-features; clippy + rustdoc, -D warnings
 cargo fmt --all
 just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), drivers, sim; then fw-build
-just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash with no hands (asks the board into DFU; exits 0 back up, 1 no DFU or a write failed, 2 not back: replug) (a features argument replaces the default `link-native`)
+just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash with no hands (asks the board into DFU, by the link or a 1200-baud touch; exits 0 back up, 1 no DFU or a write failed, 2 not back: replug) (a features argument replaces the default `link-native`)
 just cover                                    # line + branch coverage (cargo-llvm-cov, pinned nightly) → target/llvm-cov/html
 cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml); CARGO_TARGET_DIR unset
 cargo mutants -p <crate> --test-package <crate> --all-features --in-diff <(git diff origin/main...)  # a crate other than core or sim: without --test-package only core + sim tests run, and every mutant reads missed
