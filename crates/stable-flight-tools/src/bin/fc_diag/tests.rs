@@ -583,8 +583,18 @@ fn asks_the_board_on_the_serial_port() {
             }
         }
         let request = Uplink::decode(&mut written);
-        // Telemetry and an earlier request's late reply come first; both are skipped.
         let mut buf = [0u8; MAX_FRAME_LEN];
+        // A frame that doesn't decode (a board on another protocol version, line noise) comes
+        // first: the reply, one byte changed, so its CRC fails.
+        let reply = Downlink::Diagnostics(DiagnosticsReply::Reboot(RebootReply::Accepted));
+        let len = reply.encode(&mut buf).expect("encoded");
+        let changed = buf[..len - 1]
+            .iter()
+            .position(|&byte| byte > 1)
+            .expect("a byte that stays nonzero");
+        buf[changed] ^= 1;
+        board.write_all(&buf[..len]).expect("written");
+        // Telemetry and an earlier request's late reply come next; both are skipped.
         for reply in [
             Downlink::Status("streaming".try_into().expect("fits")),
             Downlink::Diagnostics(DiagnosticsReply::CrashReport(None)),
