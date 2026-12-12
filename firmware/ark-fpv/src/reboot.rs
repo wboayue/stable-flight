@@ -1,7 +1,12 @@
 //! Restarting the board on the link's request: a reset, or a reset into the STM32's ROM USB DFU
 //! bootloader (`0483:df11`) to flash new firmware with no hands on BOOT0.
 //!
-//! A restart into DFU leaves a mark in RAM that survives the reset, then resets. The next boot
+//! An accepted request ([`request`]) waits [`RESTART_DELAY_MS`] for its reply to reach the
+//! companion; the flight task then restarts the board on its next tick ([`restart_if_due`]),
+//! unless it armed in the meantime. Only the link (`link-native`) makes requests.
+//!
+//! A restart into DFU leaves a mark in an RTC backup register, which a reset keeps, then
+//! resets. The next boot
 //! sees the mark first thing in `init`, before any clock or peripheral setup, so the chip is as
 //! it comes out of reset, the state the ROM bootloader expects. It clears the mark, arms the
 //! independent watchdog, and jumps to the bootloader.
@@ -13,8 +18,8 @@
 //! resets the chip into the new firmware about 35 s after the last call began. A DFU request
 //! nobody flashes after boots the old firmware again the same way.
 
-use core::mem::MaybeUninit;
-use core::ptr::{addr_of, addr_of_mut, read_volatile, write_volatile};
+use core::ptr::read_volatile;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use cortex_m::peripheral::{NVIC, SCB, SYST};
 use embassy_stm32::pac;
@@ -24,8 +29,13 @@ use embassy_stm32::pac::iwdg::vals::{Key, Pr};
 /// memory): its initial stack pointer, then its reset handler.
 const ROM_BOOTLOADER: u32 = 0x1FF0_9800;
 
-/// The mark: a word and its complement, so RAM's random contents at power-on can't pass for it.
-const DFU_MARK: u64 = 0xDF00_B007_20FF_4FF8;
+/// The mark: no value a power-on leaves in the register (zero, or what a battery-backed
+/// register held, which a boot clears) passes for it.
+const DFU_MARK: u32 = 0xDF00_B007;
+/// The RTC backup register holding the mark. Backup registers survive a system reset and, unlike
+/// RAM, carry no ECC: a never-written ECC word read at power-on can raise an uncorrectable-error
+/// fault (AN5342), which a register can't.
+const MARK_REGISTER: usize = 0;
 
 /// The watchdog's longest timeout: the 32 kHz LSI / 256 counting down from 4095, about 33 s
 /// (35–36 s measured on the bench board). Each sector write must fit in it: 23–24 s for a full
@@ -33,15 +43,46 @@ const DFU_MARK: u64 = 0xDF00_B007_20FF_4FF8;
 const WATCHDOG_PRESCALER: Pr = Pr::DIVIDE_BY256;
 const WATCHDOG_RELOAD: u16 = 0x0FFF;
 
-/// Set by [`restart`] for the next boot: in `.uninit`, which startup neither zeroes nor
-/// copies, so a reset keeps it. Read and written only through volatile pointers, as one aligned
-/// 64-bit word: AXI SRAM's ECC holds a narrower write in a buffer until its 64-bit word is
-/// complete, and a reset drops the buffer (a 4-byte-aligned `[u32; 2]` mark was lost, bench).
-#[unsafe(link_section = ".uninit.DFU_MARK")]
-static mut MARK: MaybeUninit<u64> = MaybeUninit::uninit();
+/// How long an accepted request waits before the restart, in ms: the reply goes out with the
+/// next tick's telemetry (4 ms) and the USB task writes it within a few ms more; the rest is room
+/// for a host slow to read.
+pub const RESTART_DELAY_MS: u32 = 100;
+
+/// Whether the pending restart goes into the ROM DFU bootloader: set by any accepted request
+/// for it, so a plain reboot request right before doesn't swallow it.
+#[cfg(feature = "link-native")]
+static TO_BOOTLOADER: AtomicBool = AtomicBool::new(false);
+/// Set once a pending restart's [`RESTART_DELAY_MS`] has passed ([`mark_due`]).
+static DUE: AtomicBool = AtomicBool::new(false);
+
+/// Records an accepted request; the caller then starts the delay that ends in [`mark_due`].
+#[cfg(feature = "link-native")]
+pub fn request(to_bootloader: bool) {
+    TO_BOOTLOADER.fetch_or(to_bootloader, Ordering::Relaxed);
+}
+
+/// Ends a pending restart's delay: the flight task restarts on its next tick.
+pub fn mark_due() {
+    DUE.store(true, Ordering::Relaxed);
+}
+
+/// Restarts the board if a request's delay has passed, unless `armed`: a vehicle armed during
+/// the delay keeps flying, and the request is dropped. Call every tick from the task that owns
+/// the armed state.
+#[cfg(feature = "link-native")]
+pub fn restart_if_due(armed: bool) {
+    if !DUE.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let to_bootloader = TO_BOOTLOADER.swap(false, Ordering::Relaxed);
+    if !armed {
+        restart(to_bootloader);
+    }
+}
 
 /// Resets the chip now; into the ROM DFU bootloader at the next boot when `to_bootloader`.
-pub fn restart(to_bootloader: bool) -> ! {
+#[cfg(feature = "link-native")]
+fn restart(to_bootloader: bool) -> ! {
     if to_bootloader {
         write_mark(DFU_MARK);
     }
@@ -52,11 +93,16 @@ pub fn restart(to_bootloader: bool) -> ! {
 /// in `init`, before clocks or peripherals are set up: the bootloader expects the chip as reset
 /// leaves it, and RTIC's `init` runs with interrupts masked, so none fires on the way.
 pub fn enter_bootloader_if_requested(syst: &mut SYST, nvic: &mut NVIC, scb: &mut SCB) {
-    if read_mark() != DFU_MARK {
+    let requested = read_mark() == DFU_MARK;
+    if requested {
+        // Cleared first: the next reset, the watchdog's after flashing, must boot the firmware.
+        write_mark(0);
+    }
+    // Back as reset left it, for the bootloader or `embassy_stm32::init`.
+    pac::RCC.apb4enr().modify(|w| w.set_rtcapben(false));
+    if !requested {
         return;
     }
-    // Cleared first: the next reset, the watchdog's after flashing, must boot the firmware.
-    write_mark(0);
     arm_watchdog();
 
     syst.disable_interrupt();
@@ -96,13 +142,17 @@ fn arm_watchdog() {
     iwdg.kr().write(|w| w.set_key(Key::RESET));
 }
 
-fn read_mark() -> u64 {
-    // SAFETY: `MARK` is a plain `u64` of any bit pattern; only `init` and the reboot task
-    // touch it, one before the other starts.
-    unsafe { read_volatile(addr_of!(MARK).cast::<u64>()) }
+/// Reads the mark, leaving the RTC's bus clock on.
+fn read_mark() -> u32 {
+    pac::RCC.apb4enr().modify(|w| w.set_rtcapben(true));
+    pac::RTC.bkpr(MARK_REGISTER).read().bkp()
 }
 
-fn write_mark(mark: u64) {
-    // SAFETY: as in `read_mark`.
-    unsafe { write_volatile(addr_of_mut!(MARK).cast::<u64>(), mark) }
+/// Writes the mark, leaving the RTC's bus clock on and the backup domain writable.
+fn write_mark(mark: u32) {
+    pac::RCC.apb4enr().modify(|w| w.set_rtcapben(true));
+    // Backup registers ignore writes until the backup domain is unlocked.
+    pac::PWR.cr1().modify(|w| w.set_dbp(true));
+    pac::RTC.bkpr(MARK_REGISTER).write(|w| w.set_bkp(mark));
+    pac::PWR.cr1().modify(|w| w.set_dbp(false));
 }

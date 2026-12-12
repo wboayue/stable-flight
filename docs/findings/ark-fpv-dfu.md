@@ -40,7 +40,9 @@ restarts its countdown, most likely the erase dfu-util asks for first. Writes ru
 - Enter DFU from the firmware with the watchdog armed: the watchdog, not the leave, boots the
   new firmware, and boots the old one again when nobody flashes.
 - A DFU entered with BOOT0 arms no watchdog: after flashing, replug.
-- The mark that asks the next boot for DFU lives in AXI SRAM's `.uninit` as one aligned 64-bit
+- A mark in AXI SRAM's `.uninit` that asks the next boot for DFU must be one aligned 64-bit
   word: a 4-byte-aligned `[u32; 2]` mark didn't survive the reset (the board booted the
   firmware), and the 8-byte-aligned word did. AXI SRAM's ECC holds a write narrower than its
-  64-bit word in a buffer that a reset drops.
+  64-bit word in a buffer that a reset drops. The firmware keeps its mark in an RTC backup
+  register instead, which carries no ECC: at power-on, an ECC word nothing has written can
+  read as an uncorrectable error (AN5342).

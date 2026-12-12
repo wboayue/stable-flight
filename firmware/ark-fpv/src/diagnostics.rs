@@ -14,8 +14,8 @@ use stable_flight_link::diagnostics::{
 
 use crate::{
     CYCLES_PER_US, Flight, IMU_ERRORS, IMU_READS, IMU_READS_LAST_SECOND, IMU_RESTARTS,
-    LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, Mono, OVERRUNS, Poller, RESTART_TO_BOOTLOADER,
-    TICKS, TICKS_LAST_SECOND, app, baro, imu, mag, sensors::TaskStats,
+    LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, Mono, OVERRUNS, Poller, TICKS,
+    TICKS_LAST_SECOND, app, baro, imu, mag, sensors::TaskStats,
 };
 
 /// The reply to `request`.
@@ -35,13 +35,14 @@ pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> 
 }
 
 /// Refuses while armed, as ArduPilot's `GCS_MAVLINK::handle_preflight_reboot` does without its
-/// force value; otherwise starts the restart, which waits for this reply to go out. The USB
-/// port's bootloader touch comes here too.
+/// force value; otherwise starts the restart, which waits for this reply to go out and is
+/// dropped if the vehicle arms first ([`restart_if_due`](crate::reboot::restart_if_due)). The
+/// USB port's bootloader touch comes here too.
 pub fn reboot(to_bootloader: bool, flight: &Flight) -> RebootReply {
     if flight.armed() {
         return RebootReply::RefusedArmed;
     }
-    RESTART_TO_BOOTLOADER.fetch_or(to_bootloader, Ordering::Relaxed);
+    crate::reboot::request(to_bootloader);
     // Fails only while a restart is already pending, which then answers this request too.
     let _ = app::restart_board::spawn();
     RebootReply::Accepted

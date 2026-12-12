@@ -44,7 +44,7 @@ row says so.
 | CSI | on: the I/O compensation cell needs it | embassy-stm32 `rcc/h.rs` |
 | Flashing | `just fw-flash`: the firmware enters DFU on request (the link's, or a 1200-baud touch of its USB port) with the IWDG armed (~33 s), dfu-util writes one 128 KB sector per call, the last with `:leave`, and the watchdog boots the new firmware. By hand: hold BOOT0 while plugging in (or tap NRST), `dfu-util` to `0x08000000`, then replug | [DFU finding](../findings/ark-fpv-dfu.md); bench 2026-12-11 |
 | ROM bootloader | vector table at `0x1FF0_9800`; entered by a jump from `init` before clock setup | AN2606 (STM32H74xxx/75xxx); bench 2026-12-11 |
-| Reboot mark | one 8-byte-aligned `u64` in AXI SRAM `.uninit` (`firmware/ark-fpv/src/reboot.rs`); a narrower write is lost on reset | bench 2026-12-11 |
+| Reboot mark | RTC backup register 0 (`RTC_BKP0R`, `firmware/ark-fpv/src/reboot.rs`): a system reset keeps it, and it carries no ECC; reading needs `RCC_APB4ENR.RTCAPBEN`, writing also `PWR_CR1.DBP`. In AXI SRAM a mark must be one aligned 64-bit write, or a reset loses it | RM0433 (RTC backup registers); AN5342; bench 2026-12-11 |
 
 ## Observed
 

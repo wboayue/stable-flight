@@ -16,16 +16,16 @@
 //! [ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery); the memory map
 //! (`memory.x`) is in the [spec sheet](https://github.com/wboayue/stable-flight/blob/main/docs/hardware/ark-fpv.md).
 //!
-//! | Task          | Trigger                      | Prio | Role                                        |
-//! |---------------|------------------------------|------|---------------------------------------------|
-//! | `imu_ready`   | IMU data ready (EXTI2), 1 kHz | 3    | read the IMU; spawn a tick every 4th sample |
-//! | `flight_step` | spawned by `imu_ready`       | 2    | one `FlightLoop` tick                       |
-//! | `baro_task`   | every 20 ms                  | 1    | baro over I2C2, DMA1; restart a stuck bus   |
-//! | `mag_task`    | every 20 ms                  | 1    | mag over I2C4, BDMA; restart a stuck bus    |
-//! | `imu_watchdog`| every 10 ms                  | 1    | restart the IMU if it stopped reading       |
-//! | `heartbeat`   | every 1 s                    | 1    | toggle green; blue = on rate, red = off     |
-//! | `usb_link`    | USB interrupt, 1 ms          | 1    | the link's frames over USB (`link-native`)  |
-//! | `restart_board` | spawned by a reboot request | 1    | reset once the reply is out ([`reboot`])    |
+//! | Task            | Trigger                       | Prio | Role                                            |
+//! |-----------------|-------------------------------|------|-------------------------------------------------|
+//! | `imu_ready`     | IMU data ready (EXTI2), 1 kHz | 3    | read the IMU; spawn a tick every 4th sample     |
+//! | `flight_step`   | spawned by `imu_ready`        | 2    | one `FlightLoop` tick                           |
+//! | `baro_task`     | every 20 ms                   | 1    | baro over I2C2, DMA1; restart a stuck bus       |
+//! | `mag_task`      | every 20 ms                   | 1    | mag over I2C4, BDMA; restart a stuck bus        |
+//! | `imu_watchdog`  | every 10 ms                   | 1    | restart the IMU if it stopped reading           |
+//! | `heartbeat`     | every 1 s                     | 1    | toggle green; blue = on rate, red = off         |
+//! | `usb_link`      | USB interrupt, 1 ms           | 1    | the link's frames over USB (`link-native`)      |
+//! | `restart_board` | spawned by a reboot request   | 1    | the restart, once the reply is out ([`reboot`]) |
 //!
 //! Driver interrupts (DMA, I2C, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], the
 //! same level as `imu_ready` and above the other tasks: their handlers are short and only wake
@@ -574,23 +574,17 @@ mod app {
         cx.local.usb_link.serve().await
     }
 
-    /// Resets the board [`RESTART_DELAY_MS`] after a reboot request was accepted, so the reply
-    /// saying so reaches the companion first; into the ROM DFU bootloader if any request
-    /// since asked for it ([`RESTART_TO_BOOTLOADER`]).
+    /// Waits [`reboot::RESTART_DELAY_MS`] after a reboot request was accepted, so the reply
+    /// saying so reaches the companion first, then hands the restart to the flight task.
     #[task(priority = 1)]
     async fn restart_board(_: restart_board::Context) {
-        Mono::delay(rtic_monotonics::fugit::ExtU32::millis(RESTART_DELAY_MS)).await;
-        reboot::restart(RESTART_TO_BOOTLOADER.load(Ordering::Relaxed))
+        Mono::delay(rtic_monotonics::fugit::ExtU32::millis(
+            reboot::RESTART_DELAY_MS,
+        ))
+        .await;
+        reboot::mark_due();
     }
 }
-
-/// How long an accepted reboot waits before the reset, in ms: the reply goes out with the next
-/// tick's telemetry (4 ms) and the USB task writes it within a few ms more; the rest is room
-/// for a host slow to read.
-const RESTART_DELAY_MS: u32 = 100;
-/// Whether the pending restart goes into the ROM DFU bootloader: set by any accepted request
-/// for it, so a plain reboot request right before doesn't swallow it.
-static RESTART_TO_BOOTLOADER: AtomicBool = AtomicBool::new(false);
 
 /// Overruns, IMU errors, and IMU restarts since boot: any new one turns the heartbeat red.
 fn faults() -> u32 {
@@ -605,8 +599,9 @@ fn cycles_to_duration(cycles: u32) -> Duration {
 }
 
 /// Routes the link's waiting frames (commands to the commander's queue), serves params from
-/// `flight`, answers diagnostics requests, and takes a bootloader touch on the USB port. A receive error can't happen: the router's
-/// buffer holds any frame.
+/// `flight`, answers diagnostics requests, takes a bootloader touch on the USB port, and
+/// restarts the board once an accepted reboot is due. A receive error can't happen: the
+/// router's buffer holds any frame.
 #[cfg(feature = "link-native")]
 fn poll_link(poller: &mut Poller, flight: &mut Flight) {
     let _ = poller.poll(flight);
@@ -614,6 +609,7 @@ fn poll_link(poller: &mut Poller, flight: &mut Flight) {
         // Nobody to tell: a refusal while armed drops the touch.
         let _ = diagnostics::reboot(true, flight);
     }
+    reboot::restart_if_due(flight.armed());
     while let Some(request) = poller.diagnostics_request() {
         let reply = diagnostics::answer(request, flight, poller);
         let _ = poller.reply_diagnostics(reply);
