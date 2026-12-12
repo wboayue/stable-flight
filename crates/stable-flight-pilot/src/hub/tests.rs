@@ -349,6 +349,22 @@ fn sums_what_the_services_did() {
     check!(activity.received());
 }
 
+/// The link and a service's peer together count as received, whatever their counts.
+#[test]
+fn counts_the_link_and_a_service_together_as_received() {
+    let loopback = Loopback::new();
+    let (mut hub, mut fc) = hub(&loopback);
+    hub.add_service(Box::new(Reporter(ServiceActivity {
+        received: 1,
+        ..ServiceActivity::default()
+    })));
+    send(&mut fc, &heartbeat(false));
+
+    let activity = hub.step(Instant::now());
+    check!((activity.downlinks, activity.received) == (1, 1));
+    check!(activity.received());
+}
+
 #[test]
 fn reads_at_most_a_bounded_batch_per_pass() {
     let loopback = Loopback::new();
