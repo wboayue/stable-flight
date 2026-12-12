@@ -153,14 +153,15 @@ reports go.
 * **Reboots are refused while armed,** with no override (ArduPilot's
   `GCS_MAVLINK::handle_preflight_reboot` reboots armed on a force value), and a host that
   can't reboot (a simulator) answers `Unsupported`.
-* **The ARK FPV reboots after its reply is out,** 100 ms later, and into DFU through a mark in
-  RAM that the next boot reads before any setup: it arms the independent watchdog and jumps to
-  the ROM bootloader. The ROM's DFU leave never runs the firmware on this board, so the watchdog
-  boots it after flashing, and `just fw-flash` writes one 128 KB sector per dfu-util call to stay
-  inside its window ([DFU finding](../findings/ark-fpv-dfu.md)). Rejected: detecting the leave
-  at startup and resetting, since no instruction of the firmware runs after it; rewriting the
-  option bytes over DFU to force a reset, where one wrong byte can set read protection for
-  good; and a bootloader of our own, a larger piece of work than the watchdog's ~35 s wait.
+* **The ARK FPV reboots after its reply is out,** 100 ms later, unless it armed in the meantime, and
+  into DFU through a mark in an RTC backup register that the next boot reads before any setup: it
+  arms the independent watchdog and jumps to the ROM bootloader. The ROM's DFU leave never runs the
+  firmware on this board, so the watchdog boots it after flashing, and `just fw-flash` writes one
+  128 KB sector per dfu-util call to stay inside its window ([DFU
+  finding](../findings/ark-fpv-dfu.md)). Rejected: detecting the leave at startup and resetting,
+  since no instruction of the firmware runs after it; rewriting the option bytes over DFU to force a
+  reset, where one wrong byte can set read protection for good; and a bootloader of our own, a
+  larger piece of work than the watchdog's ~35 s wait.
 * **The ARK FPV also enters DFU on a 1200-baud touch:** a host that opens its USB port at 1200
   baud and closes it, as Arduino's `arduino-cli` resets boards into their bootloaders. It needs
   no link protocol, so a host on another `PROTOCOL_VERSION` than the board, whose frames the
@@ -174,20 +175,20 @@ reports go.
   the longest `step`, steps longer than
   the period as overruns, and the runner's resyncs as slips. It answers no crash report and a
   reboot `Unsupported`.
-* **The companion asks over HTTP, through the bridge.** The bridge owns the link's companion
-  port, so a client beside it (QGC flying, an agent checking health) can't speak the link
-  itself. Its HTTP server, already serving QGC's metadata, sends each request and waits for the
-  reply (2 s, one in flight): `GET /diagnostics/health`, `/crash`, and `/raw-sensors`, `POST /diagnostics/reboot`
-  and `/dfu`, the reply as JSON, and a missing flight controller, a busy request, or a timeout
-  as an HTTP error. A reply carries no request id, only its kind, so after a timeout a request
-  of that kind waits one more timeout, or for the late reply, which is dropped; an id would need
-  a protocol change for a case a 2 s timeout makes rare. `fc_diag` reads them as tables or JSON,
-  its exit status the answer; with `--serial <port>` it speaks the link on the board's USB port
-itself, for when no bridge runs (`just fw-flash` asks the bridge first). `Bridge` stays pure (`DiagnosticsService` matches a reply to its
-  request and times it out); `Pump` carries requests in and answers out over a channel to the
-  server's thread. Rejected: a tool speaking the link directly as the only way, which works only
-  with no bridge or `link_pilot` on the port; and a MAVLink mapping (`SYS_STATUS`,
-  `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`) first, left until the report settles.
+* **The companion asks over HTTP, through the bridge.** The bridge owns the link's companion port,
+  so a client beside it (QGC flying, an agent checking health) can't speak the link itself. Its HTTP
+  server, already serving QGC's metadata, sends each request and waits for the reply (2 s, one in
+  flight): `GET /diagnostics/health`, `/crash`, and `/raw-sensors`, `POST /diagnostics/reboot` and
+  `/dfu`, the reply as JSON, and a missing flight controller, a busy request, or a timeout as an
+  HTTP error. A reply carries no request id, only its kind, so after a timeout a request of that
+  kind waits one more timeout, or for the late reply, which is dropped; an id would need a protocol
+  change for a case a 2 s timeout makes rare. `fc_diag` reads them as tables or JSON, its exit
+  status the answer; with `--serial <port>` it speaks the link on the board's USB port itself, for
+  when no bridge runs (`just fw-flash` asks the bridge first). `Bridge` stays pure
+  (`DiagnosticsService` matches a reply to its request and times it out); `Pump` carries requests in
+  and answers out over a channel to the server's thread. Rejected: a tool speaking the link directly
+  as the only way, which works only with no bridge or `link_pilot` on the port; and a MAVLink
+  mapping (`SYS_STATUS`, `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`) first, left until the report settles.
 
 ## Link Failsafe
 
