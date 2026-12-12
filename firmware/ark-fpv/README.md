@@ -152,9 +152,10 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
    `just fc-diag health` shows Baro and Mag back near 50 Hz with 1 slip each (a restart), a
    longest run near 10 000 µs (the timed-out read), and `I2c(2)` and `I2c(4)` with 1 error each.
    Reflash the default build after.
-7. GNSS, outdoors with an ARK SAM GPS on the GPS port and open sky: within a minute or two of
+7. GNSS, outdoors with an ARK SAM GPS on the GPS port and open sky: within about a minute of
    power, `just fc-diag raw` reads a 3D fix with 8 or more satellites and a horizontal accuracy
-   under 3 m, and the position holds within it while the board sits still.
+   under 3 m, and `just fc-diag health` shows `gnss` at 5 Hz. Held still, the position wanders
+   a few meters, well past the accuracy it reports ([measured](../../docs/hardware/ark-sam-gps.md#measured)).
 
 ### Magnetometer calibration
 
