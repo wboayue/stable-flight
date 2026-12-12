@@ -301,6 +301,54 @@ fn a_failed_link_still_steps_the_services() {
     check!(seen.borrow().steps == 1);
 }
 
+/// A service that only reports `did` every pass.
+struct Reporter(ServiceActivity);
+
+impl Service for Reporter {
+    fn name(&self) -> &'static str {
+        "reporter"
+    }
+
+    fn on_downlink(&mut self, _msg: &Downlink, _now: Instant) {}
+
+    fn step(&mut self, _now: Instant, _to_fc: &mut Vec<Uplink>) -> ServiceActivity {
+        self.0
+    }
+
+    fn alive(&self, _now: Instant) -> bool {
+        true
+    }
+}
+
+/// A pass's activity sums the services', and a service's peer alone counts as received: it
+/// is what keeps the loop from backing off while only the ground station talks.
+#[test]
+fn sums_what_the_services_did() {
+    let loopback = Loopback::new();
+    let (mut hub, _fc) = hub(&loopback);
+    check!(!hub.step(Instant::now()).received(), "nothing arrived");
+
+    for (received, dropped, failures) in [(2, 1, 4), (3, 2, 1)] {
+        hub.add_service(Box::new(Reporter(ServiceActivity {
+            received,
+            dropped,
+            failures,
+        })));
+    }
+
+    let activity = hub.step(Instant::now());
+    check!(
+        activity
+            == Activity {
+                downlinks: 0,
+                received: 5,
+                dropped: 3,
+                failures: 5,
+            }
+    );
+    check!(activity.received());
+}
+
 #[test]
 fn reads_at_most_a_bounded_batch_per_pass() {
     let loopback = Loopback::new();
@@ -370,6 +418,49 @@ fn logs_every_link_message_it_receives() {
     check!(buf.0.borrow().flushes == 1, "an idle pass flushes nothing");
     hub.close().expect("flushes");
     check!(buf.0.borrow().flushes == 2);
+}
+
+/// A file that takes the header, then fails every write and flush once `broken` is set.
+struct BreakingFile(Rc<std::cell::Cell<bool>>);
+
+impl io::Write for BreakingFile {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.0.get() {
+            return Err(io::Error::other("disk full"));
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.0.get() {
+            return Err(io::Error::other("disk full"));
+        }
+        Ok(())
+    }
+}
+
+/// A flight log that fails counts each failed write and flush, and the link's messages still
+/// reach the services.
+#[test]
+fn a_failing_flight_log_counts_failures_and_still_delivers() {
+    let loopback = Loopback::new();
+    let (hub, mut fc) = hub(&loopback);
+    let broken = Rc::new(std::cell::Cell::new(false));
+    let out: Box<dyn io::Write> = Box::new(BreakingFile(Rc::clone(&broken)));
+    let header = stable_flight_link::flight_log::LogHeader::new("test", 0);
+    let mut hub = hub.with_log(LogWriter::new(out, &header).expect("header written"));
+    let (probe, seen) = Probe::boxed("a", vec![]);
+    hub.add_service(probe);
+    broken.set(true);
+
+    send(&mut fc, &heartbeat(false));
+    send(&mut fc, &param());
+    let activity = hub.step(Instant::now());
+
+    check!(activity.downlinks == 2);
+    check!(activity.failures == 3, "two writes and the pass's flush");
+    check!(seen.borrow().downlinks == [heartbeat(false), param()]);
+    check!(hub.close().is_err());
 }
 
 const GROUND_STATION: MavHeader = MavHeader {

@@ -49,9 +49,9 @@ pub struct Activity {
 /// 2. takes the diagnostics requests waiting from the HTTP server: each goes to the bridge, or
 ///    is answered at once with why it can't;
 /// 3. polls the bridge for what is due;
-/// 4. sends the MAVLink queued, as the flight controller (its MAVLink system and component), a failed send
-///    dropped; answers the diagnostics request waiting; and hands the host the uplinks queued
-///    for the flight controller.
+/// 4. sends the MAVLink queued, as the flight controller (its MAVLink system and component), a
+///    failed send dropped; answers the diagnostics request waiting; and hands the host the
+///    uplinks queued for the flight controller.
 ///
 /// Failures are logged at most once a second, counting the ones skipped.
 ///

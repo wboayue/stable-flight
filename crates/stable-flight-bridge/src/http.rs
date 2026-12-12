@@ -51,8 +51,9 @@ const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 5] = [
 /// A status line, such as `"200 OK"`, and a JSON body.
 pub type Response = (&'static str, Vec<u8>);
 
-/// Routes a host adds to the bridge's HTTP server ([`BridgeArgs::start`](crate::BridgeArgs::start)),
-/// answered on the server's thread, one request at a time.
+/// Routes a host adds to the bridge's HTTP server
+/// ([`BridgeArgs::start`](crate::BridgeArgs::start)), answered on the server's thread, one
+/// request at a time.
 ///
 /// # Examples
 ///

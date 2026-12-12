@@ -20,6 +20,9 @@ use crate::pump::Pump;
 use crate::setpoints::ThrottleMode;
 use crate::vehicle::VehicleKind;
 
+#[cfg(test)]
+mod tests;
+
 /// How long the HTTP server waits for the pump's answer to a diagnostics request: past the
 /// bridge's own reply timeout, so a slow flight controller reads as a timeout, not a stalled
 /// bridge.
@@ -50,7 +53,8 @@ pub struct BridgeArgs {
     #[arg(long, default_value = "udpout:127.0.0.1:14550")]
     pub gcs: String,
     /// Where the flight controller's local origin is on the earth, as `lat,lon,alt` (degrees,
-    /// degrees, meters above sea level), for global position and home [default: 34.884389,-120.4035,0].
+    /// degrees, meters above sea level), for global position and home
+    /// [default: 34.884389,-120.4035,0].
     #[arg(long, value_parser = parse_origin, allow_hyphen_values = true)]
     pub origin: Option<FlatEarth>,
     /// Send no global position or home.
