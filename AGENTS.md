@@ -72,8 +72,8 @@ cargo mutants -p <crate> --test-package <crate> --all-features --in-diff <(git d
 just pilot                                    # the companion: owns the FC link, QGC through the bridge (--link/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle/--log/--json); GET /status, GET /events; SIGTERM exits 0, 1 can't start
 just bridge                                   # the same as just pilot
 just fly-manual | fly-auto | fly-autotune      # RealFlight QuadCopterX: joystick, waypoint script, autotune (--airframe titan-cobra)
-just fly-companion | link-pilot                # copter flown from the link; link_pilot plays the companion (or just bridge + QGC)
-just fc-diag health | crash | raw | reboot | dfu | mag-cal  # the FC's diagnostics through just bridge (--serial <port>: the board directly, no bridge; --json: as data); mag-cal fits the mag's calibration while it's turned; exits 1 unhealthy, refused, or no fit, 3 no answer
+just fly-companion | link-pilot                # copter flown from the link; link_pilot plays the companion (or just pilot + QGC)
+just fc-diag health | crash | raw | reboot | dfu | mag-cal  # the FC's diagnostics through just pilot (--serial <port>: the board directly, no pilot; --json: as data); mag-cal fits the mag's calibration while it's turned; exits 1 unhealthy, refused, or no fit, 3 no answer
 just fly-tailsitter | fly-tailsitter-auto | fly-tailsitter-companion  # RealFlight eXplora: joystick, script, link
 just fly-quadplane-auto                        # RealFlight Titan Cobra: script
 just fly-plane-autotune                        # RealFlight eXplora (--airframe titan-cobra): plane-side autotune from a tune hold at 100 m, home, land
@@ -349,8 +349,8 @@ file takes the level of its row; a new file takes its module's.
   README's LED bench check) on the PR's head before it merges, and the PR body records it; a new
   driver adds its check to it. Host checks don't show the board boots: #825 passed them all and the
   board stayed dark (#829). An agent flashes the board itself with `just fw-flash` while it runs
-  firmware (DFU by the link's request, through a running bridge or on the board's port, else a
-  1200-baud touch of the port, which a running bridge holds; disarmed); only a board that doesn't
+  firmware (DFU by the link's request, through a running pilot or on the board's port, else a
+  1200-baud touch of the port, which a running pilot holds; disarmed); only a board that doesn't
   (dark, no USB device) needs the maintainer for BOOT0. One agent uses the board at a time: a
   builder asks main first ([build-issue](.claude/skills/build-issue/SKILL.md)), and whoever flashes
   says what it runs after. A board that misbehaves without a probe:

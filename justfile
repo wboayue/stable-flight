@@ -44,7 +44,7 @@ fw-bin features="": (fw-build features)
 # Flash over USB DFU, no hands on the board; exits 0 back up, 1 no DFU or a write failed, 2 not back (replug)
 fw-flash features="": (fw-bin features)
     #!/usr/bin/env bash
-    # A board running the firmware is asked into DFU (`fc_diag dfu`: through a running bridge, else
+    # A board running the firmware is asked into DFU (`fc_diag dfu`: through a running pilot, else
     # on its USB port directly; failing both, the 1200-baud touch, which needs no protocol, so a
     # host on another PROTOCOL_VERSION than the board still reaches it), flashed one 128 KB sector
     # per dfu-util call, and booted by the watchdog its DFU entry armed
@@ -101,7 +101,7 @@ fw-flash features="": (fw-bin features)
             fi
         fi
         if ! wait_for dfu_up 15; then
-            echo ">>> No DFU device (0483:df11) within 15 s: the board is armed, a bridge holds its port,"
+            echo ">>> No DFU device (0483:df11) within 15 s: the board is armed, a pilot holds its port,"
             echo ">>> or its firmware predates the touch. Hold BOOT0 while plugging it in, then run this again."
             exit 1
         fi

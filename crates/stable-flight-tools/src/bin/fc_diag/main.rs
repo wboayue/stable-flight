@@ -1,7 +1,8 @@
-//! Asks the flight controller for its diagnostics through the bridge's HTTP server
-//! (`stable-flight-bridge`, `/diagnostics/*`): its health, its crash report, or a reboot. With
-//! `--serial <path>` it asks the board on that port directly instead, as `just fw-flash` does
-//! to put it in DFU; that fails while a bridge holds the port, which it opens exclusively.
+//! Asks the flight controller for its diagnostics through the pilot's HTTP server
+//! (`stable-flight-pilot`, the bridge's `/diagnostics/*`): its health, its crash report, or a
+//! reboot. With `--serial <path>` it asks the board on that port directly instead, as
+//! `just fw-flash` does to put it in DFU; that fails while a pilot holds the port, which it opens
+//! exclusively.
 //!
 //! - `health`: the health report as markdown tables (uptime and versions, the estimate's
 //!   health, arm blockers, each sensor, each task, each bus, the link's counters), then a
@@ -314,7 +315,7 @@ enum AskError {
     /// The bridge's response didn't parse.
     #[error("bad response from the bridge: {0}")]
     BadResponse(String),
-    /// The serial port couldn't be opened, read, or written: missing, or held by a bridge.
+    /// The serial port couldn't be opened, read, or written: missing, or held by a pilot.
     #[error("serial port {path}: {why}")]
     Serial { path: String, why: String },
     /// No reply on the serial port before the timeout: no flight controller there, or one on
