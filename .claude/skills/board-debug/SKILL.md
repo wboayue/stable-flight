@@ -6,9 +6,15 @@ description: Find why stable-flight firmware misbehaves on the ARK FPV with no d
 # Board debug without a probe
 
 The board's facts (LED pins, DFU, memory map) are in the
-[spec sheet](../../../docs/hardware/ark-fpv.md); this is the procedure. Each step costs the
-maintainer a DFU cycle (hold BOOT0, tap NRST, release BOOT0; NRST after the flash), so say what
-each LED state will mean before asking for it.
+[spec sheet](../../../docs/hardware/ark-fpv.md); this is the procedure.
+
+A board running firmware with `link-native` (no hang before USB comes up) enters DFU without
+hands: `stty -f <port> 1200` (the 1200-baud touch; Linux `stty -F`) or `fc_diag --serial <port>
+dfu`, refused while armed, and with no bridge holding the port. Only a board that can't (dark,
+no USB device, or a build older than the touch) costs the maintainer a DFU cycle: hold BOOT0
+while plugging it in, and replug after the flash (a BOOT0 DFU arms no watchdog). Say what each
+LED state will mean before asking for one, and plan the steps so a scratch build that may hang
+comes last, or is flashed from a BOOT0 DFU.
 
 ## Rules
 
@@ -16,8 +22,15 @@ each LED state will mean before asking for it.
   handlers, and patched dependencies never land. The fix lands with a check that fails without
   it (AGENTS.md, **Testing**).
 - Signal with green and blue only. Red can't be told from the power LED at a distance.
-- Flash a scratch binary with `dfu-util -a 0 -s 0x08000000 -D <bin>`. Wait for the DFU device
-  (`dfu-util -l | grep 0483:df11`) in a loop instead of asking twice.
+- Flash a scratch binary as `just fw-flash` does: `split -b 131072 <bin> part_`, one
+  `dfu-util -a 0 -s <0x08000000 + i × 0x20000> -D part_<i>` per sector, `:leave` on the last.
+  From a DFU the firmware entered, the watchdog resets the board ~35 s into each call, so one
+  call for the whole image is cut off; it then boots the new build within ~35 s of the leave
+  ([DFU finding](../../../docs/findings/ark-fpv-dfu.md)). Wait for the DFU device in a loop
+  (`perl -e 'alarm 3; exec @ARGV' dfu-util -l | grep 0483:df11`: a bare `dfu-util -l` can hang
+  while the device drops off USB) instead of asking twice.
+- When done, put the branch's or `main`'s firmware back with `just fw-flash`, and tell anyone
+  sharing the board what it runs.
 
 ## Steps
 
