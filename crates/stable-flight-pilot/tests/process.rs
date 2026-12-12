@@ -167,10 +167,23 @@ fn reports_the_flight_controller_and_stops_cleanly_on_sigterm() {
 }
 
 /// A second signal before the first one's stop finished exits at once. The pilot is stopped
-/// while both arrive, so both are pending before either handler runs; two different signals,
-/// since a second SIGTERM pending would merge with the first.
+/// while both arrive, so both are pending before either is taken; two different signals, since a
+/// second SIGTERM pending would merge with the first. Repeated: on Linux the two can land on two
+/// threads at once, and a single try caught a pilot that lost the second only some of the time.
 #[test]
 fn a_second_signal_exits_forced() {
+    for attempt in 0..SIGNAL_TRIES {
+        check!(
+            stop_with_two_signals() == Some(i32::from(EXIT_FORCED)),
+            "attempt {attempt}"
+        );
+    }
+}
+
+const SIGNAL_TRIES: usize = 10;
+
+/// Starts a pilot, sends it SIGTERM and SIGINT together, and returns its exit status.
+fn stop_with_two_signals() -> Option<i32> {
     let http = free_tcp();
     let mut child = Command::new(PILOT)
         .args(["--link", &format!("udp:{},{}", free_udp(), free_udp())])
@@ -191,6 +204,5 @@ fn a_second_signal_exits_forced() {
     signal(&child, "INT");
     signal(&child, "CONT");
 
-    let exit = child.wait().expect("exits");
-    check!(exit.code() == Some(i32::from(EXIT_FORCED)));
+    child.wait().expect("exits").code()
 }
