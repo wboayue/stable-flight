@@ -1,5 +1,7 @@
 //! Asks the flight controller for its diagnostics through the bridge's HTTP server
-//! (`stable-flight-bridge`, `/diagnostics/*`): its health, its crash report, or a reboot.
+//! (`stable-flight-bridge`, `/diagnostics/*`): its health, its crash report, or a reboot. With
+//! `--serial <path>` it asks the board on that port directly instead, as `just fw-flash` does
+//! to put it in DFU; that fails while a bridge holds the port, which it opens exclusively.
 //!
 //! - `health`: the health report as markdown tables (uptime and versions, the estimate's
 //!   health, arm blockers, each sensor, each task, each bus, the link's counters), then a
@@ -28,7 +30,7 @@
 //! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted |
 //! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, or no fit |
 //! | 2 | usage error |
-//! | 3 | no answer: the bridge unreachable, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse |
+//! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse |
 //!
 //! ```text
 //! just bridge                      # in one terminal, with the flight controller on its link
@@ -36,6 +38,7 @@
 //! cargo run --bin fc_diag -- --json health
 //! cargo run --bin fc_diag -- --bridge 192.168.1.30:14580 reboot
 //! cargo run --bin fc_diag -- mag-cal --duration-s 90
+//! cargo run --bin fc_diag -- --serial /dev/cu.usbmodem2101 dfu   # no bridge running
 //! ```
 
 use std::fmt::Write as _;
@@ -47,10 +50,13 @@ use std::time::{Duration, Instant};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use stable_flight_link::diagnostics::{
-    BusHealth, CrashReport, DiagnosticsReply, HealthReport, RawSensors, RebootReply, TaskHealth,
+    BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, HealthReport, RawSensors,
+    RebootReply, TaskHealth,
 };
+use stable_flight_link::serial::SerialLink;
 use stable_flight_link::stable_flight::estimation::{SensorKind, SensorStatus};
 use stable_flight_link::stable_flight::nalgebra::Vector3;
+use stable_flight_link::{Downlink, LinkError, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 use stable_flight_tools::mag_fit::{self, FitError, MagFit};
 use thiserror::Error;
 
@@ -63,6 +69,10 @@ struct Args {
     /// The bridge's HTTP server (its `--http-bind`).
     #[arg(long, default_value = "127.0.0.1:14580")]
     bridge: String,
+    /// Ask the board on this serial port (its USB, e.g. `/dev/cu.usbmodem*` or
+    /// `/dev/ttyACM0`) directly, not through the bridge.
+    #[arg(long, value_name = "PATH", conflicts_with = "bridge")]
+    serial: Option<String>,
     /// How long to wait for the bridge's answer, in s: longer than the bridge's own wait for
     /// the flight controller (3 s).
     #[arg(long = "timeout-s", value_name = "S", default_value = "5", value_parser = parse_timeout)]
@@ -100,7 +110,48 @@ enum Request {
     Dfu,
 }
 
+impl Args {
+    /// Where requests go: the serial port when given, the bridge otherwise.
+    fn via(&self) -> Via<'_> {
+        match &self.serial {
+            Some(path) => Via::Serial {
+                path,
+                baud: SERIAL_BAUD,
+            },
+            None => Via::Bridge(&self.bridge),
+        }
+    }
+}
+
+/// The baud rate `--serial` opens at; the board's USB-CDC ignores it, and the bridge's README
+/// gives the same.
+const SERIAL_BAUD: u32 = 921_600;
+
+/// Where a request goes.
+#[derive(Debug, Clone, Copy)]
+enum Via<'a> {
+    /// The bridge's HTTP server at this address.
+    Bridge(&'a str),
+    /// The flight controller's link on this serial port.
+    Serial { path: &'a str, baud: u32 },
+}
+
 impl Request {
+    /// What goes over the link.
+    fn link_request(self) -> DiagnosticsRequest {
+        match self {
+            Request::Health => DiagnosticsRequest::Health,
+            Request::Crash => DiagnosticsRequest::CrashReport,
+            Request::Raw | Request::MagCal { .. } => DiagnosticsRequest::RawSensors,
+            Request::Reboot => DiagnosticsRequest::Reboot {
+                to_bootloader: false,
+            },
+            Request::Dfu => DiagnosticsRequest::Reboot {
+                to_bootloader: true,
+            },
+        }
+    }
+
     /// The bridge route's method and path.
     fn route(self) -> (&'static str, &'static str) {
         match self {
@@ -139,7 +190,7 @@ fn main() {
             duration_s,
             rate_hz,
         } => mag_cal(&args, Duration::from_secs(u64::from(duration_s)), rate_hz),
-        request => match ask(&args.bridge, request, args.timeout) {
+        request => match ask(args.via(), request, args.timeout) {
             Ok(reply) => answer(&reply, args.json),
             Err(error) => failure(&error, args.json),
         },
@@ -161,7 +212,7 @@ fn mag_cal(args: &Args, duration: Duration, rate_hz: u32) -> (String, i32) {
     );
     while start.elapsed() < duration {
         let tick = Instant::now();
-        match ask(&args.bridge, args.command, args.timeout) {
+        match ask(args.via(), args.command, args.timeout) {
             Ok(DiagnosticsReply::RawSensors(RawSensors {
                 mag_ut: Some(field),
                 ..
@@ -263,6 +314,13 @@ enum AskError {
     /// The bridge's response didn't parse.
     #[error("bad response from the bridge: {0}")]
     BadResponse(String),
+    /// The serial port couldn't be opened, read, or written: missing, or held by a bridge.
+    #[error("serial port {path}: {why}")]
+    Serial { path: String, why: String },
+    /// No reply on the serial port before the timeout: no flight controller there, or one on
+    /// another protocol version (its frames don't decode).
+    #[error("no reply on {path} within {timeout:?}")]
+    Silent { path: String, timeout: Duration },
 }
 
 impl AskError {
@@ -274,8 +332,78 @@ impl AskError {
     }
 }
 
+/// Sends `request` and reads the flight controller's reply.
+fn ask(via: Via<'_>, request: Request, timeout: Duration) -> Result<DiagnosticsReply, AskError> {
+    match via {
+        Via::Bridge(addr) => ask_bridge(addr, request, timeout),
+        Via::Serial { path, baud } => ask_serial(path, baud, request, timeout),
+    }
+}
+
+/// Sends `request` to the flight controller on the serial port at `path` and waits up to
+/// `timeout` for its reply, skipping the telemetry it streams meanwhile.
+fn ask_serial(
+    path: &str,
+    baud: u32,
+    request: Request,
+    timeout: Duration,
+) -> Result<DiagnosticsReply, AskError> {
+    let serial = |why: String| AskError::Serial {
+        path: path.to_owned(),
+        why,
+    };
+    let mut link = SerialLink::open(path, baud).map_err(|e| serial(e.to_string()))?;
+    let mut buf = [0u8; MAX_FRAME_LEN];
+    let link_request = request.link_request();
+    link.send_message(&Uplink::Diagnostics(link_request), &mut buf)
+        .map_err(|e| serial(e.to_string()))?;
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        match link.recv_message::<Downlink>(&mut buf) {
+            Ok(Some(Downlink::Diagnostics(reply))) if answers(&reply, link_request) => {
+                return Ok(reply);
+            }
+            Ok(Some(_)) | Err(LinkError::Decode(_)) => {}
+            Ok(None) => std::thread::sleep(SERIAL_POLL),
+            Err(e) => return Err(serial(e.to_string())),
+        }
+    }
+    Err(AskError::Silent {
+        path: path.to_owned(),
+        timeout,
+    })
+}
+
+/// How long [`ask_serial`] waits when nothing is waiting on the port: the board streams state
+/// at 50 Hz, so a frame is rarely further off.
+const SERIAL_POLL: Duration = Duration::from_millis(5);
+
+/// Whether `reply` is the kind `request` asks for: a late reply to an earlier request isn't.
+fn answers(reply: &DiagnosticsReply, request: DiagnosticsRequest) -> bool {
+    matches!(
+        (reply, request),
+        (DiagnosticsReply::Health(_), DiagnosticsRequest::Health)
+            | (
+                DiagnosticsReply::CrashReport(_),
+                DiagnosticsRequest::CrashReport
+            )
+            | (
+                DiagnosticsReply::RawSensors(_),
+                DiagnosticsRequest::RawSensors
+            )
+            | (
+                DiagnosticsReply::Reboot(_),
+                DiagnosticsRequest::Reboot { .. }
+            )
+    )
+}
+
 /// Sends `request` to the bridge at `addr` and reads the flight controller's reply.
-fn ask(addr: &str, request: Request, timeout: Duration) -> Result<DiagnosticsReply, AskError> {
+fn ask_bridge(
+    addr: &str,
+    request: Request,
+    timeout: Duration,
+) -> Result<DiagnosticsReply, AskError> {
     let (method, path) = request.route();
     let io = |source| AskError::Io {
         addr: addr.to_owned(),
