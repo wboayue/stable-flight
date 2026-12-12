@@ -342,7 +342,7 @@ file takes the level of its row; a new file takes its module's.
   RealFlight suite's flights that cover the change
   ([#819](https://github.com/wboayue/stable-flight/issues/819), planned; until then the
   flight-check skill). The check confirms the sim tests; it doesn't replace them.
-- - Firmware and driver PRs run the board suite on the board (`just board-check`,
+- Firmware and driver PRs run the board suite on the board (`just board-check`,
   [#820](https://github.com/wboayue/stable-flight/issues/820), planned; until then the ark-fpv
   README's LED bench check) on the PR's head before it merges, and the PR body records it; a new
   driver adds its check to it. Host checks don't show the board boots: #825 passed them all and the
