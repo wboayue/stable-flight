@@ -97,6 +97,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ShutdownSignal::install` (Unix): a SIGINT and a SIGTERM arriving together exit the process,
+  as any second stop signal does; handled on two threads at once, both could only request a
+  graceful stop.
 - **Breaking (behavior):** `ScriptCommander` stops on a `copter` row's waypoint that has a
   `hold_s` (#616): the leg to it carries a zero fly-through velocity, where it carried the
   follower's leg velocity at cruise speed and braked only inside the 3 m acceptance radius,
