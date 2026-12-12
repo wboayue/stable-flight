@@ -62,8 +62,8 @@ pub struct UnknownService(pub String);
 ///    arm, regime) only from the active source, whose heartbeats keep the flight controller's
 ///    link fresh; params, autotune, and diagnostics from any service. With no active source,
 ///    no control reaches the flight controller and its link failsafe flies;
-/// 4. flushes the flight log after a pass that received anything, so stopping loses at most one
-///    pass.
+/// 4. flushes the flight log after a pass that received link messages, so stopping loses at
+///    most one pass.
 ///
 /// Failures are logged at most once a second per kind, counting the ones skipped. What changed
 /// (the flight controller connected or lost, armed, mode, landed, link failsafe, the active
