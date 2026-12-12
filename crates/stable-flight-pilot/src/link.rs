@@ -15,7 +15,7 @@ mod tests;
 /// The flight controller's link: UDP to a simulator (`udp:<bind>,<peer>`), or a serial port
 /// such as the board's USB-CDC (`serial:<path>:<baud>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LinkAddr {
+pub enum LinkAddr {
     /// Bound to `bind`, connected to the flight controller at `peer`.
     Udp { bind: String, peer: String },
     /// The serial port at `path`; USB-CDC ignores `baud`, a UART runs at it.
@@ -24,7 +24,7 @@ pub(crate) enum LinkAddr {
 
 /// Why a `--link` value didn't parse.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub(crate) enum LinkAddrError {
+pub enum LinkAddrError {
     /// Neither `udp:` nor `serial:`.
     #[error("expected udp:<bind>,<peer> or serial:<path>:<baud>, got {0:?}")]
     Scheme(String),
@@ -88,7 +88,7 @@ impl LinkAddr {
     /// # Errors
     ///
     /// The socket or serial port can't be opened.
-    pub(crate) fn open(&self) -> io::Result<(TransportRx, TransportTx)> {
+    pub fn open(&self) -> io::Result<(TransportRx, TransportTx)> {
         Ok(match self {
             Self::Udp { bind, peer } => {
                 let (rx, tx) = UdpLink::bind(bind, peer)?.into_halves();
@@ -104,14 +104,14 @@ impl LinkAddr {
 
 /// The receiving half of whichever transport [`LinkAddr::open`] opened.
 #[derive(Debug)]
-pub(crate) enum TransportRx {
+pub enum TransportRx {
     Udp(UdpRx),
     Serial(SerialRx),
 }
 
 /// The sending half of whichever transport [`LinkAddr::open`] opened.
 #[derive(Debug)]
-pub(crate) enum TransportTx {
+pub enum TransportTx {
     Udp(UdpTx),
     Serial(SerialTx),
 }

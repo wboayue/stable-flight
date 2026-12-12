@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::pump::Activity;
+use crate::hub::Activity;
 
 #[cfg(test)]
 mod tests;

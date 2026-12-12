@@ -19,7 +19,7 @@ mod tests;
 /// (`QuadPlane::get_mav_type`), which hides that UI, so the quadplane reports
 /// `VTOL_FIXEDROTOR` instead.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
-pub(crate) enum VehicleKind {
+pub enum VehicleKind {
     /// A multicopter: `QUADROTOR`, no VTOL state.
     #[default]
     Copter,

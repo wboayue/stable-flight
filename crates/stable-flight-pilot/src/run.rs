@@ -1,0 +1,188 @@
+//! The pilot program: its command line ([`Args`]) and its loop ([`run`]).
+
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+
+use clap::Parser;
+use log::{error, info, warn};
+use stable_flight_bridge::{BridgeArgs, StartError};
+use stable_flight_link::flight_log::{LogHeader, LogWriter};
+use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR};
+use thiserror::Error;
+
+use crate::hub::{FlightLog, Hub};
+use crate::idle::IdleBackoff;
+use crate::link::LinkAddr;
+use crate::service::GCS;
+use crate::status::{Api, Shared};
+
+#[cfg(test)]
+mod tests;
+
+/// Exit status after a stop by SIGTERM or SIGINT (Ctrl-C).
+pub const EXIT_STOPPED: u8 = 0;
+/// Exit status when the pilot couldn't start: the link, the ground station connection, the HTTP
+/// server, the flight log, or the signal handlers. clap exits 2 for a malformed command line.
+pub const EXIT_START_FAILED: u8 = 1;
+
+/// The companion's one program: owns the flight controller's link and hosts the ground-station
+/// bridge on it.
+#[derive(Debug, Parser)]
+#[command(
+    version,
+    after_help = "Routes: GET /status, GET /events?since=<seq>, /diagnostics/* on --http-bind.\n\
+                  Exit status: 0 stopped by SIGTERM or SIGINT (the vehicle left to its link \
+                  failsafe), 1 couldn't start, 2 a malformed command line."
+)]
+pub struct Args {
+    /// The flight controller's link: `serial:<path>:<baud>` (the board's USB port, e.g.
+    /// serial:/dev/ttyACM0:921600) or `udp:<bind>,<peer>` [default: udp:LINK_BIND,LINK_PEER].
+    #[arg(long, conflicts_with_all = ["link_bind", "link_peer"])]
+    pub link: Option<LinkAddr>,
+    /// Local address the link listens on, over UDP.
+    #[arg(long, default_value = DEFAULT_BRIDGE_ADDR)]
+    pub link_bind: String,
+    /// The flight controller's link address, over UDP.
+    #[arg(long, default_value = DEFAULT_FC_ADDR)]
+    pub link_peer: String,
+    /// Save everything the flight controller sends to this flight log
+    /// (`stable_flight_link::flight_log`; `log_to_csv` reads it).
+    #[arg(long)]
+    pub log: Option<PathBuf>,
+    /// Print each event (connected, lost, armed, mode, landed, link failsafe, source) to stdout
+    /// as one JSON object per line; the log stays on stderr.
+    #[arg(long)]
+    pub json: bool,
+    /// The ground station and the HTTP server.
+    #[command(flatten)]
+    pub bridge: BridgeArgs,
+}
+
+impl Args {
+    /// `--link`, or the UDP link `--link-bind` and `--link-peer` name.
+    pub fn link_addr(&self) -> LinkAddr {
+        self.link.clone().unwrap_or_else(|| LinkAddr::Udp {
+            bind: self.link_bind.clone(),
+            peer: self.link_peer.clone(),
+        })
+    }
+}
+
+/// Why the pilot couldn't start.
+#[derive(Debug, Error)]
+pub enum RunError {
+    /// The signal handlers didn't install.
+    #[error("failed to install signal handlers: {0}")]
+    Signals(io::Error),
+    /// The flight controller's link didn't open.
+    #[error("failed to open link {addr}: {source}")]
+    Link {
+        /// The link.
+        addr: LinkAddr,
+        /// Why it didn't open.
+        source: io::Error,
+    },
+    /// The flight log couldn't be created or its header written.
+    #[error("failed to create log {}: {source}", path.display())]
+    Log {
+        /// The `--log` path.
+        path: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// The bridge didn't start.
+    #[error(transparent)]
+    Bridge(#[from] StartError),
+}
+
+/// Runs the pilot until SIGTERM or SIGINT, then flushes the flight log and returns
+/// [`EXIT_STOPPED`]; [`EXIT_START_FAILED`] if it couldn't start. Stopping sends the flight
+/// controller nothing, never a disarm: its link failsafe takes over.
+pub fn run(args: &Args) -> ExitCode {
+    match serve(args) {
+        Ok(()) => ExitCode::from(EXIT_STOPPED),
+        Err(e) => {
+            error!("{e}");
+            ExitCode::from(EXIT_START_FAILED)
+        }
+    }
+}
+
+fn serve(args: &Args) -> Result<(), RunError> {
+    let stop = Arc::new(AtomicBool::new(false));
+    for signal in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+        signal_hook::flag::register(signal, Arc::clone(&stop)).map_err(RunError::Signals)?;
+    }
+
+    let addr = args.link_addr();
+    let (link_rx, link_tx) = addr.open().map_err(|source| RunError::Link {
+        addr: addr.clone(),
+        source,
+    })?;
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    let gcs = args
+        .bridge
+        .start(Some(Box::new(Api(Arc::clone(&shared)))))?;
+    info!("pilot on link {addr}");
+
+    let mut hub = Hub::new(link_rx, link_tx);
+    if let Some(path) = &args.log {
+        hub = hub.with_log(flight_log(path)?);
+    }
+    hub.add_service(Box::new(gcs));
+    hub.set_active(GCS)
+        .unwrap_or_else(|_| unreachable!("the gcs service was just added"));
+
+    let start = Instant::now();
+    let mut stdout = io::stdout().lock();
+    let mut backoff = IdleBackoff::default();
+    while !stop.load(Ordering::Relaxed) {
+        let now = Instant::now();
+        let activity = hub.step(now);
+        let time_s = now.duration_since(start).as_secs_f64();
+        let status = hub.status(now);
+        let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        shared.status = status;
+        for event in hub.take_events() {
+            let record = shared.events.push(event, time_s);
+            info!("event: {record:?}");
+            if args.json {
+                // Serializing plain data can't fail; a closed stdout can.
+                let line = serde_json::to_string(&record).unwrap_or_default();
+                if let Err(e) = writeln!(stdout, "{line}") {
+                    warn!("stdout: {e}");
+                }
+            }
+        }
+        drop(shared);
+        std::thread::sleep(backoff.next(&activity));
+    }
+
+    info!("stopping: the flight controller's link failsafe takes over");
+    if let Err(e) = hub.close() {
+        warn!("flight log flush failed: {e}");
+    }
+    Ok(())
+}
+
+/// Creates the flight log at `path`, its header written.
+fn flight_log(path: &PathBuf) -> Result<FlightLog, RunError> {
+    let log_error = |source| RunError::Log {
+        path: path.clone(),
+        source,
+    };
+    let file = File::create(path).map_err(log_error)?;
+    let header = LogHeader::now(concat!("stable-flight-pilot ", env!("CARGO_PKG_VERSION")));
+    let out: Box<dyn Write> = Box::new(BufWriter::new(file));
+    let log = LogWriter::new(out, &header).map_err(log_error)?;
+    info!(
+        "logging the flight controller's messages to {}",
+        path.display()
+    );
+    Ok(log)
+}

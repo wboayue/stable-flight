@@ -194,9 +194,13 @@ fly-autotune *ARGS:
 link-pilot *ARGS:
     cargo run --bin link_pilot -- {{ARGS}}
 
-# Native link ⇄ MAVLink bridge for QGC, e.g. `just bridge --gcs udpout:192.168.1.20:14550`
+# The companion's program: owns the flight controller's link and serves QGC through the bridge (`--json`: events on stdout; `GET /status`, `GET /events`), e.g. `just pilot --gcs udpout:192.168.1.20:14550`
+pilot *ARGS:
+    cargo run -p stable-flight-pilot -- {{ARGS}}
+
+# `just pilot`, under the name the docs and `fc-diag` use for the MAVLink side
 bridge *ARGS:
-    cargo run -p stable-flight-bridge -- {{ARGS}}
+    cargo run -p stable-flight-pilot -- {{ARGS}}
 
 # The flight controller's diagnostics through `just bridge`: health, crash, raw, reboot, dfu, mag-cal (`--json`: as data); e.g. `just fc-diag health`
 fc-diag *ARGS:

@@ -3,9 +3,12 @@ use clap::Parser;
 
 use super::*;
 
+fn parse(args: &[&str]) -> Result<Args, clap::Error> {
+    Args::try_parse_from(std::iter::once("stable-flight-pilot").chain(args.iter().copied()))
+}
+
 fn link_of(args: &[&str]) -> Result<LinkAddr, clap::Error> {
-    let argv = std::iter::once("stable-flight-bridge").chain(args.iter().copied());
-    Args::try_parse_from(argv).map(|args| args.link_addr())
+    parse(args).map(|args| args.link_addr())
 }
 
 #[test]
@@ -57,4 +60,24 @@ fn link_flag_rejects_malformed_addresses_and_the_udp_flags() {
     for args in cases {
         assert!(link_of(args).is_err(), "{args:?}");
     }
+}
+
+#[test]
+fn takes_the_bridges_flags_beside_its_own() {
+    let args = parse(&[
+        "--json",
+        "--log",
+        "f.log",
+        "--gcs",
+        "udpout:10.0.0.1:14550",
+        "--vehicle-type",
+        "tailsitter",
+        "--no-metadata",
+    ])
+    .expect("parses");
+    check!(args.json);
+    check!(args.log == Some(PathBuf::from("f.log")));
+    check!(args.bridge.gcs == "udpout:10.0.0.1:14550");
+    check!(args.bridge.vehicle_type == stable_flight_bridge::VehicleKind::Tailsitter);
+    check!(args.bridge.no_metadata);
 }

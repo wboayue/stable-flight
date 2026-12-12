@@ -1,9 +1,9 @@
 [package]
 name = "stable-flight-bridge"
-description = "Companion-computer bridge between a Stable Flight flight controller's native link and MAVLink ground stations"
+description = "Companion-computer bridge library between a Stable Flight flight controller's native link and MAVLink ground stations, hosted by stable-flight-pilot"
 readme = "README.md"
 keywords = ["mavlink", "flight-controller", "drone", "companion-computer", "qgroundcontrol"]
-categories = ["aerospace::drones", "command-line-utilities"]
+categories = ["aerospace::drones"]
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,7 +19,6 @@ stable-flight = { path = "../stable-flight", version = "0.3.0", features = ["par
 mavlink.workspace = true
 clap.workspace = true
 log.workspace = true
-env_logger = "0.11.6"
 crc.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -30,5 +29,3 @@ stable-flight-link = { path = "../stable-flight-link", features = ["serial", "te
 stable-flight = { path = "../stable-flight", features = ["testing"] }
 stable-flight-mavlink = { path = "../stable-flight-mavlink", features = ["testing"] }
 assert2.workspace = true
-# The serial link test's pseudo-terminal pair.
-serialport = { version = "4.10", default-features = false }

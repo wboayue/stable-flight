@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn backs_off_while_idle_and_resets_on_traffic() {
     let busy = Activity {
-        mavlink: 1,
+        received: 1,
         ..Activity::default()
     };
     let idle = Activity::default();

@@ -10,6 +10,7 @@ fn server() -> String {
         listener,
         vec![("/1/a.json".into(), br#"{"a":1}"#.to_vec())],
         None,
+        None,
     )
     .expect("spawns");
     addr
@@ -83,7 +84,7 @@ fn diagnostics_server(
     });
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let addr = listener.local_addr().expect("bound").to_string();
-    serve(listener, Vec::new(), Some(client)).expect("spawns");
+    serve(listener, Vec::new(), Some(client), None).expect("spawns");
     addr
 }
 
@@ -206,4 +207,53 @@ fn without_diagnostics_their_paths_are_not_found() {
     let addr = server();
     let (status, _) = status_and_body(&addr, "GET /diagnostics/health HTTP/1.1\r\n\r\n");
     check!(status == "HTTP/1.1 404 Not Found");
+}
+
+/// A host's routes: `/echo` answers with the query it got.
+struct Echo;
+
+impl Routes for Echo {
+    fn route(&self, method: &str, path: &str, query: &str) -> Option<Response> {
+        (path == "/echo").then(|| ("200 OK", format!("{method} {query}").into_bytes()))
+    }
+}
+
+#[test]
+fn hosts_routes_answer_first_with_the_query_apart() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    let files = vec![("/1/a.json".into(), br#"{"a":1}"#.to_vec())];
+    serve(listener, files, None, Some(Box::new(Echo))).expect("spawns");
+    // (case, request, expected status line, expected body)
+    let cases = [
+        (
+            "host route, with a query",
+            "GET /echo?since=3 HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            "GET since=3",
+        ),
+        (
+            "host route, no query",
+            "POST /echo HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            "POST ",
+        ),
+        (
+            "a file's path, the query ignored",
+            "GET /1/a.json?x=1 HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"a":1}"#,
+        ),
+        (
+            "neither",
+            "GET /nope HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 404 Not Found",
+            r#"{"error":"no /nope here"}"#,
+        ),
+    ];
+    for (case, request, status, body) in cases {
+        let response = exchange(&addr, request);
+        check!(response.starts_with(status), "{case}: {response}");
+        check!(response.ends_with(body), "{case}: {response}");
+    }
 }
