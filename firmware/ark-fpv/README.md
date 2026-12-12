@@ -66,23 +66,23 @@ its size, so a core change that breaks the link fails the PR and flash growth sh
 
 With `link-native`, the board's USB port is a CDC-ACM serial device (`1209:0001`, "ARK FPV")
 carrying the link ([`stable-flight-link`](../../crates/stable-flight-link/README.md)): `/dev/ttyACM*`
-on Linux, `/dev/cu.usbmodem*` on macOS. Plug it in and run the bridge on it, then open QGC:
+on Linux, `/dev/cu.usbmodem*` on macOS. Plug it in and run the pilot on it, then open QGC:
 
 ```bash
-just bridge --link serial:/dev/ttyACM0:921600            # Linux
-just bridge --link serial:/dev/cu.usbmodem14101:921600   # macOS: ls /dev/cu.usbmodem*
+just pilot --link serial:/dev/ttyACM0:921600            # Linux
+just pilot --link serial:/dev/cu.usbmodem14101:921600   # macOS: ls /dev/cu.usbmodem*
 ```
 
 The baud rate is ignored. The board boots into its failsafe hold (disarmed) and takes the
 companion's commands once its frames have flowed for a second; when they stop for a second it holds
-again (`FailsafeConfig::default`), and the heartbeat's `link_ok` reads `false`. The bridge
-heartbeats the board only while a ground station is connected ([bridge
+again (`FailsafeConfig::default`), and the heartbeat's `link_ok` reads `false`. The pilot passes
+the bridge's heartbeats, which it sends only while a ground station is connected ([bridge
 README](../../crates/stable-flight-bridge/README.md)): the board holds until a ground station (QGC)
-connects, however long the bridge has run, and takes commands a second after
+connects, however long the pilot has run, and takes commands a second after
 ([#836](https://github.com/wboayue/stable-flight/issues/836)). Unplugging and replugging the cable
-(on battery power) or restarting the bridge reconnects without a reboot. The board writes only while
-a host program has the port open (DTR set: the bridge sets it when it opens the port and clears it
-when it closes), dropping frames as they queue otherwise, so a reconnected bridge starts from
+(on battery power) or restarting the pilot reconnects without a reboot. The board writes only while
+a host program has the port open (DTR set: the pilot sets it when it opens the port and clears it
+when it closes), dropping frames as they queue otherwise, so a reconnected pilot starts from
 current telemetry; a frame the host stopped reading in the middle of reaches the next reader broken
 and fails its CRC. A frame the host was cut off sending in the middle of is dropped at the next
 connection. A USB task below the flight task does the I/O through two frame queues, so the flight
@@ -92,8 +92,8 @@ loop's and the IMU's rates, their longest runs (the loop's from the IMU read tha
 sample to the step's end, in µs), overruns, and SPI1's reads and errors; the crash record waits for
 [#805](https://github.com/wboayue/stable-flight/issues/805). `just fc-diag reboot` restarts the
 board and `just fc-diag dfu` restarts it into the ROM DFU bootloader, both refused while armed. The
-bridge on a Raspberry Pi: the [bridge
-README](../../crates/stable-flight-bridge/README.md#on-a-raspberry-pi).
+pilot on a Raspberry Pi: the [pilot
+README](../../crates/stable-flight-pilot/README.md#on-a-raspberry-pi).
 
 ## Flash
 
@@ -103,7 +103,7 @@ With the board on USB running the firmware, no hands are needed:
 just fw-flash   # needs dfu-util; exits 0 once the new firmware is back on USB
 ```
 
-It asks the board into the ROM DFU bootloader (through a running bridge, or on the USB port
+It asks the board into the ROM DFU bootloader (through a running pilot, or on the USB port
 directly; failing both, with the 1200-baud touch: opening the port at 1200 baud and closing it,
 which needs no link protocol, so a board on another `PROTOCOL_VERSION` than the host still enters
 DFU; refused while armed, like the request), writes one 128 KB sector per dfu-util call, and waits
@@ -129,7 +129,7 @@ Run the board suite after a firmware or driver change and before any flight:
 check below). Flight logic itself is verified on the host
 ([verification](../../docs/architecture/verification.md)).
 
-Bench check, over USB through `just bridge --link serial:<port>:921600`:
+Bench check, over USB through `just pilot --link serial:<port>:921600`:
 
 1. The board boots to blue (LEDs below).
 2. `just fc-diag health` exits 0: FlightLoop near 250 Hz with no overruns, Imu near 1000 Hz,
@@ -154,7 +154,7 @@ Bench check, over USB through `just bridge --link serial:<port>:921600`:
 The board's own hard and soft iron are fitted on the companion and compiled into the firmware
 (`CALIBRATION` in `src/mag.rs`), for the board as it's mounted:
 
-1. Run `just bridge --link serial:<port>:921600` and, away from steel and the laptop,
+1. Run `just pilot --link serial:<port>:921600` and, away from steel and the laptop,
    `cargo run --bin fc_diag -- mag-cal`.
 2. For its 60 s, turn the board slowly through every orientation: each face up in turn, and
    full yaw turns at a few tilts.
